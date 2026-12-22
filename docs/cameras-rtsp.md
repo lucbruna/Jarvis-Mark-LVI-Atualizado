@@ -3,12 +3,17 @@
 Esta etapa adiciona uma camada isolada para abrir e administrar streams RTSP/RTSPS
 de câmeras IP. Ela não altera a sessão de voz, o HUD ou as permissões existentes.
 
-## Compatibilidade
+## Compatibilidade com iCSee
 
-- Câmeras Wi-Fi ou cabeadas que exponham um endereço RTSP/RTSPS acessível pela
-  rede local.
-- Diferentes fabricantes, desde que o firmware disponibilize o stream e as
-  credenciais corretas.
+- iCSee é a plataforma/aplicativo usado por diferentes fabricantes e versões OEM;
+  o nome do aplicativo, sozinho, não garante RTSP ou ONVIF.
+- Há modelos iCSee de 6 MP/PTZ anunciados com ONVIF, mas isso deve ser confirmado
+  no código exato do modelo e no firmware da unidade instalada.
+- Para o JARVIS, a primeira rota é RTSP/RTSPS na rede local. ONVIF poderá ser usado
+  para descoberta e obtenção de perfis/URLs quando o dispositivo realmente oferecer
+  o serviço e credenciais compatíveis.
+- Câmeras Wi-Fi ou cabeadas de qualquer fabricante são compatíveis nesta etapa
+  somente se expuserem um endereço RTSP/RTSPS acessível pela rede local.
 - Descoberta ONVIF, seleção automática de perfil e integração visual ficam para
   uma etapa posterior; não são anunciadas como prontas nesta entrega.
 
