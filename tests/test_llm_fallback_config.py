@@ -40,6 +40,45 @@ class LLMFallbackConfigTests(unittest.TestCase):
                 saved["providers"]["llm_fallbacks"], ["backup-a", "backup-b"]
             )
 
+    def test_legacy_ids_are_exposed_as_virtual_profiles(self):
+        with patch.object(config_manager, "load_api_keys", return_value={
+            "providers": {"llm_fallbacks": ["backup-a", "backup-b"]}
+        }):
+            profiles = config_manager.get_llm_fallback_profiles()
+        self.assertEqual([p["provider_id"] for p in profiles],
+                         ["backup-a", "backup-b"])
+        self.assertEqual(profiles[0]["config"], {})
+
+    def test_profiles_preserve_order_and_allow_same_provider_twice(self):
+        values = [
+            {"profile_id": "fast", "name": "Fast endpoint",
+             "provider_id": "openai_compat",
+             "config": {"base_url": "https://one.example/v1", "model": "fast"}},
+            {"profile_id": "reason", "name": "Reason endpoint",
+             "provider_id": "openai_compat",
+             "config": {"base_url": "https://two.example/v1", "model": "reason"}},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            config_dir = Path(directory)
+            config_file = config_dir / "api_keys.json"
+            with patch.object(config_manager, "CONFIG_DIR", config_dir), \\
+                 patch.object(config_manager, "CONFIG_FILE", config_file):
+                config_manager.save_providers(llm_fallback_profiles=values)
+                saved = json.loads(config_file.read_text(encoding="utf-8"))
+                loaded = config_manager.get_llm_fallback_profiles()
+        self.assertEqual([p["profile_id"] for p in loaded], ["fast", "reason"])
+        self.assertEqual(loaded[1]["config"]["base_url"], "https://two.example/v1")
+        self.assertEqual(saved["providers"]["llm_fallbacks"], ["openai_compat"])
+
+    def test_profile_normalization_drops_invalid_and_duplicate_ids(self):
+        normalized = config_manager._normalize_llm_fallback_profiles([
+            {"profile_id": "same", "provider_id": "openai_compat"},
+            {"profile_id": "same", "provider_id": "other"},
+            {"profile_id": "missing-provider"},
+        ])
+        self.assertEqual(len(normalized), 1)
+        self.assertEqual(normalized[0]["provider_id"], "openai_compat")
+
 
 if __name__ == "__main__":
     unittest.main()
