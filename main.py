@@ -2450,7 +2450,8 @@ class JarvisLive:
                 yield session
             return
 
-        from memory.config_manager import get_pipeline, get_provider_config
+        from memory.config_manager import (get_pipeline, get_provider_config,
+                                           get_llm_fallbacks)
         from providers import registry
         from providers.engine_pipeline import PipelineEngine
 
@@ -2467,7 +2468,28 @@ class JarvisLive:
             cfg["log"] = self.ui.write_log
             return registry.build(pid, cfg)
 
-        engine = PipelineEngine(part("llm"), part("stt"), part("tts"),
+        primary_llm = part("llm")
+        fallback_llms = []
+        for fallback_id in get_llm_fallbacks():
+            if fallback_id == str(pipe.get("llm") or "").strip():
+                continue
+            fallback_cfg = dict(get_provider_config(fallback_id))
+            missing = registry.missing_fields(fallback_id, fallback_cfg)
+            if missing:
+                self.ui.write_log(
+                    f"SYS: backup {fallback_id} skipped; missing: {', '.join(missing)}")
+                continue
+            try:
+                fallback_cfg["log"] = self.ui.write_log
+                fallback_llms.append(registry.build(fallback_id, fallback_cfg))
+            except Exception as exc:
+                self.ui.write_log(
+                    f"SYS: backup {fallback_id} unavailable ({type(exc).__name__}: {str(exc)[:120]})")
+        if fallback_llms:
+            from providers.failover import FailoverLLM
+            primary_llm = FailoverLLM(primary_llm, fallback_llms,
+                                      log=self.ui.write_log)
+        engine = PipelineEngine(primary_llm, part("stt"), part("tts"),
                                 config=config, log=self.ui.write_log)
         # Without push-to-talk nothing else knows when a sentence ended, so the
         # engine finds it in the audio. With push-to-talk the key release is the
