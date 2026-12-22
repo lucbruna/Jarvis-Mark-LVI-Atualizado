@@ -79,6 +79,28 @@ class LLMFallbackConfigTests(unittest.TestCase):
         self.assertEqual(len(normalized), 1)
         self.assertEqual(normalized[0]["provider_id"], "openai_compat")
 
+    def test_profile_api_key_and_priority_round_trip(self):
+        values = [
+            {"profile_id": "first", "name": "Primary backup",
+             "provider_id": "openai_compat",
+             "config": {"base_url": "https://one.example/v1",
+                        "model": "fast-model", "api_key": "profile-secret"}},
+            {"profile_id": "second", "name": "Second backup",
+             "provider_id": "openai_compat",
+             "config": {"base_url": "https://two.example/v1",
+                        "model": "reason-model"}},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            config_dir = Path(directory)
+            config_file = config_dir / "api_keys.json"
+            with patch.object(config_manager, "CONFIG_DIR", config_dir), \
+                 patch.object(config_manager, "CONFIG_FILE", config_file):
+                config_manager.save_providers(llm_fallback_profiles=values)
+                loaded = config_manager.get_llm_fallback_profiles()
+        self.assertEqual([p["profile_id"] for p in loaded], ["first", "second"])
+        self.assertEqual(loaded[0]["config"]["api_key"], "profile-secret")
+        self.assertEqual(loaded[1]["config"]["base_url"], "https://two.example/v1")
+
 
 if __name__ == "__main__":
     unittest.main()
