@@ -3265,7 +3265,9 @@ class ProvidersOverlay(_HudOverlay):
 
         self._body_lay.addWidget(self._sidecar_box_widget())
         self._body_lay.addStretch(1)
-        self._u    def _fallback_box(self) -> QWidget:
+        self._update_footer()
+
+    def _fallback_box(self) -> QWidget:
         """Choose several configured LLM backups; credentials remain in provider settings."""
         head = self._label("④  BACKUP THINKING MODELS", 9, C.PRI, bold=True)
         w, lay = self._box([head, self._label(
@@ -3308,8 +3310,6 @@ class ProvidersOverlay(_HudOverlay):
         listing.itemChanged.connect(collect)
         lay.addWidget(listing)
         return w
-
-      return w
 
     def _slot_box(self, slot: str, num: str, name: str, what: str) -> QWidget:
         head = self._label(f"{num}  {name}", 9, C.PRI, bold=True)
