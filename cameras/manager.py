@@ -20,7 +20,7 @@ def redact_stream_uri(uri: str) -> str:
         host = parts.hostname or ""
         if parts.port:
             host = f"{host}:{parts.port}"
-        return urlunsplit((parts.scheme, host, parts.path, parts.query, ""))
+        return urlunsplit((parts.scheme, host, "/<stream>", "", ""))
     except (TypeError, ValueError):
         return "<invalid camera URI>"
 
