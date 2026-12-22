@@ -3385,7 +3385,7 @@ class ProvidersOverlay(_HudOverlay):
         form.addRow("API key override", api_key)
         note = QLabel(
             "Profile-specific values are saved in the local config file. "
-            "API keys are never shown in the profile list or activity log.")
+            "API keys are masked in the editor and omitted from the profile list.")
         note.setWordWrap(True)
         note.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
         form.addRow(note)
@@ -3403,7 +3403,9 @@ class ProvidersOverlay(_HudOverlay):
         if not pid or not profile_name:
             self._say(pid, "A provider and profile name are required.", C.RED)
             return False
-        cfg = dict(current_config)
+        # Never carry credentials or endpoint settings across provider types.
+        cfg = (dict(current_config)
+               if pid == str(current.get("provider_id") or "") else {})
         endpoint_value, model_value, key_value = (
             endpoint.text().strip(), model.text().strip(), api_key.text())
         if endpoint_value:
