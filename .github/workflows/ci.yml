@@ -19,4 +19,3 @@ jobs:
         run: python -m compileall -q .
       - name: Tests
         run: python -m providers._tests
-PY
