@@ -88,6 +88,42 @@ Heavy extras (Whisper, Piper, MediaPipe, pandas, pydub) are listed in
 
 ---
 
+## ◈ JARVIS ULTRA — Cinematic Gesture Command Center
+
+The optional full-screen command centre is opened with **Ctrl+Shift+J**.
+It adds an animated reactor HUD, live system-style panels, a command input
+connected to the existing assistant conversation, and optional webcam hand
+tracking. The camera is **not** opened until the user presses
+**ENABLE HAND TRACKING** inside the overlay.
+
+### Hand controls
+
+- **Open palm** — resume hand tracking and move the holographic cursor.
+- **Pinch** — select the HUD tiles (system status / browser).
+- **Peace sign** — request a read-only system status report.
+- **Closed fist** — pause gesture input; open palm resumes it.
+- **Esc** — close the overlay; closing also stops the camera worker.
+
+Gestures are intentionally scoped to the overlay and safe, predefined
+commands. They do not run arbitrary shell commands, delete files, or bypass
+the existing permission/confirmation gates. Voice remains on the existing
+Gemini Live or configured STT/LLM/TTS pipeline; say **Hey Jarvis** when
+wake-word mode is enabled, or use the existing push-to-talk controls.
+
+### Requirements and performance
+
+- Python 3.11, PyQt6, OpenCV and MediaPipe (MediaPipe is already listed in
+  requirements-optional.txt; OpenCV is in the core requirements).
+- Install optional dependencies with the app's optional-dependency installer
+  or `python -m pip install -r requirements-optional.txt`.
+- Hand tracking runs in a worker thread at a modest 640×480 camera resolution;
+  the main assistant UI stays responsive. No CUDA or dedicated GPU is required.
+- If MediaPipe or camera access is unavailable, the HUD and typed command
+  bridge still work and the status line explains the issue.
+
+`core/ultra_hud.py` contains the isolated overlay and camera worker;
+`ui.py` exposes it through the keyboard shortcut without replacing the
+existing assistant window or voice session.
 ## ⚙️ Configuration
 
 - `config/api_keys.json` — Gemini key, assistant name, voice, provider settings, plugin credentials.
