@@ -3763,9 +3763,10 @@ class ProvidersOverlay(_HudOverlay):
 
     def _apply(self) -> None:
         from memory.config_manager import (get_pipeline, get_provider_mode,
-                                           save_providers)
+                                           get_llm_fallbacks, save_providers)
 
-        before = (get_provider_mode(), dict(get_pipeline()))
+        before = (get_provider_mode(), dict(get_pipeline()),
+                  tuple(get_llm_fallbacks()))
 
         # ONE write, not five. See save_providers for what the five cost.
         creds = {pid: self._values(pid) for pid in list(self._edits)}
@@ -3795,7 +3796,8 @@ class ProvidersOverlay(_HudOverlay):
         except Exception:
             pass
 
-        after = (get_provider_mode(), dict(get_pipeline()))
+        after = (get_provider_mode(), dict(get_pipeline()),
+                 tuple(get_llm_fallbacks()))
         self.hide()
         # Background-request settings take effect on the next call with no
         # reconnect. Only the conversation engine needs the session rebuilt.
