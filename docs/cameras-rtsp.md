@@ -47,3 +47,26 @@ opção.
   diretamente a porta RTSP à internet.
 - O funcionamento real depende do modelo, firmware, URL RTSP, usuário/senha e
   regras do roteador.
+
+## Identificação X6-WEQ e cuidados de segurança
+
+Uma unidade identificada no iCSee como X6-WEQ, com identificador de dispositivo
+000807D8, corresponde à família de módulos Xiongmai XM530V200 / IPG-X6M-WEQ.
+A documentação pública do módulo lista ONVIF, mas isso não comprova que todo
+firmware OEM exponha o serviço nem que a URL RTSP seja idêntica entre fabricantes.
+
+Antes de ativar ONVIF:
+- confirmar no menu do dispositivo se ONVIF está habilitado e se a verificação
+  de senha ONVIF está ativada;
+- usar credenciais próprias e não reutilizar ou registrar a senha do app;
+- não expor portas RTSP/ONVIF diretamente à internet; usar VPN para acesso remoto;
+- não instalar firmware de terceiros nem firmware destinado a outro OEM/modelo.
+
+A Xiongmai publicou avisos em 2026 para uma compilação específica
+XM530V200_X6-WEQ_8M V5.00.R02.000807D8.10010.346624.S.ONVIF 21.06,
+relacionados à autenticação ONVIF e à exposição de credenciais RTSP via
+GetStreamUri. O número de compilação informado pelo usuário é
+V5.00.R02.000807D8.10010.346824.0000010, portanto não é uma correspondência
+literal com a versão citada no aviso. Não classificar essa unidade como vulnerável
+ou corrigida sem confirmação do fabricante. A integração deverá exigir
+autenticação ONVIF e evitar registrar URIs retornadas pelo serviço.
