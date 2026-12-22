@@ -34,6 +34,10 @@ class FailoverLLM:
                 self.providers.append(candidate)
         self.active_provider = primary
 
+    def __getattr__(self, name):
+        # Keep provider diagnostics (base URL/model) visible to the pipeline.
+        return getattr(self.active_provider, name)
+
     async def chat(self, messages, tools=None, *, stream=True):
         """Yield one provider's events; retry only before the first event."""
         errors = []
