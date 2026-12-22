@@ -2943,8 +2943,10 @@ class ProvidersOverlay(_HudOverlay):
         self._footer.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
 
         self._pipe = dict(get_pipeline())
-        from memory.config_manager import get_llm_fallbacks
+        from memory.config_manager import (get_llm_fallbacks,
+                                           get_llm_fallback_profiles)
         self._fallback_pids = get_llm_fallbacks()
+        self._fallback_profiles = get_llm_fallback_profiles()
         self._sidecar = get_sidecar_provider()
         self._sidecar_first = get_sidecar_first()
         self._rebuild_body()
@@ -3804,7 +3806,12 @@ class ProvidersOverlay(_HudOverlay):
             creds=creds,
             sidecar=sidecar_pid,
             sidecar_first=self._first_combo.currentData() == "before",
-            llm_fallbacks=list(self._fallback_pids),
+            # Preserve independently configured endpoint/model profiles when
+            # the legacy catalog checklist is used to toggle a provider.
+            llm_fallback_profiles=[
+                profile for profile in self._fallback_profiles
+                if profile["provider_id"] in set(self._fallback_pids)
+            ],
         )
 
         # Providers are cached by configuration; a changed setting must not go
