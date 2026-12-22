@@ -22,7 +22,7 @@ jobs:
       - name: Prepare clean test configuration
         run: |
           mkdir -p config
-          printf '{}\\n' > config/api_keys.json
+          printf '{}\n' > config/api_keys.json
       - name: Compile
         run: python -m compileall -q .
       - name: Tests
