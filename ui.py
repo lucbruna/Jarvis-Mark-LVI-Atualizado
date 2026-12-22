@@ -3823,8 +3823,8 @@ class ProvidersOverlay(_HudOverlay):
             creds=creds,
             sidecar=sidecar_pid,
             sidecar_first=self._first_combo.currentData() == "before",
-            # Preserve independently configured endpoint/model profiles when
-            # the legacy catalog checklist is used to toggle a provider.
+            # Preserve independent endpoint/model profiles when the legacy
+            # provider checklist is used to toggle a provider.
             llm_fallback_profiles=fallback_profiles,
         )
 
