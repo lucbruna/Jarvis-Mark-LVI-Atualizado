@@ -93,22 +93,40 @@ class CameraStream:
                 if read_timeout is not None:
                     params.extend([read_timeout, int(self.config.read_timeout_ms)])
                 try:
-                    capture = factory(self.config.uri, backend, params) if params else factory(
-                        self.config.uri, backend
-                    )
-                except (TypeError, ValueError):
-                    capture = factory(self.config.uri)
+                    try:
+                        capture = factory(self.config.uri, backend, params) if params else factory(
+                            self.config.uri, backend
+                        )
+                    except (TypeError, ValueError):
+                        capture = factory(self.config.uri)
+                except Exception:
+                    raise self._connection_error() from None
             else:
-                capture = self._capture_factory(self.config.uri)
-            if capture is None or not capture.isOpened():
+                try:
+                    capture = self._capture_factory(self.config.uri)
+                except Exception:
+                    raise self._connection_error() from None
+
+            try:
+                opened = capture is not None and capture.isOpened()
+            except Exception:
+                opened = False
+            if not opened:
                 if capture is not None:
-                    capture.release()
-                raise ConnectionError(
-                    f"Não foi possível conectar à câmera '{self.config.name}' "
-                    f"({redact_stream_uri(self.config.uri)}). Verifique rede, URL e credenciais."
-                )
+                    try:
+                        capture.release()
+                    except Exception:
+                        pass
+                raise self._connection_error()
+
             self._capture = capture
             return True
+
+    def _connection_error(self) -> ConnectionError:
+        return ConnectionError(
+            f"Não foi possível conectar à câmera '{self.config.name}' "
+            f"({redact_stream_uri(self.config.uri)}). Verifique rede, URL e credenciais."
+        )
 
     def read(self):
         """Return latest frame, or None when disconnected / unavailable."""
