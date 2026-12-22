@@ -15,7 +15,11 @@ on:
     paths:
       - "providers/failover.py"
       - "providers/engine_pipeline.py"
+      - "main.py"
+      - "ui.py"
+      - "memory/config_manager.py"
       - "tests/test_llm_failover.py"
+      - "tests/test_llm_fallback_config.py"
       - ".github/workflows/jarvis-llm-failover.yml"
 
 jobs:
