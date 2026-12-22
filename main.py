@@ -2469,29 +2469,18 @@ class JarvisLive:
             return registry.build(pid, cfg)
 
         primary_llm = part("llm")
-        fallback_llms = []
+        from providers.fallback_factory import build_fallback_providers
+
         primary_id = str(pipe.get("llm") or "").strip()
         primary_cfg = dict(get_provider_config(primary_id)) if primary_id else {}
-        for profile in get_llm_fallback_profiles():
-            fallback_id = profile["provider_id"]
-            fallback_name = profile["name"]
-            fallback_cfg = dict(get_provider_config(fallback_id))
-            fallback_cfg.update(profile.get("config") or {})
-            # Same provider is valid when this profile points to a distinct
-            # endpoint/model; only an exact duplicate is redundant.
-            if fallback_id == primary_id and fallback_cfg == primary_cfg:
-                continue
-            missing = registry.missing_fields(fallback_id, fallback_cfg)
-            if missing:
-                self.ui.write_log(
-                    f"SYS: backup {fallback_name} skipped; missing: {', '.join(missing)}")
-                continue
-            try:
-                fallback_cfg["log"] = self.ui.write_log
-                fallback_llms.append(registry.build(fallback_id, fallback_cfg))
-            except Exception as exc:
-                self.ui.write_log(
-                    f"SYS: backup {fallback_name} unavailable ({type(exc).__name__}: {str(exc)[:120]})")
+        fallback_llms = build_fallback_providers(
+            profiles=get_llm_fallback_profiles(),
+            primary_id=primary_id,
+            primary_config=primary_cfg,
+            get_provider_config=get_provider_config,
+            registry=registry,
+            log=self.ui.write_log,
+        )
         if fallback_llms:
             from providers.failover import FailoverLLM
             primary_llm = FailoverLLM(primary_llm, fallback_llms,
