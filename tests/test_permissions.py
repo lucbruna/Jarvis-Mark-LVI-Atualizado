@@ -28,10 +28,17 @@ def test_note_calls_show(monkeypatch):
     assert calls, "show callback not called"
 
 
-def test_relaunch_codes():
-    p._shell_execute = lambda exe, params, cwd: 5
+def test_relaunch_codes(monkeypatch):
+    # Exercise the Windows UAC branch on every platform so CI stays green.
+    monkeypatch.setattr(p, "can_elevate", lambda: True)
+    monkeypatch.setattr(p, "_shell_execute", lambda exe, params, cwd: 5)
     assert "declined" in p.relaunch_elevated().lower()
-    p._shell_execute = lambda exe, params, cwd: 42
+    monkeypatch.setattr(p, "_shell_execute", lambda exe, params, cwd: 42)
     assert "Relaunching" in p.relaunch_elevated()
-    p._shell_execute = lambda exe, params, cwd: 0
+    monkeypatch.setattr(p, "_shell_execute", lambda exe, params, cwd: 0)
     assert "refused" in p.relaunch_elevated().lower()
+
+
+def test_relaunch_unsupported(monkeypatch):
+    monkeypatch.setattr(p, "can_elevate", lambda: False)
+    assert "no elevation prompt" in p.relaunch_elevated().lower()
