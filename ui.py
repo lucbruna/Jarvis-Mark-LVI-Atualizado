@@ -2943,6 +2943,8 @@ class ProvidersOverlay(_HudOverlay):
         self._footer.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
 
         self._pipe = dict(get_pipeline())
+        from memory.config_manager import get_llm_fallbacks
+        self._fallback_pid = (get_llm_fallbacks() or [""])[0]
         self._sidecar = get_sidecar_provider()
         self._sidecar_first = get_sidecar_first()
         self._rebuild_body()
@@ -3249,6 +3251,7 @@ class ProvidersOverlay(_HudOverlay):
         if self._mode == "pipeline":
             for slot, num, name, what in self._SLOTS:
                 self._body_lay.addWidget(self._slot_box(slot, num, name, what))
+            self._body_lay.addWidget(self._fallback_box())
         else:
             w, lay = self._box([])
             lay.addWidget(self._label(
@@ -3263,6 +3266,32 @@ class ProvidersOverlay(_HudOverlay):
         self._body_lay.addWidget(self._sidecar_box_widget())
         self._body_lay.addStretch(1)
         self._update_footer()
+
+    def _fallback_box(self) -> QWidget:
+        """Choose one already-configured LLM backup; secrets stay in provider credentials."""
+        head = self._label("④  BACKUP THINKING MODEL", 9, C.PRI, bold=True)
+        w, lay = self._box([head, self._label(
+            "Used only if the primary model fails before producing its first event. "
+            "Configure its endpoint, model and key in ② THINKING first.", 7, C.TEXT_DIM)])
+        box = self._combo()
+        box.addItem("— no backup —", "")
+        seen = set()
+        for pid, _eid, entry, decl in self._catalog("llm"):
+            if not pid or pid == self._pipe.get("llm") or pid in seen:
+                continue
+            seen.add(pid)
+            cfg = self._get_cfg(pid)
+            ready = bool(str(cfg.get("model", "")).strip() and
+                         (str(cfg.get("api_key", "")).strip() or
+                          str(cfg.get("base_url", "")).strip()))
+            label = entry.get("label") or decl.get("label") or pid
+            box.addItem(("✓  " if ready else "⚠  ") + label, pid)
+        ix = box.findData(self._fallback_pid)
+        box.setCurrentIndex(ix if ix >= 0 else 0)
+        box.currentIndexChanged.connect(
+            lambda _i, b=box: setattr(self, "_fallback_pid", b.currentData() or ""))
+        lay.addWidget(box)
+        return w
 
     def _slot_box(self, slot: str, num: str, name: str, what: str) -> QWidget:
         head = self._label(f"{num}  {name}", 9, C.PRI, bold=True)
@@ -3756,6 +3785,7 @@ class ProvidersOverlay(_HudOverlay):
             creds=creds,
             sidecar=sidecar_pid,
             sidecar_first=self._first_combo.currentData() == "before",
+            llm_fallbacks=[self._fallback_pid] if self._fallback_pid else [],
         )
 
         # Providers are cached by configuration; a changed setting must not go
