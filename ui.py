@@ -5578,6 +5578,21 @@ class MainWindow(QMainWindow):
         self._ctrl_btn.clicked.connect(self._toggle_controls)
         lay.addSpacing(4)
         lay.addWidget(self._ctrl_btn)
+        self._ultra_btn = QPushButton("◈")
+        self._ultra_btn.setFixedSize(30, 26)
+        self._ultra_btn.setFont(QFont("Courier New", 12, QFont.Weight.Bold))
+        self._ultra_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._ultra_btn.setToolTip("JARVIS ULTRA — cinematic gesture command center (Ctrl+Shift+J)")
+        self._ultra_btn.setStyleSheet(f"""
+            QPushButton {{
+                color: {C.PRI}; background: {C.PRI_GHO};
+                border: 1px solid {C.PRI_DIM}; border-radius: 4px;
+            }}
+            QPushButton:hover {{ color: {C.WHITE}; border-color: {C.PRI}; }}
+        """)
+        self._ultra_btn.clicked.connect(self._toggle_ultra_hud)
+        lay.addSpacing(4)
+        lay.addWidget(self._ultra_btn)
         lay.addStretch()
 
         mid = QVBoxLayout(); mid.setSpacing(1)
@@ -6504,7 +6519,7 @@ class MainWindow(QMainWindow):
             l.setStyleSheet(f"color: {color}; background: transparent;")
             return l
 
-        lay.addWidget(_fl("[F4] Mute  ·  [F11] Fullscreen"))
+        lay.addWidget(_fl("[F4] Mute  ·  [F11] Fullscreen  ·  [Ctrl+Shift+J] ULTRA HUD"))
         lay.addStretch()
         lay.addWidget(_fl("By FatihMakes", C.PRI_DIM))
         return w
