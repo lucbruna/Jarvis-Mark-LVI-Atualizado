@@ -32,6 +32,12 @@
 - Screenshot / camera capture sent to the model.
 - Image/video/audio processing, OCR, transcription, media creation.
 
+### 📹 IP cameras (RTSP — initial support)
+- Optional RTSP/RTSPS streams for Wi-Fi or wired IP cameras that expose a local stream.
+- Multiple named streams through an isolated camera manager; no CUDA or dedicated GPU required.
+- Credentials remain in memory and are excluded from representations and connection errors.
+- ONVIF discovery, visual camera management, alerts and AI event analysis are planned follow-up work, not included yet. See [camera integration notes](docs/cameras-rtsp.md).
+
 ### 🖥️ System & processes
 - System status, CPU/RAM/GPU meters, volume, brightness, Wi-Fi.
 - Process listing and controlled termination (protected OS processes guarded).
