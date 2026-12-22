@@ -6,8 +6,10 @@ Gestures operate this overlay and never execute destructive desktop actions.
 """
 from __future__ import annotations
 
+import json
 import math
 import time
+from pathlib import Path
 
 from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPen, QRadialGradient
@@ -40,7 +42,14 @@ class _HandWorker(QThread):
             self.status.emit(f"GESTURE ENGINE OFFLINE · install extras ({exc})")
             return
 
-        cap = cv2.VideoCapture(self.camera_index, cv2.CAP_DSHOW if hasattr(cv2, "CAP_DSHOW") else 0)
+        camera_index = self.camera_index
+        try:
+            cfg = json.loads((Path(__file__).resolve().parent.parent / "config" / "api_keys.json").read_text(encoding="utf-8"))
+            camera_index = int(cfg.get("camera_index", camera_index))
+        except Exception:
+            pass
+        backend = cv2.CAP_DSHOW if hasattr(cv2, "CAP_DSHOW") else 0
+        cap = cv2.VideoCapture(camera_index, backend)
         if not cap.isOpened():
             self.status.emit("CAMERA UNAVAILABLE · check Windows camera permission")
             return
@@ -215,14 +224,15 @@ class UltraHudOverlay(QWidget):
             return
         self._gesture = gesture
         now = time.monotonic()
-        if gesture == "PINCH" and now - self._last_action > 1.0:
+        if gesture == "PINCH" and self._last_gesture != "PINCH" and now - self._last_action > 0.65:
             self._last_action = now
             self._activate_at(x, y)
-        elif gesture == "PEACE" and now - self._last_action > 2.0:
+        elif gesture == "PEACE" and self._last_gesture != "PEACE" and now - self._last_action > 1.0:
             self._last_action = now
             self._status = "GESTURE RECOGNISED · SYSTEM STATUS"
             self._status_label.setText(self._status)
             self._dispatch("mostre o status do sistema")
+        self._last_gesture = gesture
 
     def _activate_at(self, x, y):
         # Gesture selection is restricted to the three visible, read-only/action-safe HUD tiles.
