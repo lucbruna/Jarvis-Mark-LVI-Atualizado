@@ -63,7 +63,7 @@ except Exception as _ge:          # noqa: BLE001 - reported, never fatal
 from PyQt6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
     QMainWindow, QPushButton, QScrollArea, QSizePolicy, QSplitter,
-    QGraphicsScene, QGraphicsView,
+    QGraphicsScene, QGraphicsView, QListWidget, QListWidgetItem,
     QStackedWidget, QTextEdit, QVBoxLayout, QWidget, QProgressBar, QSlider,
 )
 
@@ -2944,7 +2944,7 @@ class ProvidersOverlay(_HudOverlay):
 
         self._pipe = dict(get_pipeline())
         from memory.config_manager import get_llm_fallbacks
-        self._fallback_pid = (get_llm_fallbacks() or [""])[0]
+        self._fallback_pids = get_llm_fallbacks()
         self._sidecar = get_sidecar_provider()
         self._sidecar_first = get_sidecar_first()
         self._rebuild_body()
@@ -3265,17 +3265,23 @@ class ProvidersOverlay(_HudOverlay):
 
         self._body_lay.addWidget(self._sidecar_box_widget())
         self._body_lay.addStretch(1)
-        self._update_footer()
-
-    def _fallback_box(self) -> QWidget:
-        """Choose one already-configured LLM backup; secrets stay in provider credentials."""
-        head = self._label("④  BACKUP THINKING MODEL", 9, C.PRI, bold=True)
+        self._u    def _fallback_box(self) -> QWidget:
+        """Choose several configured LLM backups; credentials remain in provider settings."""
+        head = self._label("④  BACKUP THINKING MODELS", 9, C.PRI, bold=True)
         w, lay = self._box([head, self._label(
-            "Used only if the primary model fails before producing its first event. "
-            "Configure its endpoint, model and key in ② THINKING first.", 7, C.TEXT_DIM)])
-        box = self._combo()
-        box.addItem("— no backup —", "")
+            "Select one or more backups. They are attempted in catalog order, "
+            "only when the previous model fails before its first event. "
+            "Configure each endpoint, model and key in ② THINKING first.", 7, C.TEXT_DIM)])
+        listing = QListWidget()
+        listing.setSelectionMode(QListWidget.SelectionMode.NoSelection)
+        listing.setFixedHeight(112)
+        listing.setStyleSheet(
+            f"QListWidget {{ background: {C.DARK}; color: {C.TEXT}; "
+            f"border: 1px solid {C.BORDER}; border-radius: 3px; }}"
+            f"QListWidget::item {{ padding: 4px 7px; }}"
+            f"QListWidget::item:hover {{ background: {C.PRI_GHO}; }}")
         seen = set()
+        selected = set(self._fallback_pids)
         for pid, _eid, entry, decl in self._catalog("llm"):
             if not pid or pid == self._pipe.get("llm") or pid in seen:
                 continue
@@ -3285,13 +3291,25 @@ class ProvidersOverlay(_HudOverlay):
                          (str(cfg.get("api_key", "")).strip() or
                           str(cfg.get("base_url", "")).strip()))
             label = entry.get("label") or decl.get("label") or pid
-            box.addItem(("✓  " if ready else "⚠  ") + label, pid)
-        ix = box.findData(self._fallback_pid)
-        box.setCurrentIndex(ix if ix >= 0 else 0)
-        box.currentIndexChanged.connect(
-            lambda _i, b=box: setattr(self, "_fallback_pid", b.currentData() or ""))
-        lay.addWidget(box)
+            item = QListWidgetItem(("✓  " if ready else "⚠  ") + label)
+            item.setData(Qt.ItemDataRole.UserRole, pid)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if pid in selected
+                               else Qt.CheckState.Unchecked)
+            listing.addItem(item)
+
+        def collect(_item=None):
+            self._fallback_pids = [
+                listing.item(i).data(Qt.ItemDataRole.UserRole)
+                for i in range(listing.count())
+                if listing.item(i).checkState() == Qt.CheckState.Checked
+            ]
+
+        listing.itemChanged.connect(collect)
+        lay.addWidget(listing)
         return w
+
+      return w
 
     def _slot_box(self, slot: str, num: str, name: str, what: str) -> QWidget:
         head = self._label(f"{num}  {name}", 9, C.PRI, bold=True)
@@ -3786,7 +3804,7 @@ class ProvidersOverlay(_HudOverlay):
             creds=creds,
             sidecar=sidecar_pid,
             sidecar_first=self._first_combo.currentData() == "before",
-            llm_fallbacks=[self._fallback_pid] if self._fallback_pid else [],
+            llm_fallbacks=list(self._fallback_pids),
         )
 
         # Providers are cached by configuration; a changed setting must not go
