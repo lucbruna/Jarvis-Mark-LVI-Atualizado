@@ -17,4 +17,3 @@ See `core/action_loader.py` and `core/plugin_loader.py`.
 ## Testing
 Run `python -m providers._tests` for provider tests.
 Run `python -m compileall -q .` for syntax check.
-PY

@@ -10,4 +10,3 @@ Mark LVI can run fully offline:
 6. Memory, file tools, screen capture, and app control work without network.
 
 No API key is required for a fully local setup.
-PY

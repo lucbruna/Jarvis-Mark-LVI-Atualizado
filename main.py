@@ -700,7 +700,7 @@ class JarvisLive:
             notify=lambda msg: self.ui.write_log(f"SYS: {msg}"),
         )
         self.ui.get_plugins = self._plugin_registry.list_for_ui
-        self.ui.get_plugin_settings = self._plugin_registry.settings_schemas  # �sT settings tab
+        self.ui.get_plugin_settings = self._plugin_registry.settings_schemas  # for the settings tab
         self.ui.request_say = self.plugin_say   # plugins: mid-task speech channel
 
         # Hot-reload: watch actions/ and plugins/ for changes and rediscover.
@@ -2813,12 +2813,20 @@ class JarvisLive:
             print(f"[JARVIS] Reconnecting in {delay}s...")
             await asyncio.sleep(delay)
 
+# Live instance, exposed so camera/gesture/dictation plugins can wake, sleep
+# or speak without reaching through the Qt widget tree.
+_JARVIS_INSTANCE = None
+
+
 def main():
+    global _JARVIS_INSTANCE
     ui = JarvisUI("face.png")
 
     def runner():
+        global _JARVIS_INSTANCE
         ui.wait_for_api_key()
         jarvis = JarvisLive(ui)
+        _JARVIS_INSTANCE = jarvis
         try:
             asyncio.run(jarvis.run())
         except KeyboardInterrupt:

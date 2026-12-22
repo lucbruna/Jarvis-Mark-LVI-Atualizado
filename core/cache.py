@@ -9,7 +9,7 @@ WHY THIS EXISTS
     Two tiers, like the memory system: a hot in-process dict for the current
     session, and a JSON file on disk so a restart does not throw the work away.
     TTL per entry; expired entries are dropped lazily on read and eagerly on
-    save. Nothing here knows about Gemini or any specific feature �?" callers
+    save. Nothing here knows about Gemini or any specific feature — callers
     pass a namespace and a key and get back whatever they stored.
 
     Thread-safe: the file is read once at first use and rewritten under a lock.

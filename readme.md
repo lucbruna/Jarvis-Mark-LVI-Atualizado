@@ -1,7 +1,8 @@
 # JARVIS — Mark LVI (Mark-LVI)
 
-> A voice-first desktop assistant with a holographic HUD, 160+ drop-in plugins,
-> local/remote LLM providers, Docker & Git control, and an optional unrestricted mode.
+> A voice-first desktop assistant with an ultra-realistic 3D holographic HUD,
+> face/gesture/voice control, webcam vision, 147 drop-in plugins, local/remote LLM
+> providers, unrestricted autonomous execution, and a fixed GitHub Actions CI.
 
 ![Python](https://img.shields.io/badge/python-3.11-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
@@ -17,10 +18,32 @@
 - Wake word ("Hey Jarvis"), push-to-talk, multi-language voice following.
 - Reasoning models (`<think>` blocks) are filtered out of speech.
 
-### 🖥️ Holographic HUD
-- PyQt6 software-rendered animated head / reactor core, no GPU required.
+### 🖥️ Ultra-realistic 3D Holographic HUD
+- **Three centrepiece styles**, switchable with one click:
+  animated face → **ultra 3D quantum core** → reactor core.
+- `core/holo3d.py`: software 3D with perspective camera, depth ordering,
+  key/fill/rim lighting, Blinn-Phong specular, Fresnel edges, volumetric bloom,
+  gyroscopic rings and a parallax particle field — **no GPU/OpenGL required**.
 - Permission, confirmation and content banners on screen.
 - Audio device picker, settings panels, plugin manager.
+
+### 👁️ Face, hands, voice & webcam (100% local)
+- **`face_auth`**: enroll faces from the webcam (offline OpenCV LBPH), identify
+  who is present, set a fallback PIN, lock/unlock the computer by face, and
+  auto-unlock when the owner returns.
+- **`hand_gesture_control`**: MediaPipe Hands (with OpenCV motion fallback) —
+  open palm, fist, point, pinch-click, peace screenshot, thumbs up/down, OK,
+  wave, swipes and hands-free cursor movement. Events are debounced.
+- **`voice_dictation`**: write into any focused app by voice using local
+  `faster-whisper`, with spoken punctuation in Portuguese, English and Spanish.
+- **`webcam_vision`**: snapshots, AI scene description, face/motion counting and
+  presence/intruder watching (lock when you walk away).
+
+### ⚡ Supreme Executor (no fixed tool limit)
+- **`supreme_executor`**: arbitrary shell/Python execution, elevation via UAC,
+  and an autonomous multi-step planner driven by the LLM.
+- Destructive actions require on-screen confirmation unless **unrestricted mode**
+  is explicitly enabled. See [docs/SUPREME_FEATURES.md](docs/SUPREME_FEATURES.md).
 
 ### 📁 Files & desktop
 - List, read, write, create, move, copy, rename, delete (to Recycle Bin), search, organize desktop.
@@ -62,7 +85,7 @@
 - TLS, QR pairing, remote keys.
 
 ### 🔌 Plugin system
-- 160+ drop-in plugins in `plugins/`.
+- 147 active drop-in plugins in `plugins/` (all load cleanly).
 - Each plugin declares `PLUGIN` and `run()`; settings via `PLUGIN_SETTINGS`.
 - Generic `PluginSettingsOverlay` renders forms automatically.
 
@@ -111,13 +134,15 @@ save_plugin_config("slack_notify", {"webhook_url": "https://hooks.slack.com/..."
 ## 🏗️ Architecture
 
 ```
-core/        # permissions, confirm, sandbox, gemini, llm clients, updater, ...
+core/        # permissions, confirm, sandbox, holo3d, face_engine,
+             # gesture_engine, dictation, gemini, llm clients, updater, ...
 actions/     # built-in tools (file_controller, desktop, computer_control, ...)
-plugins/     # drop-in plugins (160+)
+plugins/     # drop-in plugins (147 active)
 providers/   # STT/LLM/TTS providers + audio + schema
 memory/      # config_manager, memory_manager, cache
 dashboard/   # FastAPI remote dashboard
-ui.py        # PyQt6 HUD
+docs/        # SUPREME_FEATURES.md and architecture/API guides
+ui.py        # PyQt6 HUD (3 centrepiece styles)
 main.py      # orchestration, tool dispatch, permission gating
 ```
 
@@ -174,6 +199,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## 🙏 Credits
 
-Based on [Mark-LVI](https://github.com/FatihMakes/Mark-LVI) by FatihMakes,
-extended with new plugins, unrestricted mode, download/install, Docker control,
-and UI improvements.
+Based on [Mark-LVI](https://github.com/FatihMakes/Mark-LVI) / Mark-LVIII by
+FatihMakes, extended with an ultra-realistic 3D HUD, offline face access,
+hand-gesture and voice dictation control, webcam vision, Supreme Executor,
+unrestricted mode, 147 working plugins, and a repaired GitHub Actions pipeline.

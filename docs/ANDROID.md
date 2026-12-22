@@ -20,4 +20,3 @@ The current Mark LVI is a desktop PyQt application. Porting to Android requires:
 
 ## Recommendation
 Create a separate `android/` directory with a Kivy-based UI that reuses `core/` logic (gemini, memory, actions) where possible, and shares the same plugin system.
-PY

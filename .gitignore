@@ -5,12 +5,15 @@
 # never be.
 
 # ── Secrets. Committing any of these publishes them. ──────────────────────────
-config/api_keys.json          # your Gemini API key, plus per-plugin credentials
-config/certs/                 # the dashboard's TLS private key and certificate
-config/whatsapp_web/          # a LINKED WhatsApp session — committing it hands
-                              # somebody your WhatsApp account, not just a key
-**/token*.json                # Google OAuth tokens (Gmail / Calendar plugins)
-**/client_secret*.json        # Google OAuth client secrets
+# Comments MUST be on their own lines: git treats a trailing "# ..." as part of
+# the pattern, which silently un-ignores the file.
+config/api_keys.json
+config/certs/
+config/whatsapp_web/
+config/faces/
+memory/faces/
+**/token*.json
+**/client_secret*.json
 *credentials*.json
 .env
 .env.*
@@ -18,6 +21,7 @@ config/whatsapp_web/          # a LINKED WhatsApp session — committing it hand
 # ── Personal data the assistant accumulates about you ─────────────────────────
 memory/long_term.json
 memory/*.db
+JarvisScreenshots/
 
 # ── Python build noise ────────────────────────────────────────────────────────
 __pycache__/

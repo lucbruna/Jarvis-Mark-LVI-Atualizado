@@ -6,4 +6,3 @@
 - Piper: voices are cached after first load; keep the process warm.
 - Cache: `core/cache.py` memoizes screen reads, web searches, and summaries.
 - Noise gate: set `JARVIS_NOISE_GATE=60` to drop quiet blocks.
-PY

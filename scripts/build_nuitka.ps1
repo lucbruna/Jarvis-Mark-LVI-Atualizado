@@ -6,4 +6,3 @@ python -m nuitka --standalone --onefile --enable-plugin=pyqt6 `
   --include-package=providers --include-package=memory --include-package=dashboard `
   --output-dir=dist_nuitka main.py
 Write-Output "Build complete: dist_nuitka\main.exe"
-PY

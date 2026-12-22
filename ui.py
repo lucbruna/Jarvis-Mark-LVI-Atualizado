@@ -68,6 +68,11 @@ from PyQt6.QtWidgets import (
 )
 
 try:
+    from core.holo3d import Ultra3DStage
+except Exception:
+    Ultra3DStage = None
+
+try:
     from core.avatar import HoloAvatar
 except Exception:      # pragma: no cover — HUD must never die over cosmetics
     HoloAvatar = None
@@ -434,6 +439,14 @@ class HudCanvas(QWidget):
             except Exception:
                 self._avatar = None
 
+        # Ultra-realistic software 3D stage (perspective + PBR-style lighting).
+        self._ultra = None
+        if Ultra3DStage is not None:
+            try:
+                self._ultra = Ultra3DStage()
+            except Exception:
+                self._ultra = None
+
         # Which centrepiece to draw. Read once here and changed live by the
         # settings toggle; the avatar object is kept either way so switching
         # back is instant and costs no reload.
@@ -617,7 +630,9 @@ class HudCanvas(QWidget):
         # starts talking. Same lesson the head's sway taught.
         self._core_phase += min(0.10, max(0.0, dt))
 
-        if self._avatar is not None and self.hud_style == "face":
+        if self._ultra is not None and self.hud_style == "ultra3d":
+            self._ultra.step(dt, amp, speaking=self.speaking, state=self.state)
+        elif self._avatar is not None and self.hud_style == "face":
             self._avatar.step(dt, amp, speaking=self.speaking,
                               muted=self.muted, state=self.state,
                               v_open=v_open, v_wide=v_wide or 0.0,
@@ -893,6 +908,19 @@ class HudCanvas(QWidget):
                 else:
                     _acc = qcol(C.PRI)
             self._avatar.paint(p, cx, _head_cy, _r_head, _main, _acc, qcol(C.BG))
+
+        elif self._ultra is not None and self.hud_style == "ultra3d":
+            _band_t = 12.0
+            _band_h = max(60.0, _sy_status - 12.0 - _band_t)
+            _r = min(W * 0.46, _band_h / 2.0)
+            if self.muted:
+                _main = _acc = qcol(C.MUTED_C)
+            else:
+                _main = qcol(C.PRI)
+                _acc = qcol(C.ACC) if self.speaking else (
+                    qcol(C.GREEN) if self.state == "LISTENING" else qcol(C.ACC2))
+            self._ultra.paint(p, cx, _band_t + _band_h / 2.0, _r,
+                              _main, _acc, qcol(C.BG))
 
         # reactor core — the other centrepiece, and the fallback if the head
         # could not be built. There is no third path: the old face.png branch
@@ -6694,7 +6722,9 @@ class MainWindow(QMainWindow):
 
     def _refresh_hud_btn(self):
         from memory.config_manager import get_hud_style
-        face = get_hud_style() == "face"
+        cur = get_hud_style()
+        face = cur == "face"
+        ultra = cur == "ultra3d"
         # Neither state is "off", so both read as active — this is a choice
         # between two things, not a switch with a disabled side.
         style = f"""
@@ -6702,21 +6732,25 @@ class MainWindow(QMainWindow):
                 border: 1px solid {C.BORDER_A}; border-radius: 3px;
                 text-align: left; padding: 0 8px; }}
             QPushButton:hover {{ color: {C.WHITE}; border: 1px solid {C.BORDER_B}; }}"""
-        self._hud_btn.setText("🧑  HUD: ANIMATED FACE" if face
-                              else "◉  HUD: REACTOR CORE")
+        labels = {
+            "face":   ("🧑  HUD: ANIMATED FACE",
+                       "An animated head that speaks your words and shows what JARVIS is doing. Tap for the 3D quantum core."),
+            "ultra3d": ("✨  HUD: ULTRA 3D CORE",
+                        "Ultra-realistic software 3D holographic core with lighting, gyro rings and parallax particles. Tap for the reactor core."),
+            "core":   ("◉  HUD: REACTOR CORE",
+                       "A reactor core that turns with the state and moves with your voice. Tap for the animated head."),
+        }
+        label, tip = labels.get(cur, labels["face"])
+        self._hud_btn.setText(label)
         self._hud_btn.setStyleSheet(style)
-        self._hud_btn.setToolTip(
-            "An animated head that speaks your words and shows what JARVIS is "
-            "doing. Tap to switch to the reactor core."
-            if face else
-            "A reactor core that turns with the state and moves with your voice. "
-            "Tap to switch to the animated head.")
+        self._hud_btn.setToolTip(tip)
 
     def _toggle_hud_style(self):
-        """Swap the centrepiece. Both objects stay in memory, so the change is
-        instant and switching back costs nothing."""
+        """Cycle the centrepiece: face -> ultra 3D -> reactor core -> face."""
         from memory.config_manager import get_hud_style, save_hud_style
-        want = "core" if get_hud_style() == "face" else "face"
+        order = ("face", "ultra3d", "core")
+        cur = get_hud_style()
+        want = order[(order.index(cur) + 1) % len(order)] if cur in order else "face"
         save_hud_style(want)
         try:
             self.hud.hud_style = want
@@ -6724,9 +6758,7 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
         self._refresh_hud_btn()
-        self._log.append_log(
-            "SYS: HUD switched to the animated face." if want == "face"
-            else "SYS: HUD switched to the reactor core.")
+        self._log.append_log(f"SYS: HUD switched to {want}.")
 
     def _toggle_ptt(self):
         from memory.config_manager import (get_push_to_talk_enabled,

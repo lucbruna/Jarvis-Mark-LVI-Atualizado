@@ -106,5 +106,4 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
             return (outcome.done if code2 == 0 else outcome.failed)("docker_control", note=f"cloned+compose {repo}", output=out + "\n" + out2)
         return outcome.done("docker_control", note=f"cloned {repo}", output=out)
     return outcome.failed("docker_control", f"unknown action: {action}")
-PYEOF
 

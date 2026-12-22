@@ -17,6 +17,9 @@ jobs:
           pip install pytest
       - name: Compile
         run: python -m compileall -q .
-      - name: Tests
+      - name: Provider self-tests
         run: python -m providers._tests
-PY
+      - name: Unit tests
+        run: python -m pytest tests/ -q
+      - name: Validate plugin contracts
+        run: python -c "from core.plugin_loader import discover_plugins; from pathlib import Path; r=discover_plugins(Path('plugins'), set(), logger=print); print('valid plugins:', len(r.list_for_ui()))"

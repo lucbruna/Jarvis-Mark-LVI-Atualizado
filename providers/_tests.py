@@ -527,8 +527,9 @@ def test_costs_nothing_when_unused():
     code = (
         "import sys, json, time;"
         "sys.path.insert(0, r'" + str(Path(__file__).resolve().parent.parent) + "');"
+        "import os;"
         "p='config/api_keys.json';"
-        "d=json.load(open(p,encoding='utf-8'));"
+        "d=json.load(open(p,encoding='utf-8')) if os.path.exists(p) else {};"
         "d.pop('providers',None);"
         "open(p,'w',encoding='utf-8').write(json.dumps(d,indent=4));"
         "import core.gemini as g;"
@@ -981,9 +982,9 @@ def test_panel_settings_survive():
                                        save_provider_mode,
                                        save_sidecar_provider)
 
-    restore = json.loads(
-        (Path(__file__).resolve().parent.parent /
-         "config" / "api_keys.json").read_text(encoding="utf-8")).get("providers")
+    _cfg_file = Path(__file__).resolve().parent.parent / "config" / "api_keys.json"
+    restore = (json.loads(_cfg_file.read_text(encoding="utf-8")).get("providers")
+               if _cfg_file.exists() else None)
 
     try:
         save_provider_mode("gemini")
