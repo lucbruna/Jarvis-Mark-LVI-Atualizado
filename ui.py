@@ -4799,11 +4799,18 @@ class MainWindow(QMainWindow):
         sc_ultra.activated.connect(self._toggle_ultra_hud)
 
     def _dispatch_ultra_command(self, command: str) -> None:
-        """Send HUD text/gesture requests through the existing assistant loop."""
+        """Send HUD requests through the existing, thread-safe assistant bridge.
+
+        The callback schedules work on the assistant's asyncio loop itself.
+        Keep this invocation on the Qt thread because its sleep/error paths may
+        update widgets such as the activity log.
+        """
         callback = self.on_text_command
         if callback:
-            threading.Thread(target=callback, args=(str(command),), daemon=True,
-                             name="jarvis-ultra-command").start()
+            try:
+                callback(str(command))
+            except Exception as exc:
+                self.write_log(f"ERR: JARVIS ULTRA command failed — {exc}")
         else:
             self.write_log("SYS: Assistant command channel is not ready.")
 
