@@ -27,3 +27,5 @@ jobs:
         run: python -m compileall -q .
       - name: Tests
         run: python -m providers._tests
+      - name: RTSP camera unit tests
+        run: python -m pytest -q tests/test_camera_manager.py
