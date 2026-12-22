@@ -4764,6 +4764,37 @@ class MainWindow(QMainWindow):
         sc_intr = QShortcut(QKeySequence("Escape"), self)
         sc_intr.activated.connect(self._do_interrupt)
 
+        # Immersive gesture HUD is opt-in: webcam access starts only when the
+        # user opens it. Ctrl+Shift+J toggles the full-screen command centre.
+        self._ultra_hud = None
+        sc_ultra = QShortcut(QKeySequence("Ctrl+Shift+J"), self)
+        sc_ultra.activated.connect(self._toggle_ultra_hud)
+
+    def _dispatch_ultra_command(self, command: str) -> None:
+        """Send HUD text/gesture requests through the existing assistant loop."""
+        callback = self.on_text_command
+        if callback:
+            threading.Thread(target=callback, args=(str(command),), daemon=True,
+                             name="jarvis-ultra-command").start()
+        else:
+            self.write_log("SYS: Assistant command channel is not ready.")
+
+    def _toggle_ultra_hud(self) -> None:
+        """Open/close the cinematic HUD without replacing the existing UI."""
+        try:
+            if self._ultra_hud is not None and self._ultra_hud.isVisible():
+                self._ultra_hud.close()
+                self._ultra_hud = None
+                return
+            from core.ultra_hud import UltraHudOverlay
+            self._ultra_hud = UltraHudOverlay(
+                command_callback=self._dispatch_ultra_command
+            )
+            self._ultra_hud.showFullScreen()
+            self.write_log("SYS: JARVIS ULTRA command centre online. Ctrl+Shift+J to toggle.")
+        except Exception as exc:
+            self.write_log(f"ERR: JARVIS ULTRA could not start — {exc}")
+
     def _show_camera_frame(self, img_bytes: bytes):
         """Slot — display camera preview overlay (main thread)."""
         self._cam_preview.show_frame(img_bytes)
