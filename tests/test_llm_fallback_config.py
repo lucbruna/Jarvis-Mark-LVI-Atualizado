@@ -61,7 +61,7 @@ class LLMFallbackConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             config_dir = Path(directory)
             config_file = config_dir / "api_keys.json"
-            with patch.object(config_manager, "CONFIG_DIR", config_dir), \\
+            with patch.object(config_manager, "CONFIG_DIR", config_dir), \
                  patch.object(config_manager, "CONFIG_FILE", config_file):
                 config_manager.save_providers(llm_fallback_profiles=values)
                 saved = json.loads(config_file.read_text(encoding="utf-8"))
