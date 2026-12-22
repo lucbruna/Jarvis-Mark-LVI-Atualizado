@@ -439,6 +439,17 @@ def get_pipeline() -> dict:
     return dict(val) if isinstance(val, dict) else {}
 
 
+def get_llm_fallbacks() -> list[str]:
+    """Ordered backup language-model provider IDs, if configured."""
+    value = get_providers().get("llm_fallbacks")
+    if isinstance(value, str):
+        value = [item.strip() for item in value.split(",")]
+    if not isinstance(value, (list, tuple)):
+        return []
+    return list(dict.fromkeys(str(item).strip() for item in value
+                              if str(item).strip()))
+
+
 def get_sidecar_provider() -> str:
     """The provider id used for one-shot calls when Gemini cannot answer them,
     or '' for none.
@@ -515,7 +526,8 @@ def save_sidecar_first(enabled: bool) -> None:
 
 
 def save_providers(mode: str = None, pipeline: dict = None, creds: dict = None,
-                   sidecar: str = None, sidecar_first: bool = None) -> None:
+                   sidecar: str = None, sidecar_first: bool = None,
+                   llm_fallbacks: list = None) -> None:
     """Write the whole providers block in ONE file write.
 
     The settings panel used to call five setters in a row — one per provider's
@@ -563,6 +575,11 @@ def save_providers(mode: str = None, pipeline: dict = None, creds: dict = None,
         block["sidecar"] = str(sidecar or "").strip()
     if sidecar_first is not None:
         block["sidecar_first"] = bool(sidecar_first)
+    if llm_fallbacks is not None:
+        primary = str((block.get("pipeline") or {}).get("llm", "")).strip()
+        ordered = list(dict.fromkeys(str(pid).strip() for pid in llm_fallbacks
+                                     if str(pid).strip() and str(pid).strip() != primary))
+        block["llm_fallbacks"] = ordered
 
     data["providers"] = block
     CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
