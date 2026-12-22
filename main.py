@@ -2451,7 +2451,7 @@ class JarvisLive:
             return
 
         from memory.config_manager import (get_pipeline, get_provider_config,
-                                           get_llm_fallbacks)
+                                           get_llm_fallback_profiles)
         from providers import registry
         from providers.engine_pipeline import PipelineEngine
 
@@ -2470,21 +2470,28 @@ class JarvisLive:
 
         primary_llm = part("llm")
         fallback_llms = []
-        for fallback_id in get_llm_fallbacks():
-            if fallback_id == str(pipe.get("llm") or "").strip():
-                continue
+        primary_id = str(pipe.get("llm") or "").strip()
+        primary_cfg = dict(get_provider_config(primary_id)) if primary_id else {}
+        for profile in get_llm_fallback_profiles():
+            fallback_id = profile["provider_id"]
+            fallback_name = profile["name"]
             fallback_cfg = dict(get_provider_config(fallback_id))
+            fallback_cfg.update(profile.get("config") or {})
+            # Same provider is valid when this profile points to a distinct
+            # endpoint/model; only an exact duplicate is redundant.
+            if fallback_id == primary_id and fallback_cfg == primary_cfg:
+                continue
             missing = registry.missing_fields(fallback_id, fallback_cfg)
             if missing:
                 self.ui.write_log(
-                    f"SYS: backup {fallback_id} skipped; missing: {', '.join(missing)}")
+                    f"SYS: backup {fallback_name} skipped; missing: {', '.join(missing)}")
                 continue
             try:
                 fallback_cfg["log"] = self.ui.write_log
                 fallback_llms.append(registry.build(fallback_id, fallback_cfg))
             except Exception as exc:
                 self.ui.write_log(
-                    f"SYS: backup {fallback_id} unavailable ({type(exc).__name__}: {str(exc)[:120]})")
+                    f"SYS: backup {fallback_name} unavailable ({type(exc).__name__}: {str(exc)[:120]})")
         if fallback_llms:
             from providers.failover import FailoverLLM
             primary_llm = FailoverLLM(primary_llm, fallback_llms,

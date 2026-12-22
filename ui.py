@@ -2971,8 +2971,10 @@ class ProvidersOverlay(_HudOverlay):
         self._footer.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
 
         self._pipe = dict(get_pipeline())
-        from memory.config_manager import get_llm_fallbacks
+        from memory.config_manager import (get_llm_fallbacks,
+                                           get_llm_fallback_profiles)
         self._fallback_pids = get_llm_fallbacks()
+        self._fallback_profiles = get_llm_fallback_profiles()
         self._sidecar = get_sidecar_provider()
         self._sidecar_first = get_sidecar_first()
         self._rebuild_body()
@@ -3824,6 +3826,23 @@ class ProvidersOverlay(_HudOverlay):
         if sidecar_pid and sidecar_eid:
             creds.setdefault(sidecar_pid, {}).setdefault("catalog", sidecar_eid)
 
+        selected_ids = set(self._fallback_pids)
+        fallback_profiles = [
+            dict(profile) for profile in self._fallback_profiles
+            if profile["provider_id"] in selected_ids
+        ]
+        known_ids = {profile["provider_id"] for profile in fallback_profiles}
+        for fallback_id in self._fallback_pids:
+            if fallback_id not in known_ids:
+                fallback_profiles.append({
+                    "profile_id": f"legacy-{fallback_id}",
+                    "name": fallback_id,
+                    "provider_id": fallback_id,
+                    "config": {},
+                    "enabled": True,
+                })
+                known_ids.add(fallback_id)
+
         save_providers(
             mode=self._mode,
             pipeline={"stt": self._pipe.get("stt", ""),
@@ -3832,7 +3851,9 @@ class ProvidersOverlay(_HudOverlay):
             creds=creds,
             sidecar=sidecar_pid,
             sidecar_first=self._first_combo.currentData() == "before",
-            llm_fallbacks=list(self._fallback_pids),
+            # Preserve independent endpoint/model profiles when the legacy
+            # provider checklist is used to toggle a provider.
+            llm_fallback_profiles=fallback_profiles,
         )
 
         # Providers are cached by configuration; a changed setting must not go
