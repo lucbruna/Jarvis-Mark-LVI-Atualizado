@@ -57,7 +57,7 @@ def _write_memory_file(memory: dict) -> None:
     temp_path = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", newline="\\n",
+            mode="w", encoding="utf-8", newline="\n",
             dir=str(MEMORY_PATH.parent), prefix=f"{MEMORY_PATH.name}.",
             suffix=".tmp", delete=False,
         ) as handle:
