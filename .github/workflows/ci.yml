@@ -7,6 +7,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install Linux Qt runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -15,6 +19,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install pytest
+      - name: Prepare clean test configuration
+        run: |
+          mkdir -p config
+          printf '{}\\n' > config/api_keys.json
       - name: Compile
         run: python -m compileall -q .
       - name: Tests
