@@ -86,3 +86,19 @@ def test_failed_connection_releases_capture_and_uses_safe_error():
         stream.connect()
     assert "secret" not in str(err.value) and "admin" not in str(err.value)
     assert made[0].released
+
+
+def test_factory_exception_does_not_leak_camera_credentials():
+    def broken_factory(uri):
+        raise RuntimeError(f"decoder failed for {uri}")
+    stream = CameraStream(
+        CameraConfig("Entrada", "rtsp://admin:secret@192.168.1.20/live?token=private"),
+        broken_factory,
+    )
+    with pytest.raises(ConnectionError) as err:
+        stream.connect()
+    message = str(err.value)
+    assert "secret" not in message
+    assert "admin" not in message
+    assert "private" not in message
+    assert "192.168.1.20" in message
