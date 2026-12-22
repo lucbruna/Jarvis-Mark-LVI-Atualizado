@@ -32,7 +32,7 @@ def _validate_uri(uri: str) -> str:
     parts = urlsplit(value)
     if parts.scheme.lower() not in {"rtsp", "rtsps"} or not parts.hostname:
         raise ValueError("O endereço deve usar RTSP ou RTSPS e informar o host.")
-    if any(ch in value for ch in ("\\r", "\\n", "\\x00")):
+    if any(ord(ch) < 32 for ch in value):
         raise ValueError("O endereço da câmera contém caracteres inválidos.")
     try:
         _ = parts.port
