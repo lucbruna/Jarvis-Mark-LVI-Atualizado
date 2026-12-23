@@ -18,17 +18,40 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install pyinstaller
-      - name: Build
+          pip install nuitka
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Build executable with Nuitka
+        run: python scripts/build_nuitka.py
+      - name: Verify expected executable
+        shell: pwsh
         run: |
-          pyinstaller --noconfirm --windowed --name Jarvis-Mark-LVI main.py
+          $exe = "dist_nuitka\Mark-LVI.exe"
+          if (-not (Test-Path $exe)) {
+            throw "Expected Nuitka executable not found: $exe"
+          }
+          Get-Item $exe | Select-Object FullName, Length
+      - name: Build installer with Inno Setup
+        shell: pwsh
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\marklvi.iss
+          $setup = Get-ChildItem "installer\output\MarkLVI-Setup-*.exe" |
+            Select-Object -First 1
+          if (-not $setup) {
+            throw "Inno Setup did not produce installer\output\MarkLVI-Setup-*.exe"
+          }
+          Write-Host "Installer: $($setup.FullName)"
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Jarvis-Mark-LVI
-          path: dist/Jarvis-Mark-LVI/
+          name: Mark-LVI
+          path: |
+            dist_nuitka\Mark-LVI.exe
+            installer\output\MarkLVI-Setup-*.exe
       - name: Create Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/Jarvis-Mark-LVI/**/*
+          files: |
+            dist_nuitka\Mark-LVI.exe
+            installer\output\MarkLVI-Setup-*.exe

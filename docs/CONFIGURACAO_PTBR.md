@@ -17,7 +17,8 @@ permissões do Windows, atalhos e diagnóstico de falhas.
 | Rede | Internet para Gemini Live e provedores em nuvem; rede local (LAN) para câmeras IP |
 
 Dependências obrigatórias: `requirements.txt` (inclui `PyQt6`, `numpy`,
-`opencv-python`, `google-genai`, `httpx`, `cryptography`, `fastapi`).
+`opencv-contrib-python` — necessário para `cv2.face`/LBPH —, `google-genai`,
+`httpx`, `cryptography`, `fastapi`).
 Extras pesados (opt-in): `requirements-optional.txt` (`pandas`, `pydub`,
 `mediapipe`, `faster-whisper`, `piper-tts`, `openwakeword`).
 
@@ -45,11 +46,13 @@ python -m playwright install chromium
 > **Nota sobre extras em Python 3.15+:** `faster-whisper` depende de `av` (PyAV),
 > que ainda não publica wheels para Python 3.15 e exige compilação local. Use
 > **Python 3.11** (recomendado e validado na CI) se quiser ditado local com
-> Whisper. `mediapipe` pode puxar `opencv-contrib-python` e substituir o módulo
-> `cv2` de `opencv-python`; ao instalar, verifique com
-> `python -c "import cv2; print(cv2.__version__)"` e, se houver conflito,
-> reinstale `opencv-python` por último. Sem esses extras o app continua
-> funcionando com gestos OpenCV, voz do sistema/nuvem e visão por provedor.
+> Whisper. Não instale `opencv-python` junto com `opencv-contrib-python`:
+> as duas distribuições conflitam no módulo `cv2` e quebram `cv2.face` (LBPH).
+> Após instalar extras, verifique com
+> `python -c "import cv2; print(cv2.__version__, hasattr(cv2, 'face'))"`;
+> se `face` não aparecer, reinstale `opencv-contrib-python` por último.
+> Sem esses extras o app continua funcionando com gestos OpenCV, voz do
+> sistema/nuvem e visão por provedor.
 
 ### Build e instalador Windows
 

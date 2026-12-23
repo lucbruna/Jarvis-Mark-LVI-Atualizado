@@ -20,6 +20,8 @@ from __future__ import annotations
 import base64
 import json
 import os
+import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -31,6 +33,16 @@ BACKUP_DIR = CONFIG_DIR / "backups"
 KEY_PATH = CONFIG_DIR / ".jarvis.key"
 ENVELOPE_KEY = "__jarvis_encrypted__"
 MAX_BACKUPS = 5
+_IO_LOCK = threading.RLock()
+
+
+def _unique_tmp(path: Path) -> Path:
+    """Arquivo temporário único na mesma pasta, seguro para escrita concorrente."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(
+        prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+    os.close(fd)
+    return Path(name)
 
 
 class ConfigCryptoError(RuntimeError):
@@ -57,14 +69,22 @@ def _restrict_permissions(path: Path) -> None:
 
 def _machine_key() -> bytes:
     """Lê (ou cria, atomically) a chave local de 32 bytes."""
-    if not KEY_PATH.exists():
-        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        key = os.urandom(32)
-        tmp = KEY_PATH.with_suffix(".tmp")
-        tmp.write_bytes(key)
-        _restrict_permissions(tmp)
-        os.replace(tmp, KEY_PATH)
-    return KEY_PATH.read_bytes()
+    with _IO_LOCK:
+        if not KEY_PATH.exists():
+            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            key = os.urandom(32)
+            tmp = _unique_tmp(KEY_PATH)
+            try:
+                tmp.write_bytes(key)
+                _restrict_permissions(tmp)
+                os.replace(tmp, KEY_PATH)
+            finally:
+                if tmp.exists():
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        pass
+        return KEY_PATH.read_bytes()
 
 
 def _dpapi_encrypt(raw: bytes) -> str:
@@ -88,9 +108,11 @@ def _dpapi_encrypt(raw: bytes) -> str:
     if not crypt32.CryptProtectData(ctypes.byref(src), None, None, None,
                                     None, 0, ctypes.byref(dst)):
         raise OSError("CryptProtectData failed")
-    blob = ctypes.string_at(dst.pbData, dst.cbData)
-    crypt32.CryptFreeBlob.argtypes = [ctypes.POINTER(_DATA_BLOB)]
-    crypt32.CryptFreeBlob(ctypes.byref(dst))
+    try:
+        blob = ctypes.string_at(dst.pbData, dst.cbData)
+    finally:
+        crypt32.CryptFreeBlob.argtypes = [ctypes.POINTER(_DATA_BLOB)]
+        crypt32.CryptFreeBlob(ctypes.byref(dst))
     return "dpapi:" + base64.b64encode(blob).decode("ascii")
 
 
@@ -114,12 +136,13 @@ def _dpapi_decrypt(stored: str) -> bytes:
         ctypes.create_string_buffer(raw), ctypes.POINTER(ctypes.c_byte)))
     dst = _DATA_BLOB()
     if not crypt32.CryptUnprotectData(ctypes.byref(src), None, None, None,
-                                      None, None, 0, ctypes.byref(dst)):
+                                      None, 0, ctypes.byref(dst)):
         raise OSError("CryptUnprotectData failed")
-    out = ctypes.string_at(dst.pbData, dst.cbData)
-    crypt32.CryptFreeBlob.argtypes = [ctypes.POINTER(_DATA_BLOB)]
-    crypt32.CryptFreeBlob(ctypes.byref(dst))
-    return out
+    try:
+        return ctypes.string_at(dst.pbData, dst.cbData)
+    finally:
+        crypt32.CryptFreeBlob.argtypes = [ctypes.POINTER(_DATA_BLOB)]
+        crypt32.CryptFreeBlob(ctypes.byref(dst))
 
 
 def encrypt_text(secret: str) -> str:
@@ -231,7 +254,7 @@ def _backup_existing(target: Path) -> None:
         envelope = {ENVELOPE_KEY: encrypt_text(
             json.dumps(previous, indent=4, ensure_ascii=False)
         )}
-        tmp = backup.with_suffix(".tmp")
+        tmp = _unique_tmp(backup)
         try:
             tmp.write_text(json.dumps(envelope, ensure_ascii=False), encoding="utf-8")
             _restrict_permissions(tmp)
@@ -255,28 +278,29 @@ def _backup_existing(target: Path) -> None:
 
 def _write_envelope(target: Path, data: dict) -> None:
     """Grava o envelope cifrado atomicamente, sem criar backup (interno)."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    envelope = {ENVELOPE_KEY: encrypt_text(
-        json.dumps(data, indent=4, ensure_ascii=False)
-    )}
-    tmp = target.with_name(target.name + ".tmp")
-    try:
-        tmp.write_text(json.dumps(envelope, ensure_ascii=False), encoding="utf-8")
-        _restrict_permissions(tmp)
-        os.replace(tmp, target)
-    finally:
-        if tmp.exists():
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
+    with _IO_LOCK:
+        envelope = {ENVELOPE_KEY: encrypt_text(
+            json.dumps(data, indent=4, ensure_ascii=False)
+        )}
+        tmp = _unique_tmp(target)
+        try:
+            tmp.write_text(json.dumps(envelope, ensure_ascii=False), encoding="utf-8")
+            _restrict_permissions(tmp)
+            os.replace(tmp, target)
+        finally:
+            if tmp.exists():
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
 
 
 def write_config(data: dict, path: Path | str | None = None) -> None:
     """Grava a configuração sempre cifrada, de forma atômica, com backup cifrado."""
     target = Path(path) if path is not None else DEFAULT_CONFIG_FILE
-    _backup_existing(target)
-    _write_envelope(target, data)
+    with _IO_LOCK:
+        _backup_existing(target)
+        _write_envelope(target, data)
 
 
 def restore_backup(backup_path: Path | str, path: Path | str | None = None) -> None:
@@ -285,7 +309,8 @@ def restore_backup(backup_path: Path | str, path: Path | str | None = None) -> N
     target = Path(path) if path is not None else DEFAULT_CONFIG_FILE
     if not backup.exists():
         raise FileNotFoundError(f"Backup não encontrado: {backup.name}")
-    data = read_config(backup)
-    if not isinstance(data, dict):
-        raise ConfigCryptoError("Backup inválido.")
-    _write_envelope(target, data)
+    with _IO_LOCK:
+        data = read_config(backup)
+        if not isinstance(data, dict):
+            raise ConfigCryptoError("Backup inválido.")
+        _write_envelope(target, data)

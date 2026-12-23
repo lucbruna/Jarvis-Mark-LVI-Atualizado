@@ -1358,11 +1358,22 @@ class JarvisLive:
 
         return out
 
+    @staticmethod
+    def _tool_log_safe(value) -> str:
+        """Remove senhas, tokens e URLs com credenciais antes de logar."""
+        try:
+            from core.residential_vision import redact, sanitize
+            if isinstance(value, (dict, list, tuple)):
+                return str(sanitize(value))
+            return redact(str(value))
+        except Exception:
+            return "[redacted]"
+
     async def _execute_tool(self, fc) -> types.FunctionResponse:
         name = fc.name
         args = dict(fc.args or {})
 
-        print(f"[JARVIS] 🔧 {name}  {args}")
+        print(f"[JARVIS] 🔧 {name}  {self._tool_log_safe(args)}")
         self.ui.set_state("THINKING")
 
 
@@ -1372,7 +1383,7 @@ class JarvisLive:
             value    = args.get("value", "")
             if key and value:
                 update_memory({category: {key: {"value": value}}})
-                print(f"[Memory] 💾 save_memory: {category}/{key} = {value}")
+                print(f"[Memory] 💾 save_memory: {category}/{key} = {self._tool_log_safe(value)}")
             if not self.ui.muted:
                 self.ui.set_state("LISTENING")
             return types.FunctionResponse(
@@ -1514,7 +1525,7 @@ class JarvisLive:
         if not self.ui.muted:
             self.ui.set_state("LISTENING")
 
-        print(f"[JARVIS] 📤 {name} → {str(result)[:80]}")
+        print(f"[JARVIS] 📤 {name} → {self._tool_log_safe(result)[:80]}")
 
         # A refusal is reported here rather than at each of the twenty-odd
         # places that can produce one, so a new action cannot forget to do it.

@@ -9,11 +9,13 @@ depender de GPU ou de modelos locais pesados.
 Segurança por desenho (opt-in):
   * Nenhuma câmera é conectada sem cadastro explícito; o monitor fica DESLIGADO
     por padrão.
-  * Apenas endereços da rede local (privados/loopback/link-local, ou subnets
-    permitidas explicitamente) são aceitos — bloqueia SSRF para a internet e
-    para metadados de nuvem.
-  * Senhas são cifradas em repouso (Fernet ou DPAPI no Windows) e nunca entram
-    em logs, mensagens de erro ou na lista devolvida à interface.
+  * Apenas endereços da rede local (privados/loopback, ou subnets permitidas
+    explicitamente) são aceitos; endereços não especificados, multicast,
+    link-local/metadados e IPv4-mapped IPv6 são bloqueados antes da conexão.
+  * O hostname é resolvido uma única vez e o IP validado é "pinado" na URL
+    entregue ao OpenCV, impedindo DNS rebinding entre validação e abertura.
+  * Senhas e tokens de URL são cifrados em repouso (Fernet ou DPAPI no Windows)
+    e nunca entram em logs, mensagens de erro ou na lista devolvida à interface.
   * Arquivos de configuração e snapshots são ignorados pelo git.
 
 Uso típico:
@@ -21,7 +23,7 @@ Uso típico:
     rv.add_camera(name="Portão", kind="ip", host="192.168.1.50",
                   username="admin", password="...")
     rv.test_camera(rv.load_cameras()[0])
-    monitor = rv.ResidentialMonitor(on_event=my_callback)
+    monitor = rv.ResidentialMonitor.shared()
     monitor.start()
 """
 from __future__ import annotations
@@ -33,6 +35,7 @@ import os
 import re
 import socket
 import struct
+import tempfile
 import threading
 import time
 import uuid
@@ -40,6 +43,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Optional
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit, urlunsplit
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 CONFIG_DIR = BASE_DIR / "config"
@@ -49,19 +53,33 @@ EVENTS_PATH = CONFIG_DIR / "residential_events.json"
 SNAPSHOT_DIR = BASE_DIR / "JarvisSecurity"
 
 KINDS = ("ip", "rtsp", "onvif")
-EVENT_KINDS = ("motion", "person", "connection_lost", "connection_restored")
+EVENT_KINDS = ("motion", "person", "connection_lost", "connection_restored",
+               "persistence_error")
 MAX_EVENTS = 200
 _DEFAULT_COOLDOWN = 30.0
 _ONVIF_MULTICAST = "239.255.255.250"
 _ONVIF_PORT = 3702
+_IO_LOCK = threading.RLock()
 
 # Sub-redes reservadas que nunca devem ser alvo de câmera, mesmo quando o
-# usuário libera uma CIDR customizada (endereço de metadados de cloud / link
-# local de provedor).
-_BLOCKED_NETS = (
-    ipaddress.ip_network("169.254.169.254/32"),
-    ipaddress.ip_network("100.100.100.200/32"),
+# usuário libera uma CIDR customizada (metadados de cloud, link-local,
+# broadcast, multicast, NAT64 e intervalos não alocáveis).
+_BLOCKED_NETS = tuple(ipaddress.ip_network(cidr) for cidr in (
+    "0.0.0.0/8", "169.254.0.0/16", "100.100.100.200/32",
+    "192.0.0.0/24", "198.18.0.0/15", "224.0.0.0/4", "240.0.0.0/4",
+    "255.255.255.255/32",
+    "::/128", "64:ff9b::/96", "fe80::/10", "ff00::/8",
+))
+
+_SECRET_QUERY_WORDS = (
+    "pass", "pwd", "token", "key", "secret", "auth", "sig", "session",
+    "credential",
 )
+_SECRET_FIELD_KEYS = frozenset((
+    "password", "passwd", "pwd", "secret", "token", "api_key", "apikey",
+    "authorization", "credential", "private_key", "access_key", "url",
+    "url_enc",
+))
 
 
 class SecurityError(ValueError):
@@ -88,19 +106,36 @@ def _restrict_permissions(path: Path) -> None:
             pass
 
 
+def _unique_tmp(path: Path) -> Path:
+    """Arquivo temporário único na mesma pasta, para escritas concorrentes."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(
+        prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+    os.close(fd)
+    return Path(name)
+
+
 def _machine_key() -> bytes:
-    if not KEY_PATH.exists():
-        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        key = os.urandom(32)
-        tmp = KEY_PATH.with_suffix(".tmp")
-        tmp.write_bytes(key)
-        _restrict_permissions(tmp)
-        os.replace(tmp, KEY_PATH)
-    return KEY_PATH.read_bytes()
+    with _IO_LOCK:
+        if not KEY_PATH.exists():
+            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            key = os.urandom(32)
+            tmp = _unique_tmp(KEY_PATH)
+            try:
+                tmp.write_bytes(key)
+                _restrict_permissions(tmp)
+                os.replace(tmp, KEY_PATH)
+            finally:
+                if tmp.exists():
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        pass
+        return KEY_PATH.read_bytes()
 
 
 def _encrypt(secret: str) -> str:
-    """Cifra uma senha. Fernet (cryptography) ou DPAPI no Windows."""
+    """Cifra uma senha ou URL sensível. Fernet (cryptography) ou DPAPI no Windows."""
     if not secret:
         return ""
     try:
@@ -130,9 +165,11 @@ def _encrypt(secret: str) -> str:
             if not crypt32.CryptProtectData(ctypes.byref(src), None, None, None,
                                             None, 0, ctypes.byref(dst)):
                 raise OSError("CryptProtectData failed")
-            blob = ctypes.string_at(dst.pbData, dst.cbData)
-            crypt32.CryptFreeBlob.argtypes = [ctypes.POINTER(_DATA_BLOB)]
-            crypt32.CryptFreeBlob(ctypes.byref(dst))
+            try:
+                blob = ctypes.string_at(dst.pbData, dst.cbData)
+            finally:
+                crypt32.CryptFreeBlob.argtypes = [ctypes.POINTER(_DATA_BLOB)]
+                crypt32.CryptFreeBlob(ctypes.byref(dst))
             return "dpapi:" + base64.b64encode(blob).decode("ascii")
         except Exception:
             pass
@@ -170,13 +207,14 @@ def _decrypt(stored: str) -> str:
             if not crypt32.CryptUnprotectData(ctypes.byref(src), None, None,
                                               None, None, 0, ctypes.byref(dst)):
                 raise OSError("CryptUnprotectData failed")
-            out = ctypes.string_at(dst.pbData, dst.cbData).decode("utf-8")
-            crypt32.CryptFreeBlob.argtypes = [ctypes.POINTER(_DATA_BLOB)]
-            crypt32.CryptFreeBlob(ctypes.byref(dst))
-            return out
+            try:
+                return ctypes.string_at(dst.pbData, dst.cbData).decode("utf-8")
+            finally:
+                crypt32.CryptFreeBlob.argtypes = [ctypes.POINTER(_DATA_BLOB)]
+                crypt32.CryptFreeBlob(ctypes.byref(dst))
     except Exception:
         return ""
-    # Formato legado (não cifrado) — aceito somente na leitura para migrate.
+    # Formato legado (não cifrado) — aceito somente na leitura para migrar.
     return stored
 
 
@@ -185,6 +223,20 @@ _URI_RE = re.compile(
     r"(?P<host>[^\s/?#]+)(?:/[^\s?#]*)?(?:\?[^\s#]*)?",
     re.IGNORECASE,
 )
+_SECRET_KV_RE = re.compile(
+    r'(?P<key>[\'"]?(?:password|passwd|pwd|secret|token|api[_-]?key|'
+    r'authorization|credential|private_key|access_key)[\'"]?\s*[:=]\s*)'
+    r'(?P<val>"[^"\r\n]*"|\'[^\'\r\n]*\'|[^\s,;&}\]]+)',
+    re.IGNORECASE,
+)
+
+
+def _known_secrets() -> list[str]:
+    try:
+        return [c.get("password", "") for c in load_cameras(include_secrets=True)
+                if c.get("password")]
+    except Exception:
+        return []
 
 
 def redact(text: str, secrets: Iterable[str] = ()) -> str:
@@ -206,22 +258,113 @@ def redact(text: str, secrets: Iterable[str] = ()) -> str:
             auth = (user + ":***@") if ":" in auth[:-1] else "***@"
         return f"{match.group('scheme')}://{auth}{match.group('host')}/<stream>"
 
-    return _URI_RE.sub(_clean_uri, out)
+    out = _URI_RE.sub(_clean_uri, out)
+
+    def _scrub_kv(match: re.Match) -> str:
+        val = match.group("val")
+        q = val[0] if val[:1] in ('"', "'") else ""
+        return match.group("key") + (q + "***" + q if q else "***")
+
+    return _SECRET_KV_RE.sub(_scrub_kv, out)
 
 
-def _known_secrets() -> list[str]:
+def sanitize(obj, secrets: Iterable[str] = ()):
+    """Devolve uma cópia segura para logs (dicts, listas e strings)."""
+    if isinstance(obj, dict):
+        return {k: ("***" if str(k).lower() in _SECRET_FIELD_KEYS
+                    else sanitize(v, secrets)) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [sanitize(v, secrets) for v in obj]
+    if isinstance(obj, str):
+        return redact(obj, secrets)
+    return obj
+
+
+# ── Separação de credenciais embutidas na URL ────────────────────────────────
+
+def _has_secret_query(url: str) -> bool:
     try:
-        return [c.get("password", "") for c in load_cameras(include_secrets=True)
-                if c.get("password")]
-    except Exception:
-        return []
+        parts = urlsplit(str(url or ""))
+        if parts.scheme.lower() not in ("rtsp", "rtsps", "http", "https"):
+            return False
+        return any(any(w in k.lower() for w in _SECRET_QUERY_WORDS)
+                   for k, _ in parse_qsl(parts.query, keep_blank_values=True))
+    except ValueError:
+        return False
 
 
-# ── Política de rede: somente LAN ────────────────────────────────────────────
+def _split_url(raw: str) -> tuple[str, str, str, bool]:
+    """Separa userinfo e query sensível de uma URL; devolve (limpa, user, pw, tem_segredo)."""
+    text = str(raw or "").strip()
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return text, "", "", False
+    if parts.scheme.lower() not in ("rtsp", "rtsps", "http", "https"):
+        return text, "", "", False
+    user = unquote(parts.username or "")
+    password = unquote(parts.password or "")
+    query_pairs = parse_qsl(parts.query, keep_blank_values=True)
+    kept = [(k, v) for k, v in query_pairs
+            if not any(w in k.lower() for w in _SECRET_QUERY_WORDS)]
+    netloc = parts.netloc.rsplit("@", 1)[-1]
+    clean = urlunsplit((parts.scheme, netloc, parts.path,
+                        urlencode(kept), parts.fragment))
+    had_secrets = bool(parts.username is not None or parts.password is not None
+                       or len(kept) != len(query_pairs))
+    return clean, user, password, had_secrets
 
-def _parse_cidrs(allowed_subnets: Iterable[str] = ()) -> list:
+
+def _strip_userinfo(raw: str) -> str:
+    """Remove apenas userinfo, preservando caminho e query (inclusive tokens)."""
+    text = str(raw or "").strip()
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return text
+    if parts.scheme.lower() not in ("rtsp", "rtsps", "http", "https"):
+        return text
+    netloc = parts.netloc.rsplit("@", 1)[-1]
+    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+
+
+def _replace_host(url: str, pinned_ip: str) -> str:
+    """Substitui o host da URL pelo IP validado, mantendo porta/userinfo/path/query."""
+    try:
+        parts = urlsplit(str(url or ""))
+    except ValueError:
+        return url
+    if parts.scheme.lower() not in ("rtsp", "rtsps", "http", "https"):
+        return url
+    host = str(pinned_ip or "").strip()
+    if not host:
+        return url
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    netloc = parts.netloc
+    userinfo = ""
+    if "@" in netloc:
+        userinfo, netloc = netloc.rsplit("@", 1)
+        userinfo += "@"
+    port = ""
+    if netloc.startswith("["):
+        rest = netloc.split("]", 1)[1]
+        if rest.startswith(":"):
+            port = rest
+    elif ":" in netloc:
+        port = netloc[netloc.rfind(":"):]
+    return urlunsplit((parts.scheme, userinfo + host + port,
+                       parts.path, parts.query, parts.fragment))
+
+
+# ── Política de rede: somente LAN, IP pinado ─────────────────────────────────
+
+def _parse_cidrs(allowed_subnets: Iterable = ()) -> list:
     nets = []
     for item in allowed_subnets or ():
+        if isinstance(item, (ipaddress.IPv4Network, ipaddress.IPv6Network)):
+            nets.append(item)
+            continue
         item = str(item).strip()
         if not item:
             continue
@@ -232,40 +375,72 @@ def _parse_cidrs(allowed_subnets: Iterable[str] = ()) -> list:
     return nets
 
 
-def is_lan_address(host: str, allowed_subnets: Iterable[str] = ()) -> bool:
-    """True se o host resolver exclusivamente para endereços da rede local."""
+def _is_safe_ip(ip, nets=()) -> bool:
+    """Aplica a política LAN a um endereço já normalizado (sem IPv4-mapped)."""
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        ip = mapped
+    if ip.is_unspecified or ip.is_multicast or ip.is_link_local:
+        return False
+    if any(ip in blocked for blocked in _BLOCKED_NETS):
+        return False
+    if nets:
+        return any(ip in net for net in nets)
+    return ip.is_private or ip.is_loopback
+
+
+def _resolve_pinned(host: str, nets=()) -> str:
+    """Resolve o host uma vez e devolve o IP validado que deve ser conectado."""
     host = str(host or "").strip()
     if not host or any(ch in host for ch in "/\\?#@ "):
-        return False
-    nets = _parse_cidrs(allowed_subnets)
+        raise SecurityError(
+            "Acesso bloqueado: apenas câmeras na rede local são permitidas."
+        )
     try:
         candidates = [ipaddress.ip_address(host)]
     except ValueError:
         try:
             infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
             candidates = [ipaddress.ip_address(i[4][0]) for i in infos]
-        except (OSError, ValueError):
-            return False
-    if not candidates:
+        except (OSError, ValueError) as e:
+            raise SecurityError("Não foi possível resolver o host da câmera.") from e
+    pinned = None
+    for raw_ip in candidates:
+        ip = getattr(raw_ip, "ipv4_mapped", None) or raw_ip
+        if not _is_safe_ip(ip, nets):
+            raise SecurityError(
+                "Acesso bloqueado: apenas câmeras na rede local são permitidas."
+            )
+        if pinned is None:
+            pinned = ip
+        elif ip != pinned:
+            raise SecurityError(
+                "Acesso bloqueado: o host resolve para múltiplos endereços."
+            )
+    if pinned is None:
+        raise SecurityError(
+            "Acesso bloqueado: apenas câmeras na rede local são permitidas."
+        )
+    return str(pinned)
+
+
+def is_lan_address(host: str, allowed_subnets: Iterable = ()) -> bool:
+    """True se o host resolver exclusivamente para um IP da rede local."""
+    try:
+        _resolve_pinned(host, _parse_cidrs(allowed_subnets))
+        return True
+    except SecurityError:
         return False
-    for ip in candidates:
-        if any(ip in net for net in _BLOCKED_NETS):
-            return False
-        if nets:
-            if not any(ip in net for net in nets):
-                return False
-        elif not (ip.is_private or ip.is_loopback or ip.is_link_local):
-            return False
-    return True
 
 
-def validate_target(url_or_host: str, allowed_subnets: Iterable[str] = ()) -> str:
-    """Valida um host ou URL RTSP/HTTP e devolve o host extraído."""
+def validate_target(url_or_host: str, allowed_subnets: Iterable = ()) -> str:
+    """Valida host/URL RTSP/HTTP e devolve o IP validado (pinado) para conexão."""
     text = str(url_or_host or "").strip()
     if not text:
         raise SecurityError("Endereço de câmera vazio.")
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
         raise SecurityError("Endereço da câmera contém caracteres de controle.")
+    nets = _parse_cidrs(allowed_subnets)
     if "://" in text:
         scheme = text.split("://", 1)[0].lower()
         if scheme not in ("rtsp", "rtsps", "http", "https"):
@@ -276,61 +451,124 @@ def validate_target(url_or_host: str, allowed_subnets: Iterable[str] = ()) -> st
         hostport = text.split("/", 1)[0]
     if not hostport:
         raise SecurityError("Host da câmera não informado.")
-    # IPv6 entre colchetes
     if hostport.startswith("["):
         host = hostport[1:].split("]", 1)[0]
+    elif hostport.count(":") > 1:
+        host = hostport  # IPv6 literal sem colchetes (sem porta)
     else:
         host = hostport.split(":", 1)[0]
-    if not is_lan_address(host, allowed_subnets):
-        raise SecurityError(
-            "Acesso bloqueado: apenas câmeras na rede local são permitidas."
-        )
-    return host
+    return _resolve_pinned(host, nets)
 
 
 # ── Persistência atômica ─────────────────────────────────────────────────────
 
 def _atomic_json(path: Path, data) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    _restrict_permissions(tmp)
-    os.replace(tmp, path)
+    with _IO_LOCK:
+        tmp = _unique_tmp(path)
+        try:
+            tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False),
+                           encoding="utf-8")
+            _restrict_permissions(tmp)
+            os.replace(tmp, path)
+        finally:
+            if tmp.exists():
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
     _restrict_permissions(path)
 
 
 def load_cameras(include_secrets: bool = False) -> list[dict]:
-    if not CONFIG_PATH.exists():
-        return []
-    try:
-        data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    items = data.get("cameras", []) if isinstance(data, dict) else []
-    out = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        clean = dict(item)
-        stored = clean.pop("password_enc", "")
-        legacy = clean.pop("password", "")
-        clean["password"] = _decrypt(str(stored or legacy))
-        if not include_secrets:
-            clean.pop("password", None)
-        out.append(clean)
-    return out
+    """Lê câmeras, migrando configurações legadas com URL/password em claro."""
+    with _IO_LOCK:
+        if not CONFIG_PATH.exists():
+            return []
+        try:
+            data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        items = data.get("cameras", []) if isinstance(data, dict) else []
+        version = data.get("version", 1) if isinstance(data, dict) else 1
+        out = []
+        migrated = False
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            clean = dict(item)
+            stored_url_enc = str(clean.pop("url_enc", "") or "")
+            stored = str(clean.pop("password_enc", "") or "")
+            legacy_pw = clean.pop("password", "")
+            pw = _decrypt(stored or str(legacy_pw or ""))
+            raw_url = _decrypt(stored_url_enc) if stored_url_enc \
+                else str(clean.get("url") or "")
+            clean_url, u, p, had_query = _split_url(raw_url)
+            allowed = clean.get("allowed_subnets") or ()
+            legacy_sign = (
+                version < 2
+                or (bool(legacy_pw) and not str(legacy_pw).startswith(("fernet:", "dpapi:")))
+                or (bool(stored) and not stored.startswith(("fernet:", "dpapi:")))
+                or "@" in str(clean.get("url") or "")
+                or (had_query and not stored_url_enc)
+            )
+            if legacy_sign:
+                migrated = True
+                try:
+                    pinned = validate_target(clean_url or clean.get("host", ""),
+                                             allowed)
+                    clean["host"] = pinned
+                    if clean_url:
+                        clean["url"] = _replace_host(clean_url, pinned)
+                except SecurityError:
+                    pass
+                clean["username"] = clean.get("username") or u
+                if not pw and p:
+                    pw = p
+                clean["password_enc"] = _encrypt(pw) if pw else ""
+                secret_base = _strip_userinfo(raw_url)
+                clean["url_enc"] = (_encrypt(secret_base)
+                                    if _has_secret_query(secret_base) else "")
+            else:
+                clean["password_enc"] = stored
+                clean["url_enc"] = stored_url_enc
+            clean["password"] = pw
+            if not include_secrets:
+                clean.pop("password", None)
+                clean["url"] = _split_url(clean.get("url", ""))[0]
+            out.append(clean)
+        if migrated:
+            _atomic_json(CONFIG_PATH, {"version": 2, "cameras": out})
+        return out
 
 
 def save_cameras(cameras: Iterable[dict]) -> None:
-    stored = []
-    for cam in cameras:
-        if not isinstance(cam, dict):
-            continue
-        item = dict(cam)
-        pw = str(item.pop("password", "") or "")
-        item["password_enc"] = _encrypt(pw) if pw else ""
-        stored.append(item)
-    _atomic_json(CONFIG_PATH, {"version": 1, "cameras": stored})
+    """Grava apenas URL sanitizada/pinada; senha e query sensível cifradas."""
+    with _IO_LOCK:
+        stored = []
+        for cam in cameras:
+            if not isinstance(cam, dict):
+                continue
+            item = dict(cam)
+            pw = str(item.pop("password", "") or "")
+            raw_url = str(item.get("url") or "").strip()
+            enc = str(item.get("url_enc") or "").strip()
+            secret_url = _decrypt(enc) if enc else raw_url
+            clean_url, u, p, _ = _split_url(raw_url)
+            user = str(item.get("username") or "").strip() or u
+            if not pw and p:
+                pw = p
+            item["username"] = user
+            item["password_enc"] = _encrypt(pw) if pw else ""
+            item["url"] = clean_url
+            # Só a query sensível precisa de envelope cifrado à parte; userinfo
+            # já foi separada para username/password_enc.
+            secret_base = _strip_userinfo(secret_url)
+            if _has_secret_query(secret_base):
+                item["url_enc"] = _encrypt(secret_base)
+            else:
+                item["url_enc"] = ""
+            stored.append(item)
+        _atomic_json(CONFIG_PATH, {"version": 2, "cameras": stored})
 
 
 def public_cameras() -> list[dict]:
@@ -338,7 +576,7 @@ def public_cameras() -> list[dict]:
     out = []
     for cam in load_cameras():
         item = {k: v for k, v in cam.items()
-                if k not in ("password", "password_enc", "url")}
+                if k not in ("password", "password_enc", "url", "url_enc")}
         out.append(item)
     return out
 
@@ -356,25 +594,32 @@ def _normalize(cam: dict) -> dict:
     raw_url = str(cam.get("url", "") or "").strip()
     host = str(cam.get("host", "") or "").strip()
     allowed = cam.get("allowed_subnets") or ()
-    if raw_url:
-        host = validate_target(raw_url, allowed)
-    elif host:
-        validate_target(host, allowed)
-    else:
+    enc = str(cam.get("url_enc") or "").strip()
+    secret_url = _decrypt(enc) if enc else raw_url
+    clean_url, u, p, _ = _split_url(raw_url)
+    target = clean_url or host
+    if not target:
         raise SecurityError("Informe um IP/host ou endereço RTSP.")
+    pinned = validate_target(target, allowed)
+    if clean_url:
+        clean_url = _replace_host(clean_url, pinned)
     port = int(cam.get("port") or (554 if kind in ("rtsp", "onvif") else 80))
     if not (1 <= port <= 65535):
         raise SecurityError("Porta inválida.")
+    username = str(cam.get("username") or u).strip()
+    password = str(cam.get("password") or p)
+    secret_base = _strip_userinfo(secret_url)
     return {
         "id": str(cam.get("id") or uuid.uuid4().hex[:12]),
-        "name": str(cam.get("name") or f"Câmera {host}").strip()[:60],
+        "name": str(cam.get("name") or f"Câmera {pinned}").strip()[:60],
         "kind": kind,
-        "host": host,
+        "host": pinned,
         "port": port,
         "path": str(cam.get("path") or "/stream").strip(),
-        "url": raw_url,
-        "username": str(cam.get("username") or "").strip(),
-        "password": str(cam.get("password") or ""),
+        "url": clean_url,
+        "url_enc": _encrypt(secret_base) if _has_secret_query(secret_base) else "",
+        "username": username,
+        "password": password,
         "enabled": _as_bool(cam.get("enabled", False)),
         "detect_motion": _as_bool(cam.get("detect_motion", True)),
         "detect_person": _as_bool(cam.get("detect_person", True)),
@@ -384,47 +629,85 @@ def _normalize(cam: dict) -> dict:
 
 
 def add_camera(**fields) -> dict:
-    cams = load_cameras(include_secrets=True)
-    cam = _normalize(fields)
-    if any(c["id"] == cam["id"] for c in cams):
-        cam["id"] = uuid.uuid4().hex[:12]
-    cams.append(cam)
-    save_cameras(cams)
-    return {k: v for k, v in cam.items() if k != "password"}
+    with _IO_LOCK:
+        cams = load_cameras(include_secrets=True)
+        cam = _normalize(fields)
+        if any(c["id"] == cam["id"] for c in cams):
+            cam["id"] = uuid.uuid4().hex[:12]
+        cams.append(cam)
+        save_cameras(cams)
+    return {k: v for k, v in cam.items()
+            if k not in ("password", "url_enc")}
 
 
 def update_camera(camera_id: str, **fields) -> dict:
-    cams = load_cameras(include_secrets=True)
-    for i, cam in enumerate(cams):
-        if cam["id"] == str(camera_id):
-            merged = dict(cam)
-            merged.update(fields)
-            norm = _normalize(merged)
-            cams[i] = norm
-            save_cameras(cams)
-            return {k: v for k, v in norm.items() if k != "password"}
+    with _IO_LOCK:
+        cams = load_cameras(include_secrets=True)
+        for i, cam in enumerate(cams):
+            if cam["id"] == str(camera_id):
+                merged = dict(cam)
+                merged.update(fields)
+                norm = _normalize(merged)
+                cams[i] = norm
+                save_cameras(cams)
+                return {k: v for k, v in norm.items()
+                        if k not in ("password", "url_enc")}
     raise KeyError(f"Câmera não encontrada: {camera_id}")
 
 
 def remove_camera(camera_id: str) -> bool:
-    cams = load_cameras(include_secrets=True)
-    kept = [c for c in cams if c["id"] != str(camera_id)]
-    if len(kept) == len(cams):
-        return False
-    save_cameras(kept)
-    return True
+    with _IO_LOCK:
+        cams = load_cameras(include_secrets=True)
+        kept = [c for c in cams if c["id"] != str(camera_id)]
+        if len(kept) == len(cams):
+            return False
+        save_cameras(kept)
+        return True
+
+
+def set_monitoring(camera_id: Optional[str] = None, enabled: bool = True) -> int:
+    """Ativa/desativa uma câmera específica (ou todas se camera_id=None)."""
+    with _IO_LOCK:
+        cams = load_cameras(include_secrets=True)
+        changed = 0
+        for cam in cams:
+            if camera_id is not None and cam["id"] != str(camera_id):
+                continue
+            if bool(cam.get("enabled")) != bool(enabled):
+                cam["enabled"] = bool(enabled)
+                changed += 1
+        if changed:
+            save_cameras(cams)
+        return changed
 
 
 def camera_url(cam: dict) -> str:
-    """Monta URL de captura; credenciais ficam apenas em memória."""
+    """Monta URL de captura com IP pinado; credenciais ficam apenas em memória."""
     raw = str(cam.get("url") or "").strip()
-    if not raw:
+    enc = str(cam.get("url_enc") or "").strip()
+    user = ""
+    pw = ""
+    if enc:
+        decrypted = _decrypt(enc)
+        if decrypted:
+            raw = _strip_userinfo(decrypted)
+            _, u, p, _ = _split_url(decrypted)
+            user, pw = u, p
+    elif raw:
+        clean_url, u, p, _ = _split_url(raw)
+        raw, user, pw = clean_url, u, p
+    if raw:
+        pinned = str(cam.get("host") or "").strip()
+        raw = _replace_host(raw, pinned) if pinned else raw
+    else:
+        host = str(cam.get("host") or "").strip()
         scheme = "http" if str(cam.get("kind")) == "ip" else "rtsp"
-        raw = f"{scheme}://{cam['host']}:{int(cam.get('port') or 554)}{cam.get('path') or '/stream'}"
-    user = str(cam.get("username") or "")
-    pw = str(cam.get("password") or "")
+        port = int(cam.get("port") or 554)
+        h = f"[{host}]" if ":" in host else host
+        raw = f"{scheme}://{h}:{port}{cam.get('path') or '/stream'}"
+    user = str(cam.get("username") or "") or user
+    pw = str(cam.get("password") or "") or pw
     if user and "://" in raw and "@" not in raw.split("://", 1)[1].split("/", 1)[0]:
-        from urllib.parse import quote
         auth = quote(user, safe="")
         if pw:
             auth += ":" + quote(pw, safe="")
@@ -472,7 +755,7 @@ def parse_probe_matches(xml_text: str) -> list[dict]:
 
 
 def discover_onvif(timeout: float = 2.0,
-                   allowed_subnets: Iterable[str] = ()) -> list[dict]:
+                   allowed_subnets: Iterable = ()) -> list[dict]:
     """Descobre câmeras ONVIF na LAN por WS-Discovery multicast (opt-in)."""
     nets = _parse_cidrs(allowed_subnets)
     packet = _PROBE_XML.format(uid=uuid.uuid4()).encode("utf-8")
@@ -527,13 +810,19 @@ def hardware_info() -> dict:
     }
 
 
-def _open_capture(url: str, open_timeout_ms: int = 5000, read_timeout_ms: int = 5000):
-    """Abre o stream com timeouts explícitos para não travar em RTSP offline.
+def _open_capture(url: str, open_timeout_ms: int = 5000,
+                  read_timeout_ms: int = 5000,
+                  allowed_subnets: Iterable = ()):
+    """Valida/pina o IP e abre o stream com timeouts para RTSP offline.
 
-    OpenCV aceita ``CAP_PROP_OPEN_TIMEOUT_MSEC`` / ``READ_TIMEOUT_MSEC`` no
-    backend FFmpeg; câmeras inacessíveis falham em vez de bloquear a thread.
+    A validação acontece imediatamente antes da abertura e o hostname é
+    substituído pelo IP validado, fechando a janela de DNS rebinding. OpenCV
+    aceita ``CAP_PROP_OPEN_TIMEOUT_MSEC`` / ``READ_TIMEOUT_MSEC`` no backend
+    FFmpeg; câmeras inacessíveis falham em vez de bloquear a thread.
     """
     import cv2
+    pinned = validate_target(url, allowed_subnets)
+    url = _replace_host(url, pinned)
     timeout_ms = max(250, min(60000, int(open_timeout_ms)))
     read_ms = max(250, min(60000, int(read_timeout_ms)))
     # Windows MSMF/DSHOW backends ignore FFmpeg's network timeouts; network
@@ -571,13 +860,13 @@ def _open_capture(url: str, open_timeout_ms: int = 5000, read_timeout_ms: int = 
 def test_camera(cam: dict, timeout: float = 3.0) -> dict:
     """Testa conexão e captura de 1 frame. Nunca devolve URL nem senha."""
     import cv2
-    validate_target(cam.get("url") or cam.get("host") or "", cam.get("allowed_subnets"))
     url = camera_url(cam)
+    validate_target(url, cam.get("allowed_subnets"))
     limit_ms = max(250, min(60000, int(float(timeout) * 1000)))
     started = time.monotonic()
     cap = None
     try:
-        cap = _open_capture(url, limit_ms, limit_ms)
+        cap = _open_capture(url, limit_ms, limit_ms, cam.get("allowed_subnets"))
         if not cap.isOpened():
             return {"ok": False, "error": "Não foi possível abrir o fluxo da câmera."}
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
@@ -606,11 +895,13 @@ def test_camera(cam: dict, timeout: float = 3.0) -> dict:
 
 
 def capture_snapshot(cam: dict, save: bool = True) -> tuple[Optional[bytes], dict]:
-    """Captura um JPEG; salva em JarvisSecurity/ somente se save=True."""
+    """Captura um JPEG; valida a política LAN antes de abrir o stream."""
     url = camera_url(cam)
+    allowed = cam.get("allowed_subnets")
+    validate_target(url, allowed)
     cap = None
     try:
-        cap = _open_capture(url)
+        cap = _open_capture(url, allowed_subnets=allowed)
         if not cap.isOpened():
             return None, {"ok": False, "error": "Câmera indisponível."}
         ok, frame = cap.read()
@@ -625,7 +916,8 @@ def capture_snapshot(cam: dict, save: bool = True) -> tuple[Optional[bytes], dic
         if save:
             SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
             safe = re.sub(r"[^a-zA-Z0-9_-]", "_", str(cam.get("id") or "cam"))[:24]
-            path = str(SNAPSHOT_DIR / f"{safe}_{int(time.time())}.jpg")
+            unique = f"{int(time.time())}_{uuid.uuid4().hex[:6]}"
+            path = str(SNAPSHOT_DIR / f"{safe}_{unique}.jpg")
             Path(path).write_bytes(data)
             _restrict_permissions(Path(path))
         return data, {"ok": True, "width": int(frame.shape[1]),
@@ -677,7 +969,7 @@ class EventDetector:
                     history=300, varThreshold=36, detectShadows=False)
             mask = st.subtractor.apply(gray)
             # MOG2's first frames are still building the background model and
-            # flag the entire image as foreground; warm up before alerting.
+            # report spurious motion; skip the first few frames.
             st.warmup += 1
             ratio = float(np.count_nonzero(mask) / mask.size)
             if st.warmup > 3 and ratio > 0.035 and self._allowed(cam, "motion"):
@@ -720,102 +1012,211 @@ class EventDetector:
 
 
 def load_events(limit: int = 50) -> list[dict]:
-    if not EVENTS_PATH.exists():
-        return []
-    try:
-        data = json.loads(EVENTS_PATH.read_text(encoding="utf-8"))
+    """Eventos do mais recente para o mais antigo (lê também legados antigos)."""
+    with _IO_LOCK:
+        if not EVENTS_PATH.exists():
+            return []
+        try:
+            data = json.loads(EVENTS_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
         items = data.get("events", []) if isinstance(data, dict) else []
-        return list(items)[-max(1, int(limit)):][::-1]
-    except (OSError, ValueError):
-        return []
+        if not isinstance(items, list):
+            return []
+        items = [e for e in items if isinstance(e, dict)]
+        items.sort(key=lambda e: float(e.get("ts") or 0.0), reverse=True)
+        return items[:max(1, int(limit))]
 
 
 def record_event(event: dict) -> dict:
-    events = load_events(limit=MAX_EVENTS)
-    clean = {k: v for k, v in event.items() if k not in ("password", "url", "password_enc")}
-    clean.setdefault("id", uuid.uuid4().hex[:12])
-    clean.setdefault("time", time.strftime("%Y-%m-%d %H:%M:%S"))
-    events.insert(0, clean)
-    _atomic_json(EVENTS_PATH, {"version": 1, "events": events[:MAX_EVENTS]})
-    return clean
+    with _IO_LOCK:
+        events = load_events(limit=MAX_EVENTS)
+        clean = {k: v for k, v in event.items()
+                 if k not in ("password", "url", "url_enc", "password_enc")}
+        clean.setdefault("id", uuid.uuid4().hex[:12])
+        clean.setdefault("time", time.strftime("%Y-%m-%d %H:%M:%S"))
+        clean.setdefault("ts", time.time())
+        events.insert(0, clean)
+        _atomic_json(EVENTS_PATH, {"version": 2, "events": events[:MAX_EVENTS]})
+        return clean
 
 
 class ResidentialMonitor:
-    """Thread de vigilância opt-in: só roda quando start() é chamado."""
+    """Thread única de vigilância opt-in, compartilhada entre HUD e plugin."""
+
+    _shared_instance = None
+    _shared_lock = threading.Lock()
+
+    @classmethod
+    def shared(cls, on_event: Optional[Callable[[dict], None]] = None,
+               interval: float = 1.5) -> "ResidentialMonitor":
+        """Instância única do processo; HUD e plugin sempre usam a mesma."""
+        with cls._shared_lock:
+            if cls._shared_instance is None:
+                cls._shared_instance = cls(on_event=on_event, interval=interval)
+            elif on_event is not None:
+                cls._shared_instance.add_listener(on_event)
+            return cls._shared_instance
 
     def __init__(self, on_event: Optional[Callable[[dict], None]] = None,
                  interval: float = 1.5):
-        self.on_event = on_event
         self.interval = max(0.3, float(interval))
         self.detector = EventDetector()
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._online: set[str] = set()
+        self._listeners: list[Callable[[dict], None]] = []
+        self._captures: dict[str, dict] = {}
+        self._status: dict[str, dict] = {}
+        self._ctrl_lock = threading.RLock()
+        self._captures_lock = threading.RLock()
+        if on_event is not None:
+            self.add_listener(on_event)
 
     @property
     def running(self) -> bool:
         return bool(self._thread and self._thread.is_alive() and not self._stop.is_set())
 
+    def add_listener(self, cb: Callable[[dict], None]) -> None:
+        with self._ctrl_lock:
+            if cb is not None and cb not in self._listeners:
+                self._listeners.append(cb)
+
+    def remove_listener(self, cb: Callable[[dict], None]) -> None:
+        with self._ctrl_lock:
+            if cb in self._listeners:
+                self._listeners.remove(cb)
+
+    def camera_status(self) -> dict[str, dict]:
+        """Estado atual (online/offline/retry) de cada câmera monitorada."""
+        with self._captures_lock:
+            return dict(self._status)
+
     def start(self) -> None:
-        if self.running:
-            return
-        self._stop.clear()
-        self._thread = threading.Thread(target=self._loop, name="JarvisResidentialVision",
-                                        daemon=True)
-        self._thread.start()
+        with self._ctrl_lock:
+            if self.running:
+                return
+            self._stop.clear()
+            self._thread = threading.Thread(target=self._loop,
+                                            name="JarvisResidentialVision",
+                                            daemon=True)
+            self._thread.start()
 
     def stop(self) -> None:
-        self._stop.set()
-        if self._thread and self._thread.is_alive():
-            self._thread.join(timeout=2.0)
+        with self._ctrl_lock:
+            self._stop.set()
+            th = self._thread
+        # Aguarda o loop liberar as capturas na própria thread (evita release
+        # concorrente de decodificador FFmpeg). O timeout cobre o read timeout.
+        if th and th.is_alive():
+            th.join(timeout=8.0)
+        if th is None or not th.is_alive():
+            with self._captures_lock:
+                for entry in self._captures.values():
+                    self._release_entry(entry)
+                self._captures.clear()
+                self._status.clear()
+            self._online.clear()
 
-    def _emit(self, event: dict) -> None:
-        try:
-            record_event(event)
-        except Exception:
-            pass
-        if self.on_event:
+    @staticmethod
+    def _release_entry(entry: dict) -> None:
+        cap = entry.get("cap")
+        if cap is not None:
             try:
-                self.on_event(event)
+                cap.release()
             except Exception:
                 pass
+        entry["cap"] = None
+
+    def _emit(self, event: dict) -> None:
+        err = ""
+        try:
+            record_event(event)
+        except Exception as e:
+            err = redact(str(e))
+            print(f"[ResidentialVision] Falha ao salvar histórico: {err}")
+        with self._ctrl_lock:
+            listeners = list(self._listeners)
+        for cb in listeners:
+            try:
+                cb(event)
+            except Exception:
+                pass
+        if err:
+            alert = {
+                "camera_id": str(event.get("camera_id") or ""),
+                "camera_name": str(event.get("camera_name") or "Histórico"),
+                "kind": "persistence_error",
+                "detail": err[:120],
+                "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "ts": time.time(),
+            }
+            for cb in listeners:
+                try:
+                    cb(alert)
+                except Exception:
+                    pass
 
     def _loop(self) -> None:
-        cap = None
-        current_id = ""
         try:
             while not self._stop.is_set():
-                cams = [c for c in load_cameras(include_secrets=True) if c.get("enabled")]
-                if not cams:
-                    self._stop.wait(1.0)
-                    continue
-                for cam in cams:
+                with _IO_LOCK:
+                    cams = load_cameras(include_secrets=True)
+                enabled = {str(c["id"]): c for c in cams if c.get("enabled")}
+                with self._captures_lock:
+                    for cid in list(self._captures):
+                        if cid not in enabled:
+                            self._release_entry(self._captures.pop(cid))
+                            self._online.discard(cid)
+                            self._status.pop(cid, None)
+                for cid, cam in enabled.items():
                     if self._stop.is_set():
                         break
-                    cid = str(cam["id"])
+                    now = time.monotonic()
+                    url = camera_url(cam)
+                    entry = self._captures.get(cid)
+                    if entry is None or entry["url"] != url:
+                        if entry is not None:
+                            self._release_entry(entry)
+                        entry = {"cap": None, "url": url, "next_try": 0.0,
+                                 "failures": 0}
+                        self._captures[cid] = entry
+                    if now < entry["next_try"]:
+                        self._status[cid] = {
+                            "name": cam.get("name", ""), "state": "offline",
+                            "retry_in": round(entry["next_try"] - now, 1),
+                        }
+                        continue
+                    ok, frame = False, None
                     try:
-                        validate_target(cam.get("url") or cam["host"],
-                                        cam.get("allowed_subnets"))
-                        if current_id != cid:
-                            if cap is not None:
-                                cap.release()
-                            cap = _open_capture(camera_url(cam))
-                            current_id = cid
-                        ok, frame = (cap.read() if cap is not None and cap.isOpened()
-                                     else (False, None))
+                        if entry["cap"] is None or not entry["cap"].isOpened():
+                            entry["cap"] = _open_capture(
+                                url, 4000, 4000, cam.get("allowed_subnets"))
+                        if entry["cap"] is not None and entry["cap"].isOpened():
+                            ok, frame = entry["cap"].read()
                     except Exception:
                         ok, frame = False, None
                     if not ok or frame is None:
+                        self._release_entry(entry)
+                        entry["failures"] += 1
+                        backoff = min(300.0,
+                                      5.0 * (2 ** min(entry["failures"] - 1, 6)))
+                        entry["next_try"] = now + backoff
+                        self._status[cid] = {
+                            "name": cam.get("name", ""), "state": "offline",
+                            "retry_in": round(backoff, 1),
+                        }
                         if cid in self._online:
                             self._online.discard(cid)
                             self._emit({"camera_id": cid,
                                         "camera_name": cam.get("name", ""),
                                         "kind": "connection_lost", "detail": ""})
-                        if cap is not None:
-                            cap.release()
-                            cap = None
-                            current_id = ""
                         continue
+                    entry["failures"] = 0
+                    self._status[cid] = {
+                        "name": cam.get("name", ""), "state": "online",
+                        "retry_in": 0.0,
+                    }
                     if cid not in self._online:
                         self._online.add(cid)
                         self._emit({"camera_id": cid,
@@ -823,10 +1224,10 @@ class ResidentialMonitor:
                                     "kind": "connection_restored", "detail": ""})
                     for event in self.detector.analyze(cam, frame):
                         self._emit(event)
-                    self._stop.wait(self.interval)
+                self._stop.wait(self.interval)
         finally:
-            if cap is not None:
-                try:
-                    cap.release()
-                except Exception:
-                    pass
+            with self._captures_lock:
+                for entry in self._captures.values():
+                    self._release_entry(entry)
+                self._captures.clear()
+            self._online.clear()
