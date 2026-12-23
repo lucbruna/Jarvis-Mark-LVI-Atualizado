@@ -5661,6 +5661,7 @@ class MainWindow(QMainWindow):
         # Immersive gesture HUD is opt-in: webcam access starts only when the
         # user opens it. Ctrl+Shift+J toggles the full-screen command centre.
         self._ultra_hud = None
+        self._closing_after_ultra = False
         sc_ultra = QShortcut(QKeySequence("Ctrl+Shift+J"), self)
         sc_ultra.activated.connect(self._toggle_ultra_hud)
 
@@ -5691,6 +5692,28 @@ class MainWindow(QMainWindow):
     def _on_ultra_hud_destroyed(self, *_args) -> None:
         """Drop the Python reference after Qt destroys the overlay object."""
         self._ultra_hud = None
+        # If the main window was asked to close while camera tracking was
+        # stopping, finish that close only after the child QThread is gone.
+        if self._closing_after_ultra:
+            QTimer.singleShot(0, self.close)
+
+    def closeEvent(self, event) -> None:
+        """Do not tear down the main window while the Ultra HUD owns a live QThread."""
+        overlay = getattr(self, "_ultra_hud", None)
+        if overlay is not None:
+            self._closing_after_ultra = True
+            try:
+                overlay.close()
+            except RuntimeError:
+                # Qt may already have destroyed the C++ widget.
+                self._ultra_hud = None
+            if self._ultra_hud is not None:
+                # UltraHudOverlay ignores its close event until its camera
+                # worker finishes; keep the parent alive until destroyed fires.
+                event.ignore()
+                return
+        self._closing_after_ultra = False
+        super().closeEvent(event)
 
     def _toggle_ultra_hud(self) -> None:
         """Open/close the cinematic HUD without replacing the existing UI."""
