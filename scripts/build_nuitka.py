@@ -4,6 +4,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+OUTPUT = ROOT / "dist_nuitka"
+BUILT = OUTPUT / "main.exe"
+TARGET = OUTPUT / "Mark-LVI.exe"
+
 args = [
     sys.executable, "-m", "nuitka",
     "--standalone", "--onefile",
@@ -17,12 +21,17 @@ args = [
     "--output-dir=dist_nuitka",
     str(ROOT / "main.py"),
 ]
-print("Running:", " ".join(args))
+print("Running:", " ".join(args), flush=True)
 subprocess.run(args, check=True, cwd=str(ROOT))
-# O instalador Inno Setup espera dist_nuitka\Mark-LVI.exe.
-built = ROOT / "dist_nuitka" / "main.exe"
-target = ROOT / "dist_nuitka" / "Mark-LVI.exe"
-if built.exists():
-    target.unlink(missing_ok=True)
-    built.replace(target)
-print(f"Build complete: {target.relative_to(ROOT)}")
+
+# Fail the build instead of reporting success when Nuitka did not create the
+# executable expected by the Inno Setup installer.
+if not BUILT.is_file():
+    raise FileNotFoundError(f"Nuitka did not produce the expected executable: {BUILT}")
+
+TARGET.unlink(missing_ok=True)
+BUILT.replace(TARGET)
+if not TARGET.is_file() or TARGET.stat().st_size == 0:
+    raise RuntimeError(f"Packaged executable is missing or empty: {TARGET}")
+
+print(f"Build complete: {TARGET.relative_to(ROOT)} ({TARGET.stat().st_size:,} bytes)")
