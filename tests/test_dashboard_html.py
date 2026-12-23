@@ -53,3 +53,23 @@ def test_dashboard_does_not_require_a_remote_3d_runtime():
     assert not re.search(r'<script[^>]+src=["\']https?://', html, re.IGNORECASE)
     assert "three.min.js" not in html.lower()
     assert "webgl" not in html.lower()
+
+
+def test_frozen_dashboard_reads_installed_static_fallback(tmp_path, monkeypatch):
+    import sys
+    import dashboard.server as server
+
+    install = tmp_path / "install"
+    asset = install / "dashboard" / "static" / "login.html"
+    asset.parent.mkdir(parents=True)
+    asset.write_text("<html>login</html>", encoding="utf-8")
+    monkeypatch.setattr(server, "STATIC_DIR", tmp_path / "missing-extracted-static")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(install / "Mark-LVI.exe"))
+    assert server._read("login.html") == "<html>login</html>"
+
+
+def test_installer_ships_dashboard_static_fallback():
+    installer = (ROOT / "installer" / "marklvi.iss").read_text(encoding="utf-8")
+    assert r'dashboard\\static\\*' in installer
+    assert r'{app}\\dashboard\\static' in installer
