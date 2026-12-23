@@ -5719,8 +5719,10 @@ class MainWindow(QMainWindow):
         """Open/close the cinematic HUD without replacing the existing UI."""
         try:
             if self._ultra_hud is not None and self._ultra_hud.isVisible():
+                # close() can be deferred while the camera QThread releases
+                # its device. Keep the reference until destroyed fires so a
+                # second click cannot create a duplicate full-screen HUD.
                 self._ultra_hud.close()
-                self._ultra_hud = None
                 return
             from core.ultra_hud import UltraHudOverlay
             # Parent ownership keeps this top-level overlay tied to the main window.
