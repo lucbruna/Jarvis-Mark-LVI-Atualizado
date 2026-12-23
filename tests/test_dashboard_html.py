@@ -26,7 +26,7 @@ def test_dashboard_keeps_the_existing_remote_control_contract():
         "new WebSocket(_wsUrl)",
         "'/api/command'",
         "'/api/upload'",
-        "'/ws/phone-audio",
+        "/ws/phone-audio",
         "function doWake()",
         "async function doMic()",
     ):
