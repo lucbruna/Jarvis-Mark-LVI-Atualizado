@@ -5312,12 +5312,13 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle(f"{_display} — {APP_VERSION}")
         self.setMinimumSize(_MIN_W, _MIN_H)
-        self.resize(_DEFAULT_W, _DEFAULT_H)
-
         screen = QApplication.primaryScreen().availableGeometry()
+        win_w = min(_DEFAULT_W, max(_MIN_W, screen.width() - 48))
+        win_h = min(_DEFAULT_H, max(_MIN_H, screen.height() - 48))
+        self.resize(win_w, win_h)
         self.move(
-            (screen.width()  - _DEFAULT_W) // 2,
-            (screen.height() - _DEFAULT_H) // 2,
+            screen.x() + (screen.width() - win_w) // 2,
+            screen.y() + (screen.height() - win_h) // 2,
         )
 
         self.on_text_command   = None
