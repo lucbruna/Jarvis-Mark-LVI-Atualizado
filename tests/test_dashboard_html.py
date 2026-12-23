@@ -71,5 +71,5 @@ def test_frozen_dashboard_reads_installed_static_fallback(tmp_path, monkeypatch)
 
 def test_installer_ships_dashboard_static_fallback():
     installer = (ROOT / "installer" / "marklvi.iss").read_text(encoding="utf-8")
-    assert r'dashboard\\static\\*' in installer
-    assert r'{app}\\dashboard\\static' in installer
+    assert r'dashboard\static\*' in installer
+    assert r'{app}\dashboard\static' in installer
