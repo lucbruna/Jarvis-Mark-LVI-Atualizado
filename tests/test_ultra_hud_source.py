@@ -29,7 +29,8 @@ def test_canvas_uses_a_real_qt_paint_event_override():
     methods = {n.name for n in classes["_HudCanvas"].body if isinstance(n, ast.FunctionDef)}
     assert {"__init__", "paintEvent"} <= methods
     source = MODULE.read_text(encoding="utf-8")
-    assert "_HudCanvas(self._paint_canvas, self, self._on_canvas_click)" in source
+    assert "self._on_canvas_hover" in source
+    assert "self._on_canvas_click" in source
     assert "self._canvas.paintEvent = self._paint_canvas" not in source
 
 
@@ -258,3 +259,19 @@ def test_ultra_hud_has_cinematic_targeting_reticle_and_honest_telemetry_labels()
     assert "reticle_r = radius * 1.72" in source
     assert '"CORE / FIELD"' in source
     assert '"LINK / ACTIVE"' in source
+
+
+def test_ultra_cards_have_pointer_hover_feedback_and_leave_reset():
+    source = MODULE.read_text(encoding="utf-8")
+    canvas_start = source.index("class _HudCanvas")
+    canvas_end = source.index("\n\n\nclass _HandWorker", canvas_start)
+    canvas = source[canvas_start:canvas_end]
+    assert "self.setMouseTracking(True)" in canvas
+    assert "def mouseMoveEvent(self, event):" in canvas
+    assert "def leaveEvent(self, event):" in canvas
+    overlay_start = source.index("class UltraHudOverlay")
+    overlay = source[overlay_start:]
+    assert "def _on_canvas_hover(self, point):" in overlay
+    assert "self._hover_tile = hovered" in overlay
+    assert "if getattr(self, \"_hover_tile\", -1) == i:" in overlay
+    assert "QRadialGradient(x + panel_w*.5, panel_y + panel_h*.5, panel_w*.78)" in overlay
