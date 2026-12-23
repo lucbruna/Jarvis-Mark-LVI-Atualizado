@@ -54,6 +54,30 @@ jobs:
           pip install nuitka
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
+      - name: Ensure Visual Studio Clang toolchain
+        shell: pwsh
+        run: |
+          $installerRoot = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer"
+          $vswhere = Join-Path $installerRoot "vswhere.exe"
+          if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found: $vswhere" }
+
+          $vsPath = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { throw "Visual Studio C++ x64/x86 build tools were not found on this runner." }
+          $clangBin = Join-Path $vsPath "VC\Tools\Llvm\x64\bin"
+          $clang = Join-Path $clangBin "clang-cl.exe"
+          $linker = Join-Path $clangBin "lld-link.exe"
+
+          if (-not (Test-Path $clang) -or -not (Test-Path $linker)) {
+            $setup = Join-Path $installerRoot "setup.exe"
+            if (-not (Test-Path $setup)) { throw "Visual Studio Installer setup.exe not found: $setup" }
+            & $setup modify --installPath $vsPath --add Microsoft.VisualStudio.Component.VC.Llvm.Clang --quiet --wait --norestart
+            if ($LASTEXITCODE -ne 0) { throw "Installing Visual Studio Clang component failed: exit code $LASTEXITCODE" }
+          }
+
+          if (-not (Test-Path $clang)) { throw "clang-cl.exe still missing after Visual Studio component installation: $clang" }
+          if (-not (Test-Path $linker)) { throw "lld-link.exe still missing after Visual Studio component installation: $linker" }
+          Write-Host "Clang toolchain ready:"
+          Get-Item $clang, $linker | Select-Object FullName, Length
       - name: Build Windows executable
         run: python scripts/build_nuitka.py
       - name: Verify executable expected by installer
