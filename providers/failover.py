@@ -15,8 +15,22 @@ Continuous health recovery:
 """
 from __future__ import annotations
 
+import re
 import time
 from typing import Any, Callable
+
+
+def redact_probe_text(text: str, values: dict | None = None) -> str:
+    """Remove stored secrets and URL query tokens from a status/probe message."""
+    out = str(text or "")
+    for k, v in (values or {}).items():
+        if isinstance(v, str) and len(v) >= 4 and any(
+                t in str(k).lower() for t in ("key", "token", "secret", "pass")):
+            out = out.replace(v, "***")
+    out = re.sub(
+        r"([?&](?:api_?key|access_token|token|key|secret|password)=)[^&\s]+",
+        r"\1***", out, flags=re.IGNORECASE)
+    return out[:180]
 
 
 class FailoverLLM:

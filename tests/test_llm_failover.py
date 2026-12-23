@@ -104,10 +104,10 @@ class FailoverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(primary.calls, 2)
 
     def test_probe_status_redacts_secrets(self):
-        import ui
+        from providers.failover import redact_probe_text
         values = {"api_key": "sk-super-secret-12345",
                   "base_url": "https://api.example/v1?api_key=sk-super-secret-12345"}
-        safe = ui.ProvidersOverlay._safe_probe_text(
+        safe = redact_probe_text(
             "401 for https://api.example/v1?api_key=sk-super-secret-12345 "
             "using sk-super-secret-12345", values)
         self.assertNotIn("sk-super-secret-12345", safe)

@@ -4220,16 +4220,8 @@ class ProvidersOverlay(_HudOverlay):
     @staticmethod
     def _safe_probe_text(text: str, values: dict) -> str:
         """Redact stored secrets and URL query tokens before showing an error."""
-        import re
-        out = str(text or "")
-        for k, v in (values or {}).items():
-            if isinstance(v, str) and len(v) >= 4 and any(
-                    t in str(k).lower() for t in ("key", "token", "secret", "pass")):
-                out = out.replace(v, "***")
-        out = re.sub(
-            r"([?&](?:api_?key|access_token|token|key|secret|password)=)[^&\s]+",
-            r"\1***", out, flags=re.IGNORECASE)
-        return out[:180]
+        from providers.failover import redact_probe_text
+        return redact_probe_text(text, values)
 
     def _test(self, pid: str) -> None:
         # Read the boxes BEFORE letting Qt run. `processEvents` will happily
