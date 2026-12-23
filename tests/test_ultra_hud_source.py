@@ -179,3 +179,16 @@ def test_cinematic_hud_limits_software_render_rate():
     animate_end = source.index("    def _paint_canvas", animate_start)
     animate_body = source[animate_start:animate_end]
     assert animate_body.index("if not self.isVisible()") < animate_body.index("self._canvas.update()")
+
+
+def test_ultra_hud_persists_launch_and_crash_diagnostics_outside_install_dir():
+    source = MODULE.read_text(encoding="utf-8")
+    assert "LOCALAPPDATA" in source
+    assert '"logs"' in source
+    assert '"ultra_diagnostics.log"' in source
+    assert "faulthandler.enable" in source
+    assert "UNHANDLED THREAD EXCEPTION" in source
+    assert "os.fsync(_DIAG_HANDLE.fileno())" in source
+    ui_source = UI.read_text(encoding="utf-8")
+    assert "ULTRA button clicked; beginning overlay creation" in ui_source
+    assert "showFullScreen returned successfully" in ui_source
