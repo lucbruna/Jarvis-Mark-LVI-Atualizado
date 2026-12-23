@@ -38,9 +38,14 @@ class _HandWorker(QThread):
         self.camera_index = camera_index
         self._running = True
 
-    def stop(self):
+    def stop(self, timeout_ms: int = 2500) -> bool:
+        """Request shutdown and report whether the camera thread actually stopped.
+
+        Never destroy a running QThread: the caller must keep the worker alive
+        and defer closing its owning UI until the finished signal arrives.
+        """
         self._running = False
-        self.wait(2500)
+        return self.wait(max(0, int(timeout_ms)))
 
     @staticmethod
     def _finger_up(hand, tip: int, pip: int) -> bool:
@@ -193,7 +198,11 @@ class UltraHudOverlay(QWidget):
 
     def toggle_vision(self):
         if self._worker is not None:
-            self._worker.stop()
+            if not self._worker.stop():
+                self._vision_btn.setText("◌  STOPPING CAMERA…")
+                self._status = "WAITING FOR CAMERA THREAD TO STOP"
+                self._status_label.setText(self._status)
+                return
             self._worker = None
             self._vision_btn.setText("◎  ENABLE HAND TRACKING")
             self._gesture = "GESTURES OFF"
@@ -358,8 +367,21 @@ class UltraHudOverlay(QWidget):
         super().keyPressEvent(event)
 
     def closeEvent(self, event):
-        self._timer.stop()
+        # A camera backend can block inside cap.read(). If the worker has not
+        # exited yet, keep this widget (and its QThread wrapper) alive and retry
+        # closing only after Qt reports that the worker has finished.
         if self._worker is not None:
-            self._worker.stop()
+            worker = self._worker
+            if not worker.stop():
+                self._status = "WAITING FOR CAMERA TO RELEASE"
+                self._status_label.setText(self._status)
+                try:
+                    worker.finished.disconnect(self.close)
+                except (TypeError, RuntimeError):
+                    pass
+                worker.finished.connect(self.close)
+                event.ignore()
+                return
             self._worker = None
+        self._timer.stop()
         event.accept()
