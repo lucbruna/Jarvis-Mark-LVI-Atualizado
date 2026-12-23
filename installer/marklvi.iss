@@ -41,6 +41,8 @@ Name: "quicklaunchicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescrip
 
 [Files]
 Source: "{#ProjectRoot}\dist_nuitka\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+; Durable fallback for dashboard assets when one-file extraction omits a resource.
+Source: "{#ProjectRoot}\dashboard\static\*"; DestDir: "{app}\dashboard\static"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Preserva configurações, credenciais e memória do usuário em atualizações.
 Source: "{#ProjectRoot}\config\*"; DestDir: "{app}\config"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs
 Source: "{#ProjectRoot}\memory\*"; DestDir: "{app}\memory"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs
