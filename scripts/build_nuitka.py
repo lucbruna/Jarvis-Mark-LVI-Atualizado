@@ -11,6 +11,8 @@ TARGET = OUTPUT / "Mark-LVI.exe"
 args = [
     sys.executable, "-m", "nuitka",
     "--standalone", "--onefile",
+    # CI is non-interactive: allow Nuitka to fetch required build tools (e.g. Dependency Walker).
+    "--assume-yes-for-downloads",
     "--enable-plugin=pyqt6",
     "--include-package=core", "--include-package=actions",
     "--include-package=plugins", "--include-package=providers",
