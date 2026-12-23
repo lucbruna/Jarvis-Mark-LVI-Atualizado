@@ -25,7 +25,27 @@ class _HudCanvas(QWidget):
         self.setMinimumHeight(300)
 
     def paintEvent(self, event):
-        self._paint_callback(event)
+        # Exceptions escaping a Qt paintEvent can terminate the whole process
+        # on some PyQt6/Windows builds. Keep the optional cinematic overlay
+        # isolated: show a minimal fallback frame and leave the main assistant
+        # alive if any decorative drawing operation fails.
+        try:
+            self._paint_callback(event)
+        except Exception as exc:
+            import traceback
+            traceback.print_exc()
+            try:
+                painter = QPainter(self)
+                painter.fillRect(self.rect(), QColor("#020a12"))
+                painter.setPen(QColor("#ff7890"))
+                painter.drawText(
+                    self.rect().adjusted(24, 24, -24, -24),
+                    Qt.AlignmentFlag.AlignCenter,
+                    f"ULTRA HUD RENDER ERROR\\n{type(exc).__name__}: {exc}",
+                )
+                painter.end()
+            except Exception:
+                pass
 
 
 class _HandWorker(QThread):
