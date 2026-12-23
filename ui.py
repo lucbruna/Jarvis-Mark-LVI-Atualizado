@@ -61,10 +61,11 @@ except Exception as _ge:          # noqa: BLE001 - reported, never fatal
     print(f"[Globe] Earth view unavailable ({_ge}).")
 
 from PyQt6.QtWidgets import (
-    QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QMainWindow, QPushButton, QScrollArea, QSizePolicy, QSplitter,
-    QGraphicsScene, QGraphicsView,
-    QStackedWidget, QTextEdit, QVBoxLayout, QWidget, QProgressBar, QSlider,
+    QApplication, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
+    QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPushButton,
+    QScrollArea, QSizePolicy, QSplitter, QGraphicsScene, QGraphicsView,
+    QListWidget, QListWidgetItem, QStackedWidget, QTextEdit, QVBoxLayout,
+    QWidget, QProgressBar, QSlider,
 )
 
 try:
@@ -2971,6 +2972,10 @@ class ProvidersOverlay(_HudOverlay):
         self._footer.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
 
         self._pipe = dict(get_pipeline())
+        from memory.config_manager import (get_llm_fallbacks,
+                                           get_llm_fallback_profiles)
+        self._fallback_pids = get_llm_fallbacks()
+        self._fallback_profiles = get_llm_fallback_profiles()
         self._sidecar = get_sidecar_provider()
         self._sidecar_first = get_sidecar_first()
         self._rebuild_body()
@@ -3277,6 +3282,7 @@ class ProvidersOverlay(_HudOverlay):
         if self._mode == "pipeline":
             for slot, num, name, what in self._SLOTS:
                 self._body_lay.addWidget(self._slot_box(slot, num, name, what))
+            self._body_lay.addWidget(self._fallback_box())
         else:
             w, lay = self._box([])
             lay.addWidget(self._label(
@@ -3291,6 +3297,173 @@ class ProvidersOverlay(_HudOverlay):
         self._body_lay.addWidget(self._sidecar_box_widget())
         self._body_lay.addStretch(1)
         self._update_footer()
+
+    def _fallback_box(self) -> QWidget:
+        """Manage independent fallback profiles and their execution priority."""
+        head = self._label("④  BACKUP THINKING MODELS", 9, C.PRI, bold=True)
+        w, lay = self._box([head, self._label(
+            "Create separate endpoint/model profiles, including multiple profiles "
+            "for the same provider. Backups run from top to bottom, only when the "
+            "previous model fails before its first event. Blank API keys inherit "
+            "the provider's shared credential.", 7, C.TEXT_DIM)])
+        listing = QListWidget()
+        listing.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
+        listing.setFixedHeight(142)
+        listing.setStyleSheet(
+            f"QListWidget {{ background: {C.DARK}; color: {C.TEXT}; "
+            f"border: 1px solid {C.BORDER}; border-radius: 3px; }}"
+            f"QListWidget::item {{ padding: 5px 7px; }}"
+            f"QListWidget::item:selected {{ background: {C.PRI_GHO}; color: {C.WHITE}; }}")
+
+        def refresh(selected=0):
+            listing.clear()
+            for index, profile in enumerate(self._fallback_profiles):
+                cfg = profile.get("config") or {}
+                model = str(cfg.get("model") or "").strip()
+                suffix = f" · {model}" if model else ""
+                listing.addItem(
+                    f"{index + 1}.  {profile.get('name') or profile['provider_id']}"
+                    f"  [{profile['provider_id']}]{suffix}")
+            if listing.count():
+                listing.setCurrentRow(max(0, min(selected, listing.count() - 1)))
+            self._fallback_pids = list(dict.fromkeys(
+                p["provider_id"] for p in self._fallback_profiles))
+
+        def add_profile():
+            if self._edit_fallback_profile():
+                refresh(len(self._fallback_profiles) - 1)
+
+        def edit_profile():
+            index = listing.currentRow()
+            if 0 <= index < len(self._fallback_profiles):
+                if self._edit_fallback_profile(self._fallback_profiles[index]):
+                    refresh(index)
+
+        def remove_profile():
+            index = listing.currentRow()
+            if 0 <= index < len(self._fallback_profiles):
+                self._fallback_profiles.pop(index)
+                refresh(min(index, len(self._fallback_profiles) - 1))
+
+        def move_profile(delta):
+            index = listing.currentRow()
+            target = index + delta
+            if 0 <= index < len(self._fallback_profiles) and 0 <= target < len(self._fallback_profiles):
+                self._fallback_profiles[index], self._fallback_profiles[target] = (
+                    self._fallback_profiles[target], self._fallback_profiles[index])
+                refresh(target)
+
+        row1 = QHBoxLayout()
+        row1.setSpacing(6)
+        for label, callback in (("＋ ADD", add_profile), ("EDIT", edit_profile),
+                                ("REMOVE", remove_profile)):
+            row1.addWidget(self._btn(label, callback))
+        row2 = QHBoxLayout()
+        row2.setSpacing(6)
+        row2.addWidget(self._btn("↑ PRIORITY", lambda: move_profile(-1)))
+        row2.addWidget(self._btn("↓ PRIORITY", lambda: move_profile(1)))
+        row1.addStretch(1)
+        row2.addStretch(1)
+        refresh()
+        lay.addWidget(listing)
+        lay.addLayout(row1)
+        lay.addLayout(row2)
+        return w
+
+    def _edit_fallback_profile(self, profile: dict = None) -> bool:
+        """Add/edit one profile without changing the provider's shared settings."""
+        import uuid
+
+        current = dict(profile or {})
+        current_config = dict(current.get("config") or {})
+        choices = {}
+        for pid, _eid, entry, decl in self._catalog("llm"):
+            if pid:
+                choices.setdefault(pid, entry.get("label") or decl.get("label") or pid)
+        if current.get("provider_id"):
+            choices.setdefault(current["provider_id"], current["provider_id"])
+        if not choices:
+            self._say("", "No LLM providers are available in the catalog.", C.RED)
+            return False
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Fallback profile")
+        dialog.setMinimumWidth(430)
+        form = QFormLayout(dialog)
+        provider = self._combo()
+        for pid, label in choices.items():
+            provider.addItem(f"{label}  ({pid})", pid)
+        wanted = str(current.get("provider_id") or "")
+        if wanted and provider.findData(wanted) >= 0:
+            provider.setCurrentIndex(provider.findData(wanted))
+
+        name = self._line(str(current.get("name") or ""))
+        name.setPlaceholderText("e.g. Groq fast backup")
+        endpoint = self._line(str(current_config.get("base_url") or ""))
+        endpoint.setPlaceholderText("Leave blank to inherit provider endpoint")
+        model = self._line(str(current_config.get("model") or ""))
+        model.setPlaceholderText("Leave blank to inherit provider model")
+        api_key = self._line("")
+        api_key.setEchoMode(QLineEdit.EchoMode.Password)
+        api_key.setPlaceholderText("Blank keeps saved key / inherits shared key")
+        form.addRow("Provider", provider)
+        form.addRow("Profile name", name)
+        form.addRow("Endpoint / base URL", endpoint)
+        form.addRow("Model", model)
+        form.addRow("API key override", api_key)
+        note = QLabel(
+            "Profile-specific values are saved in the local config file. "
+            "API keys are masked in the editor and omitted from the profile list.")
+        note.setWordWrap(True)
+        note.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        form.addRow(note)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save |
+            QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return False
+
+        pid = str(provider.currentData() or "").strip()
+        profile_name = name.text().strip()
+        if not pid or not profile_name:
+            self._say(pid, "A provider and profile name are required.", C.RED)
+            return False
+        # Never carry credentials or endpoint settings across provider types.
+        cfg = (dict(current_config)
+               if pid == str(current.get("provider_id") or "") else {})
+        endpoint_value, model_value, key_value = (
+            endpoint.text().strip(), model.text().strip(), api_key.text())
+        if endpoint_value:
+            cfg["base_url"] = endpoint_value
+        else:
+            cfg.pop("base_url", None)
+        if model_value:
+            cfg["model"] = model_value
+        else:
+            cfg.pop("model", None)
+        if key_value:
+            cfg["api_key"] = key_value
+        updated = {
+            "profile_id": str(current.get("profile_id") or
+                              f"fallback-{uuid.uuid4().hex[:12]}"),
+            "name": profile_name, "provider_id": pid,
+            "config": cfg, "enabled": True,
+        }
+        if profile is None:
+            self._fallback_profiles.append(updated)
+        else:
+            index = next((i for i, item in enumerate(self._fallback_profiles)
+                          if item.get("profile_id") == current.get("profile_id")), -1)
+            if index >= 0:
+                self._fallback_profiles[index] = updated
+            else:
+                self._fallback_profiles.append(updated)
+        self._fallback_pids = list(dict.fromkeys(
+            item["provider_id"] for item in self._fallback_profiles))
+        return True
 
     def _slot_box(self, slot: str, num: str, name: str, what: str) -> QWidget:
         head = self._label(f"{num}  {name}", 9, C.PRI, bold=True)
@@ -3762,9 +3935,18 @@ class ProvidersOverlay(_HudOverlay):
 
     def _apply(self) -> None:
         from memory.config_manager import (get_pipeline, get_provider_mode,
-                                           save_providers)
+                                           get_llm_fallbacks,
+                                           get_llm_fallback_profiles, save_providers)
 
-        before = (get_provider_mode(), dict(get_pipeline()))
+        def profile_signature(profiles):
+            return tuple(
+                (p.get("profile_id"), p.get("provider_id"), p.get("name"),
+                 json.dumps(p.get("config") or {}, sort_keys=True))
+                for p in profiles
+            )
+
+        before = (get_provider_mode(), dict(get_pipeline()),
+                  profile_signature(get_llm_fallback_profiles()))
 
         # ONE write, not five. See save_providers for what the five cost.
         creds = {pid: self._values(pid) for pid in list(self._edits)}
@@ -3776,6 +3958,23 @@ class ProvidersOverlay(_HudOverlay):
         if sidecar_pid and sidecar_eid:
             creds.setdefault(sidecar_pid, {}).setdefault("catalog", sidecar_eid)
 
+        selected_ids = set(self._fallback_pids)
+        fallback_profiles = [
+            dict(profile) for profile in self._fallback_profiles
+            if profile["provider_id"] in selected_ids
+        ]
+        known_ids = {profile["provider_id"] for profile in fallback_profiles}
+        for fallback_id in self._fallback_pids:
+            if fallback_id not in known_ids:
+                fallback_profiles.append({
+                    "profile_id": f"legacy-{fallback_id}",
+                    "name": fallback_id,
+                    "provider_id": fallback_id,
+                    "config": {},
+                    "enabled": True,
+                })
+                known_ids.add(fallback_id)
+
         save_providers(
             mode=self._mode,
             pipeline={"stt": self._pipe.get("stt", ""),
@@ -3784,6 +3983,9 @@ class ProvidersOverlay(_HudOverlay):
             creds=creds,
             sidecar=sidecar_pid,
             sidecar_first=self._first_combo.currentData() == "before",
+            # Preserve independent endpoint/model profiles when the legacy
+            # provider checklist is used to toggle a provider.
+            llm_fallback_profiles=fallback_profiles,
         )
 
         # Providers are cached by configuration; a changed setting must not go
@@ -3793,7 +3995,8 @@ class ProvidersOverlay(_HudOverlay):
         except Exception:
             pass
 
-        after = (get_provider_mode(), dict(get_pipeline()))
+        after = (get_provider_mode(), dict(get_pipeline()),
+                 profile_signature(get_llm_fallback_profiles()))
         self.hide()
         # Background-request settings take effect on the next call with no
         # reconnect. Only the conversation engine needs the session rebuilt.

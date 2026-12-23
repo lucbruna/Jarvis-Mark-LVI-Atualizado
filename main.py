@@ -2450,7 +2450,8 @@ class JarvisLive:
                 yield session
             return
 
-        from memory.config_manager import get_pipeline, get_provider_config
+        from memory.config_manager import (get_pipeline, get_provider_config,
+                                           get_llm_fallback_profiles)
         from providers import registry
         from providers.engine_pipeline import PipelineEngine
 
@@ -2467,7 +2468,23 @@ class JarvisLive:
             cfg["log"] = self.ui.write_log
             return registry.build(pid, cfg)
 
-        engine = PipelineEngine(part("llm"), part("stt"), part("tts"),
+        primary_llm = part("llm")
+        primary_id = str(pipe.get("llm") or "").strip()
+        primary_cfg = dict(get_provider_config(primary_id)) if primary_id else {}
+        from providers.fallback_profiles import build_fallback_providers
+        fallback_llms = build_fallback_providers(
+            primary_id=primary_id,
+            primary_config=primary_cfg,
+            profiles=get_llm_fallback_profiles(),
+            get_provider_config=get_provider_config,
+            registry=registry,
+            log=self.ui.write_log,
+        )
+        if fallback_llms:
+            from providers.failover import FailoverLLM
+            primary_llm = FailoverLLM(primary_llm, fallback_llms,
+                                      log=self.ui.write_log)
+        engine = PipelineEngine(primary_llm, part("stt"), part("tts"),
                                 config=config, log=self.ui.write_log)
         # Without push-to-talk nothing else knows when a sentence ended, so the
         # engine finds it in the audio. With push-to-talk the key release is the
