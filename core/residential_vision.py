@@ -180,15 +180,33 @@ def _decrypt(stored: str) -> str:
     return stored
 
 
+_URI_RE = re.compile(
+    r"(?P<scheme>rtsp|rtsps|http|https)://(?P<auth>[^\s/@]+@)?"
+    r"(?P<host>[^\s/?#]+)(?:/[^\s?#]*)?(?:\?[^\s#]*)?",
+    re.IGNORECASE,
+)
+
+
 def redact(text: str, secrets: Iterable[str] = ()) -> str:
-    """Remove senhas e credenciais embutidas em URLs antes de logar/mostrar."""
+    """Remove senhas, caminho e tokens de URL antes de logar/mostrar.
+
+    Endereços de stream frequentemente carregam segredos no caminho ou na query
+    (ex.: ``?token=...``), não só em ``user:pass@host``. Por isso o caminho e a
+    query são substituídos por ``/<stream>`` e o host é preservado para diagnose.
+    """
     out = str(text or "")
     for secret in list(secrets) + _known_secrets():
         if secret and len(secret) >= 2:
             out = out.replace(secret, "***")
-    # rtsp://user:pass@host → rtsp://user:***@host
-    out = re.sub(r"(://[^:/\s]+:)[^@/\s]+(@)", r"\1***\2", out)
-    return out
+
+    def _clean_uri(match: re.Match) -> str:
+        auth = match.group("auth") or ""
+        if auth:
+            user = auth[:-1].split(":", 1)[0]
+            auth = (user + ":***@") if ":" in auth[:-1] else "***@"
+        return f"{match.group('scheme')}://{auth}{match.group('host')}/<stream>"
+
+    return _URI_RE.sub(_clean_uri, out)
 
 
 def _known_secrets() -> list[str]:
@@ -246,9 +264,11 @@ def validate_target(url_or_host: str, allowed_subnets: Iterable[str] = ()) -> st
     text = str(url_or_host or "").strip()
     if not text:
         raise SecurityError("Endereço de câmera vazio.")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+        raise SecurityError("Endereço da câmera contém caracteres de controle.")
     if "://" in text:
         scheme = text.split("://", 1)[0].lower()
-        if scheme not in ("rtsp", "http", "https"):
+        if scheme not in ("rtsp", "rtsps", "http", "https"):
             raise SecurityError(f"Protocolo não permitido: {scheme}")
         rest = text.split("://", 1)[1]
         hostport = rest.rsplit("@", 1)[-1].split("/", 1)[0].split("?", 1)[0]
@@ -507,9 +527,20 @@ def hardware_info() -> dict:
     }
 
 
-def _open_capture(url: str):
+def _open_capture(url: str, open_timeout_ms: int = 5000, read_timeout_ms: int = 5000):
+    """Abre o stream com timeouts explícitos para não travar em RTSP offline.
+
+    OpenCV aceita ``CAP_PROP_OPEN_TIMEOUT_MSEC`` / ``READ_TIMEOUT_MSEC`` no
+    backend FFmpeg; câmeras inacessíveis falham em vez de bloquear a thread.
+    """
     import cv2
-    prefer = (cv2.CAP_MSMF, cv2.CAP_DSHOW) if os.name == "nt" else ()
+    timeout_ms = max(250, min(60000, int(open_timeout_ms)))
+    read_ms = max(250, min(60000, int(read_timeout_ms)))
+    # Windows MSMF/DSHOW backends ignore FFmpeg's network timeouts; network
+    # streams go straight to FFmpeg with bounded open/read timeouts.
+    is_network = url.lower().startswith(("rtsp://", "rtsps://", "http://", "https://"))
+    prefer = () if is_network else (
+        (cv2.CAP_MSMF, cv2.CAP_DSHOW) if os.name == "nt" else ())
     for api in prefer:
         try:
             cap = cv2.VideoCapture(url, api)
@@ -521,23 +552,40 @@ def _open_capture(url: str):
     # RTSP sobre TCP evita perda de frames em Wi-Fi; não afeta webcam local.
     if url.lower().startswith("rtsp://"):
         os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
+    params = []
+    open_prop = getattr(cv2, "CAP_PROP_OPEN_TIMEOUT_MSEC", None)
+    read_prop = getattr(cv2, "CAP_PROP_READ_TIMEOUT_MSEC", None)
+    if open_prop is not None:
+        params.extend([open_prop, timeout_ms])
+    if read_prop is not None:
+        params.extend([read_prop, read_ms])
+    backend = getattr(cv2, "CAP_FFMPEG", 0)
+    if params:
+        try:
+            return cv2.VideoCapture(url, backend, params)
+        except (TypeError, ValueError):
+            pass
     return cv2.VideoCapture(url)
 
 
 def test_camera(cam: dict, timeout: float = 3.0) -> dict:
     """Testa conexão e captura de 1 frame. Nunca devolve URL nem senha."""
+    import cv2
     validate_target(cam.get("url") or cam.get("host") or "", cam.get("allowed_subnets"))
     url = camera_url(cam)
+    limit_ms = max(250, min(60000, int(float(timeout) * 1000)))
     started = time.monotonic()
     cap = None
     try:
-        cap = _open_capture(url)
+        cap = _open_capture(url, limit_ms, limit_ms)
         if not cap.isOpened():
             return {"ok": False, "error": "Não foi possível abrir o fluxo da câmera."}
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         ok, frame = cap.read()
         if not ok or frame is None:
             return {"ok": False, "error": "Câmera aberta, mas sem imagem (verifique RTSP/usuário)."}
+        if (time.monotonic() - started) > float(timeout) + 0.5:
+            return {"ok": False, "error": "Tempo limite excedido ao aguardar a câmera."}
         return {
             "ok": True,
             "width": int(frame.shape[1]),

@@ -58,6 +58,49 @@ def test_redact_hides_password_and_url_credentials():
     assert "SuperSecret99" not in rv.redact("token=SuperSecret99", ["SuperSecret99"])
 
 
+def test_redact_hides_stream_path_and_query_tokens():
+    text = ("rtsp://admin:SuperSecret99@192.168.1.10:554/live/CH01"
+            "?token=private-token&user=admin failed")
+    safe = rv.redact(text)
+    assert "SuperSecret99" not in safe
+    assert "private-token" not in safe
+    assert "CH01" not in safe
+    assert "192.168.1.10:554/<stream>" in safe
+
+
+def test_validate_target_rejects_control_characters_and_rtsps():
+    assert rv.validate_target("rtsps://admin:pw@192.168.1.10/stream") == "192.168.1.10"
+    with pytest.raises(rv.SecurityError):
+        rv.validate_target("rtsp://192.168.1.10/stream\r\nX-Injected: 1")
+    with pytest.raises(rv.SecurityError):
+        rv.add_camera(name="Bad", kind="rtsp", url="rtsp://192.168.1.10/stream\x00")
+
+
+def test_open_capture_passes_opencv_timeouts(monkeypatch):
+    import cv2
+    calls = []
+
+    class FakeCap:
+        def isOpened(self):
+            return True
+        def release(self):
+            pass
+
+    def fake_video_capture(url, *args):
+        calls.append((url, args))
+        return FakeCap()
+
+    monkeypatch.setattr(cv2, "VideoCapture", fake_video_capture)
+    cap = rv._open_capture("rtsp://admin:pw@192.168.1.10/stream", 1500, 2500)
+    assert cap.isOpened()
+    assert calls, "expected an OpenCV capture call"
+    _, args = calls[-1]
+    params = args[1] if len(args) >= 2 else []
+    assert cv2.CAP_PROP_OPEN_TIMEOUT_MSEC in params
+    assert 1500 in params
+    assert 2500 in params
+
+
 def test_onvif_probe_matches_parsing():
     xml = (
         '<Envelope xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery">'

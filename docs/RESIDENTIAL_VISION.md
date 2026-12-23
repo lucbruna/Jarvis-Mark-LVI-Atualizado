@@ -49,7 +49,26 @@ câmera do portão"*, *"descobrir câmeras ONVIF"*, *"eventos das câmeras"*,
 ## Desempenho
 
 OpenCV em CPU com frame reduzido a 320×240 para análise, HOG a cada ~2 s e
-intervalo configurável (padrão 1,5 s). Se o OpenCV tiver suporte a CUDA, o
-backend é reportado na interface, mas **nenhuma GPU é exigida**. Modelos de
-visão em nuvem não são chamados automaticamente, preservando privacidade e
-custo.
+intervalo configurável (padrão 1,5 s). Abertura e leitura usam timeouts
+explícitos (`CAP_PROP_OPEN_TIMEOUT_MSEC` / `READ_TIMEOUT_MSEC`) e a prévia roda
+fora da thread da interface, de modo que câmeras offline não travam o HUD. Se o
+OpenCV tiver suporte a CUDA, o backend é reportado na interface, mas **nenhuma
+GPU é exigida**. Modelos de visão em nuvem não são chamados automaticamente,
+preservando privacidade e custo. Erros e logs mascaram usuário, senha, caminho
+do stream e tokens de query (`/<stream>`).
+
+## Compatibilidade com câmeras iCSee / X6-WEQ e cuidados ONVIF
+
+- O nome do aplicativo (ex.: iCSee) não garante RTSP nem ONVIF: variam conforme
+  fabricante, modelo OEM e firmware. Confirme no menu do dispositivo se ONVIF
+  está habilitado e se a verificação de senha ONVIF está ativa.
+- Unidades identificadas como X6-WEQ podem corresponder à família Xiongmai
+  XM530V200 / IPG-X6M-WEQ; a documentação pública lista ONVIF, mas isso não
+  comprova que todo firmware OEM exponha o serviço ou a mesma URL RTSP.
+- Não exponha portas RTSP/ONVIF diretamente à internet; para acesso remoto use
+  VPN. Não instale firmware de terceiros ou de outro OEM/modelo.
+- A Xiongmai publicou em 2026 avisos sobre autenticação ONVIF e exposição de
+  credenciais RTSP via `GetStreamUri` em uma compilação específica. Sem
+  confirmação do fabricante para a sua build, não classifique a unidade como
+  vulnerável nem corrigida: este módulo exige cadastro explícito e nunca registra
+  URIs retornadas por serviços ONVIF em logs ou texto de resposta.

@@ -2894,31 +2894,42 @@ class ResidentialVisionOverlay(_HudOverlay):
         self._cap_id = ""
 
     def _grab_preview(self):
-        if not self._preview_on or not self.isVisible():
+        # Run the network read off the Qt thread: an unreachable RTSP stream must
+        # never freeze the HUD, so timeouts are bounded and results use a signal.
+        if not self._preview_on or not self.isVisible() or getattr(self, "_busy", False):
             return
         cam = self._selected_camera(include_secrets=True)
         if not cam:
             return
-        import cv2
-        try:
-            if self._cap_id != cam["id"]:
-                self._release_cap()
-                self._cap = self._rv._open_capture(self._rv.camera_url(cam))
-                self._cap_id = cam["id"]
-            if self._cap is None or not self._cap.isOpened():
-                self._preview.emit(None, "Câmera offline")
-                return
-            ok, frame = self._cap.read()
-            if not ok or frame is None:
-                self._preview.emit(None, "Sem imagem")
-                return
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            h, w = rgb.shape[:2]
-            from PyQt6.QtGui import QImage
-            img = QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy()
-            self._preview.emit(img, "")
-        except Exception as e:
-            self._preview.emit(None, rv_safe(str(e)))
+        self._busy = True
+        import threading
+
+        def _work():
+            import cv2
+            try:
+                if self._cap_id != cam["id"]:
+                    self._release_cap()
+                    self._cap = self._rv._open_capture(
+                        self._rv.camera_url(cam), 1200, 1200)
+                    self._cap_id = cam["id"]
+                if self._cap is None or not self._cap.isOpened():
+                    self._preview.emit(None, "Câmera offline")
+                    return
+                ok, frame = self._cap.read()
+                if not ok or frame is None:
+                    self._preview.emit(None, "Sem imagem")
+                    return
+                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                h, w = rgb.shape[:2]
+                from PyQt6.QtGui import QImage
+                img = QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy()
+                self._preview.emit(img, "")
+            except Exception as e:
+                self._preview.emit(None, rv_safe(str(e)))
+            finally:
+                self._busy = False
+
+        threading.Thread(target=_work, daemon=True).start()
 
     def _show_preview(self, img, err: str):
         if img is not None:
