@@ -166,7 +166,11 @@ def note(tool, result, *args, detail_limit: int = 300, exc=None, **kwargs) -> No
         return
     now = time.monotonic()
     with _lock:
-        if now - _last.get(tool, 0.0) < COOLDOWN_SECONDS:
+        # `time.monotonic()` is seconds since boot on Linux, so it can be < 60
+        # on a freshly started machine/CI runner. Using 0.0 as "never shown"
+        # silently suppressed the first denial banner during that first minute.
+        last = _last.get(tool)
+        if last is not None and now - last < COOLDOWN_SECONDS:
             return
         _last[tool] = now
 

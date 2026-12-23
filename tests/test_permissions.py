@@ -28,6 +28,24 @@ def test_note_calls_show(monkeypatch):
     assert calls, "show callback not called"
 
 
+def test_note_calls_show_at_low_monotonic_uptime(monkeypatch):
+    """A freshly booted host has time.monotonic() < COOLDOWN_SECONDS.
+
+    The banner must still appear on the first denial, not be mistaken for a
+    rate-limited repeat of a call at t=0.
+    """
+    import memory.config_manager as cm
+    monkeypatch.setattr(cm, "get_unrestricted_mode", lambda: False)
+    monkeypatch.setattr(p.time, "monotonic", lambda: 4.0)
+    calls = []
+    p.bind(show=lambda t, d: calls.append((t, d)), log=lambda m: None)
+    p.reset()
+    p.note("tool", "Permission denied: x")
+    assert calls
+    p.note("tool", "Permission denied: x")
+    assert len(calls) == 1  # cooldown still works after the first banner
+
+
 def test_relaunch_codes(monkeypatch):
     # Exercise the Windows UAC branch on every platform so CI stays green.
     monkeypatch.setattr(p, "can_elevate", lambda: True)
