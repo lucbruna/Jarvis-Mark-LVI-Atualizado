@@ -5696,8 +5696,10 @@ class MainWindow(QMainWindow):
                 self._ultra_hud = None
                 return
             from core.ultra_hud import UltraHudOverlay
+            # Parent ownership keeps this top-level overlay tied to the main window.
             self._ultra_hud = UltraHudOverlay(
-                command_callback=self._dispatch_ultra_command
+                command_callback=self._dispatch_ultra_command,
+                parent=self,
             )
             self._ultra_hud.showFullScreen()
             self.write_log("SYS: JARVIS ULTRA command centre online. Ctrl+Shift+J to toggle.")
