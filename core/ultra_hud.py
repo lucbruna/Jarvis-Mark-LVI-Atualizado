@@ -381,6 +381,12 @@ class UltraHudOverlay(QWidget):
                     pass
                 worker.finished.connect(self.close)
                 event.ignore()
+                # Close may race with the signal connection: if the worker
+                # exited just before connect(), finished has already fired.
+                # Recheck after connecting so either the signal or this queued
+                # retry closes the overlay.
+                if not worker.isRunning():
+                    QTimer.singleShot(0, self.close)
                 return
             self._worker = None
         self._timer.stop()
