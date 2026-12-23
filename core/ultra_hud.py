@@ -89,11 +89,20 @@ except Exception:
 class _HudCanvas(QWidget):
     """Canvas with a real Qt virtual paintEvent override."""
 
-    def __init__(self, paint_callback, parent=None):
+    def __init__(self, paint_callback, parent=None, click_callback=None):
         super().__init__(parent)
         self._paint_callback = paint_callback
+        self._click_callback = click_callback
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         write_ultra_diagnostic("HUD canvas constructed")
         self.setMinimumHeight(300)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and callable(self._click_callback):
+            self._click_callback(event)
+            event.accept()
+            return
+        super().mousePressEvent(event)
 
     def paintEvent(self, event):
         # Exceptions escaping a Qt paintEvent can terminate the whole process
@@ -480,8 +489,7 @@ class UltraHudOverlay(QWidget):
         top.addWidget(close)
         root.addLayout(top)
 
-        self._canvas = _HudCanvas(self._paint_canvas, self)
-        self._canvas.mousePressEvent = self._on_canvas_click
+        self._canvas = _HudCanvas(self._paint_canvas, self, self._on_canvas_click)
         root.addWidget(self._canvas, 1)
 
         controls = QHBoxLayout()
