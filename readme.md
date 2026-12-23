@@ -1,7 +1,7 @@
 # JARVIS — Mark LVI (Mark-LVI)
 
 > A voice-first desktop assistant with an ultra-realistic 3D holographic HUD,
-> face/gesture/voice control, webcam & LAN security cameras, 148 drop-in plugins, local/remote LLM
+> face/gesture/voice control, webcam & LAN security cameras, 149 drop-in plugins, local/remote LLM
 > providers, unrestricted autonomous execution, and a fixed GitHub Actions CI.
 
 ![Python](https://img.shields.io/badge/python-3.11-blue)
@@ -92,7 +92,9 @@
 - TLS, QR pairing, remote keys.
 
 ### 🔌 Plugin system
-- 148 active drop-in plugins in `plugins/` (all load cleanly).
+- 149 active drop-in plugins in `plugins/` (all load cleanly), including
+  `multi_agent` (9 specialist roles with controlled context and history),
+  `object_detection` (lightweight vision) and `residential_vision` (LAN IP/RTSP/ONVIF).
 - Each plugin declares `PLUGIN` and `run()`; settings via `PLUGIN_SETTINGS`.
 - Generic `PluginSettingsOverlay` renders forms automatically.
 
@@ -184,7 +186,7 @@ save_plugin_config("slack_notify", {"webhook_url": "https://hooks.slack.com/..."
 core/        # permissions, confirm, sandbox, holo3d, face_engine,
              # gesture_engine, dictation, gemini, llm clients, updater, ...
 actions/     # built-in tools (file_controller, desktop, computer_control, ...)
-plugins/     # drop-in plugins (148 active)
+plugins/     # drop-in plugins (149 active)
 providers/   # STT/LLM/TTS providers + audio + schema
 memory/      # config_manager, memory_manager, cache
 dashboard/   # FastAPI remote dashboard
@@ -249,4 +251,4 @@ MIT — see [LICENSE](LICENSE).
 Based on [Mark-LVI](https://github.com/FatihMakes/Mark-LVI) / Mark-LVIII by
 FatihMakes, extended with an ultra-realistic 3D HUD, offline face access,
 hand-gesture and voice dictation control, webcam vision, Supreme Executor,
-unrestricted mode, 148 working plugins, and a repaired GitHub Actions pipeline.
+unrestricted mode, 149 working plugins, and a repaired GitHub Actions pipeline.

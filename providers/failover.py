@@ -28,7 +28,7 @@ def redact_probe_text(text: str, values: dict | None = None) -> str:
                 t in str(k).lower() for t in ("key", "token", "secret", "pass")):
             out = out.replace(v, "***")
     out = re.sub(
-        r"([?&](?:api_?key|access_token|token|key|secret|password)=)[^&\s]+",
+        r"([?&\s](?:api_?key|access_token|token|key|secret|password)\s*=\s*)[^&\s,;]+",
         r"\1***", out, flags=re.IGNORECASE)
     return out[:180]
 
@@ -37,13 +37,21 @@ class FailoverLLM:
     """LLM-compatible wrapper that preserves the primary provider's contract."""
 
     def __init__(self, primary: Any, fallbacks=(), *, log=None,
-                 cooldown: float = 30.0, clock: Callable[[], float] | None = None):
+                 cooldown: float = 30.0, clock: Callable[[], float] | None = None,
+                 max_attempts: int | None = None,
+                 history_limit: int = 100):
         self.primary = primary
         self.log = log or (lambda message: None)
         self.cooldown = max(0.0, float(cooldown or 0.0))
         self._clock = clock or time.monotonic
         self._unhealthy_until: dict[int, float] = {}
         self._failures: dict[int, int] = {}
+        # None = try every ordered provider; an int caps attempts per call.
+        self.max_attempts = (max(1, int(max_attempts))
+                             if max_attempts is not None else None)
+        self._history_limit = max(1, int(history_limit or 100))
+        self._history: list[dict] = []
+        self.last_error: str = ""
         primary_caps = dict(getattr(primary, "caps", {}) or {})
         self.caps = primary_caps
         self.providers = [primary]
@@ -92,6 +100,29 @@ class FailoverLLM:
                     ordered.append(p)
         return ordered
 
+    @staticmethod
+    def _provider_name(provider: Any) -> str:
+        for attr in ("name", "provider_id", "id"):
+            value = getattr(provider, attr, None)
+            if isinstance(value, str) and value.strip():
+                return value.strip()[:60]
+        return type(provider).__name__[:60]
+
+    def _record(self, provider: Any, action: str, error_type: str = "") -> None:
+        """Record a switch/failure using only the exception *type*, never text."""
+        self._history.append({
+            "provider": self._provider_name(provider),
+            "error_type": error_type,
+            "at": self._clock(),
+            "action": action,
+        })
+        self._history = self._history[-self._history_limit:]
+
+    def failure_history(self, limit: int = 20) -> list[dict]:
+        """Recent provider switches/failures/recoveries, without secrets."""
+        n = max(1, int(limit or 20))
+        return list(self._history[-n:])
+
     def _rest(self, provider: Any, now: float) -> None:
         if self.cooldown <= 0:
             return
@@ -107,6 +138,8 @@ class FailoverLLM:
         self._unhealthy_until.pop(key, None)
         was_active = self.active_provider
         self.active_provider = provider
+        self.last_error = ""
+        self._record(provider, "recovered")
         if provider is not self.primary and was_active is self.primary:
             self.log("[LLM] fallback active after primary failure")
         elif provider is self.primary and was_active is not self.primary:
@@ -115,7 +148,10 @@ class FailoverLLM:
     async def chat(self, messages, tools=None, *, stream=True):
         """Yield one provider's events; retry only before the first event."""
         errors = []
-        for provider in self._order(self._clock()):
+        order = self._order(self._clock())
+        if self.max_attempts is not None:
+            order = order[:self.max_attempts]
+        for provider in order:
             emitted = False
             try:
                 async for event in provider.chat(messages, tools, stream=stream):
@@ -126,10 +162,13 @@ class FailoverLLM:
             except Exception as exc:
                 if emitted:
                     raise
-                errors.append(type(exc).__name__)
+                error_type = type(exc).__name__
+                errors.append(error_type)
+                self.last_error = error_type
                 self._rest(provider, self._clock())
+                self._record(provider, "failed_before_output", error_type)
                 self.log(f"[LLM] provider failed before output; trying next "
-                         f"({type(exc).__name__})")
+                         f"({error_type})")
                 continue
         raise RuntimeError(
             "All configured language-model providers failed "

@@ -20,14 +20,17 @@ from __future__ import annotations
 import base64
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 CONFIG_DIR = BASE_DIR / "config"
 DEFAULT_CONFIG_FILE = CONFIG_DIR / "api_keys.json"
+BACKUP_DIR = CONFIG_DIR / "backups"
 KEY_PATH = CONFIG_DIR / ".jarvis.key"
 ENVELOPE_KEY = "__jarvis_encrypted__"
+MAX_BACKUPS = 5
 
 
 class ConfigCryptoError(RuntimeError):
@@ -193,9 +196,65 @@ def read_config(path: Path | str | None = None) -> dict:
     return data
 
 
-def write_config(data: dict, path: Path | str | None = None) -> None:
-    """Grava a configuração sempre cifrada, de forma atômica."""
+def _backup_dir_for(target: Path) -> Path:
+    """Backups ficam sempre em config/backups, nunca junto ao arquivo ativo."""
+    return BACKUP_DIR if target.parent.resolve() == CONFIG_DIR.resolve() \
+        else target.parent / "backups"
+
+
+def list_backups(path: Path | str | None = None) -> list[Path]:
+    """Backups cifrados existentes, do mais antigo ao mais recente."""
     target = Path(path) if path is not None else DEFAULT_CONFIG_FILE
+    folder = _backup_dir_for(target)
+    try:
+        prefix = target.stem + "."
+        files = [p for p in folder.iterdir()
+                 if p.is_file() and p.name.startswith(prefix)
+                 and p.name.endswith(".enc")]
+        return sorted(files, key=lambda p: (p.stat().st_mtime, p.name))
+    except Exception:
+        return []
+
+
+def _backup_existing(target: Path) -> None:
+    """Cifra o arquivo anterior antes de substituí-lo; mantém no máximo 5."""
+    if not target.exists():
+        return
+    try:
+        previous = read_config(target)
+        folder = _backup_dir_for(target)
+        folder.mkdir(parents=True, exist_ok=True)
+        stamp = (time.strftime("%Y%m%d_%H%M%S")
+                 + f"_{time.time_ns() % 1_000_000_000:09d}")
+        name = f"{target.stem}.{stamp}.enc"
+        backup = folder / name
+        envelope = {ENVELOPE_KEY: encrypt_text(
+            json.dumps(previous, indent=4, ensure_ascii=False)
+        )}
+        tmp = backup.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(envelope, ensure_ascii=False), encoding="utf-8")
+            _restrict_permissions(tmp)
+            os.replace(tmp, backup)
+        finally:
+            if tmp.exists():
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+        backups = list_backups(target)
+        for old in backups[:-MAX_BACKUPS]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+    except Exception:
+        # Um backup que falhou nunca impede a gravação da configuração atual.
+        pass
+
+
+def _write_envelope(target: Path, data: dict) -> None:
+    """Grava o envelope cifrado atomicamente, sem criar backup (interno)."""
     target.parent.mkdir(parents=True, exist_ok=True)
     envelope = {ENVELOPE_KEY: encrypt_text(
         json.dumps(data, indent=4, ensure_ascii=False)
@@ -211,3 +270,22 @@ def write_config(data: dict, path: Path | str | None = None) -> None:
                 tmp.unlink()
             except OSError:
                 pass
+
+
+def write_config(data: dict, path: Path | str | None = None) -> None:
+    """Grava a configuração sempre cifrada, de forma atômica, com backup cifrado."""
+    target = Path(path) if path is not None else DEFAULT_CONFIG_FILE
+    _backup_existing(target)
+    _write_envelope(target, data)
+
+
+def restore_backup(backup_path: Path | str, path: Path | str | None = None) -> None:
+    """Restaura um backup cifrado para o arquivo ativo, sem gerar novo backup."""
+    backup = Path(backup_path)
+    target = Path(path) if path is not None else DEFAULT_CONFIG_FILE
+    if not backup.exists():
+        raise FileNotFoundError(f"Backup não encontrado: {backup.name}")
+    data = read_config(backup)
+    if not isinstance(data, dict):
+        raise ConfigCryptoError("Backup inválido.")
+    _write_envelope(target, data)

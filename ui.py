@@ -453,10 +453,14 @@ class HudCanvas(QWidget):
         # settings toggle; the avatar object is kept either way so switching
         # back is instant and costs no reload.
         try:
-            from memory.config_manager import get_hud_style
+            from memory.config_manager import get_hud_compact, get_hud_style
             self.hud_style = get_hud_style()
+            self.compact = get_hud_compact()
         except Exception:
             self.hud_style = "face"
+            self.compact = False
+        self._status_line = ""
+        self._status_refresh = 0.0
         self._core_phase = 0.0
 
         self._tick       = 0
@@ -890,11 +894,12 @@ class HudCanvas(QWidget):
         # Sized to the band between the top of the canvas and the status line,
         # capped by width, so it fills the HUD at any window size — including
         # fullscreen — without ever colliding with the status text below.
-        _sy_status = cy + fw * 0.40
+        _cscale = 0.72 if self.compact else 1.0
+        _sy_status = cy + fw * (0.32 if self.compact else 0.40)
         if self._avatar is not None and self.hud_style == "face":
             _band_t = 12.0
             _band_h = max(60.0, _sy_status - 12.0 - _band_t)
-            _r_head = min(fw * 0.355, _band_h / (self._avatar.SPAN + 0.08))
+            _r_head = min(fw * 0.355 * _cscale, _band_h / (self._avatar.SPAN + 0.08))
             _head_cy = _band_t + (_band_h - self._avatar.SPAN * _r_head) / 2.0 + _r_head
 
             if self.muted:
@@ -914,7 +919,7 @@ class HudCanvas(QWidget):
         elif self._ultra is not None and self.hud_style == "ultra3d":
             _band_t = 12.0
             _band_h = max(60.0, _sy_status - 12.0 - _band_t)
-            _r = min(W * 0.46, _band_h / 2.0)
+            _r = min(W * 0.46 * _cscale, _band_h / 2.0)
             if self.muted:
                 _main = _acc = qcol(C.MUTED_C)
             else:
@@ -931,7 +936,7 @@ class HudCanvas(QWidget):
         else:
             _band_t = 12.0
             _band_h = max(60.0, _sy_status - 12.0 - _band_t)
-            _r = min(W * 0.46, _band_h / 2.0)
+            _r = min(W * 0.46 * _cscale, _band_h / 2.0)
             self._paint_core(p, cx, _band_t + _band_h / 2.0, _r, W, _band_h)
 
         # status text
@@ -954,14 +959,26 @@ class HudCanvas(QWidget):
             txt, col = f"{sym}  {self.state}", qcol(C.PRI)
 
         p.setPen(QPen(col, 1))
-        p.setFont(QFont("Courier New", 11, QFont.Weight.Bold))
+        p.setFont(QFont("Courier New", 9 if self.compact else 11, QFont.Weight.Bold))
         p.drawText(QRectF(0, sy, W, 26), Qt.AlignmentFlag.AlignCenter, txt)
+
+        # Read-only provider / active-agent indicator, refreshed on a slow
+        # timer so paintEvent never touches config or provider state directly.
+        now = time.time()
+        if now - self._status_refresh > 2.0:
+            self._status_refresh = now
+            self._refresh_status_line()
+        if self._status_line and sy + 48 < H:
+            p.setPen(QPen(qcol(C.TEXT_DIM), 1))
+            p.setFont(QFont("Courier New", 8))
+            p.drawText(QRectF(8, sy + 24, W - 16, 16),
+                       Qt.AlignmentFlag.AlignCenter, self._status_line)
 
         # waveform — reacts to the real audio level (mic while listening,
         # JARVIS's own voice while speaking). Falls back to a gentle idle
         # ripple when there's no sound. _amp_disp is the smoothed 0–1 level.
-        wy = sy + 30
-        N, bw = 36, 8
+        wy = sy + (44 if self.compact else 30)
+        N, bw = (24, 6) if self.compact else (36, 8)
         wx0 = (W - N * bw) / 2
         amp = self._amp_disp
         mid = (N - 1) / 2.0
@@ -980,6 +997,25 @@ class HudCanvas(QWidget):
             p.fillRect(QRectF(wx0 + i * bw, wy + 20 - hgt, bw - 1, hgt), cl)
 
         p.end()   # end deterministically so the backing store never flushes an active painter
+
+    def _refresh_status_line(self) -> None:
+        """Monta um indicador curto de provedor/agente ativo, sem segredos."""
+        parts = []
+        try:
+            from memory.config_manager import get_provider_mode
+            mode = str(get_provider_mode() or "").strip()
+            if mode:
+                parts.append(f"PROVIDER: {mode[:24]}")
+        except Exception:
+            pass
+        try:
+            from core import multi_agent
+            last = multi_agent.last_run()
+            if last is not None:
+                parts.append(f"AGENT: {str(getattr(last, 'status', ''))[:16]}")
+        except Exception:
+            pass
+        self._status_line = "  ·  ".join(parts)[:80]
 
 class MetricBar(QWidget):
 
@@ -1790,6 +1826,21 @@ class CustomizeOverlay(QWidget):
         lay.addWidget(self._unlocked_toggle)
 
         lay.addSpacing(6)
+        from memory.config_manager import get_hud_compact
+        self._compact_toggle = QPushButton()
+        self._compact_toggle.setCheckable(True)
+        self._compact_toggle.setChecked(get_hud_compact())
+        self._compact_toggle.setFixedHeight(28)
+        self._compact_toggle.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        self._compact_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._style_compact(self._compact_toggle)
+        self._compact_toggle.toggled.connect(
+            lambda _: self._style_compact(self._compact_toggle))
+        lay.addWidget(_lbl("COMPACT HUD  (Ctrl+Shift+M)", 8,
+                           color=C.TEXT_DIM, align=Qt.AlignmentFlag.AlignLeft))
+        lay.addWidget(self._compact_toggle)
+
+        lay.addSpacing(6)
         btn_row = QHBoxLayout(); btn_row.setSpacing(8)
 
         save_btn = QPushButton("▸  APPLY CHANGES")
@@ -1891,12 +1942,22 @@ class CustomizeOverlay(QWidget):
             btn.setStyleSheet(f"QPushButton {{ background: transparent; color: {C.TEXT_MED}; "
                               f"border: 1px solid {C.BORDER}; border-radius: 3px; }}")
 
+    def _style_compact(self, btn: QPushButton):
+        on = btn.isChecked()
+        btn.setText("●  ON — HUD compacto" if on else "○  OFF — HUD completo")
+        btn.setStyleSheet(
+            f"QPushButton {{ background: {C.PRI_GHO if on else 'transparent'}; "
+            f"color: {C.PRI if on else C.TEXT_DIM}; "
+            f"border: 1px solid {C.PRI_DIM if on else C.BORDER}; border-radius: 3px; }}")
+
     def _save(self):
         name = self._name_input.text().strip() or "JARVIS"
         user = self._user_input.text().strip()
         try:
-            from memory.config_manager import save_unrestricted_mode
+            from memory.config_manager import (save_hud_compact,
+                                               save_unrestricted_mode)
             save_unrestricted_mode(self._unlocked_toggle.isChecked())
+            save_hud_compact(self._compact_toggle.isChecked())
         except Exception:
             pass
         self.saved.emit(name, user, self._sel_color or DEFAULT_UI_COLOR, self._sel_voice)
@@ -2978,10 +3039,17 @@ class MemoryOverlay(_HudOverlay):
         """)
         self.setFixedWidth(self._OW)
 
+        self._notice_text = ""
+        self._notice = None
         self._lay = QVBoxLayout(self)
         self._lay.setContentsMargins(20, 16, 20, 16)
         self._lay.setSpacing(5)
         self._rebuild()
+
+    def _set_notice(self, text: str):
+        self._notice_text = rv_safe(text)
+        if self._notice is not None:
+            self._notice.setText(self._notice_text)
 
     def _clear_layout(self):
         """Take every item out of the layout and detach it from the widget tree
@@ -3070,6 +3138,12 @@ class MemoryOverlay(_HudOverlay):
         cap.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
         self._lay.addWidget(cap)
 
+        self._notice = QLabel(self._notice_text)
+        self._notice.setWordWrap(True)
+        self._notice.setFont(QFont("Courier New", 8))
+        self._notice.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        self._lay.addWidget(self._notice)
+
         if not rows:
             empty = QLabel("Nothing stored yet.")
             empty.setFont(QFont("Courier New", 9))
@@ -3118,11 +3192,42 @@ class MemoryOverlay(_HudOverlay):
 
                 holder = QWidget()
                 holder.setLayout(line)
+
+                ed = QPushButton("✎")
+                ed.setFixedSize(20, 20)
+                ed.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+                ed.setCursor(Qt.CursorShape.PointingHandCursor)
+                ed.setToolTip("Editar valor")
+                ed.setStyleSheet(f"""
+                    QPushButton {{ background: transparent; color: {C.TEXT_DIM};
+                        border: 1px solid {C.BORDER}; border-radius: 3px; }}
+                    QPushButton:hover {{ color: {C.PRI}; border-color: {C.PRI}; }}
+                """)
+                ed.clicked.connect(
+                    lambda _=False, c=r["category"], k=r["key"], v=r["value"],
+                           h=holder: self._edit_entry(c, k, v, h))
+                line.addWidget(ed)
                 ilay.addWidget(holder)
 
             ilay.addStretch()
             scroll.setWidget(inner)
             self._lay.addWidget(scroll)
+
+        actions = QHBoxLayout(); actions.setSpacing(6)
+        for label, slot in (("EXPORTAR", self._export_memory),
+                            ("IMPORTAR", self._import_memory)):
+            btn = QPushButton(label)
+            btn.setFixedHeight(28)
+            btn.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setStyleSheet(f"""
+                QPushButton {{ background: transparent; color: {C.PRI};
+                    border: 1px solid {C.PRI_DIM}; border-radius: 3px; }}
+                QPushButton:hover {{ background: {C.PRI_GHO}; color: {C.WHITE}; }}
+            """)
+            btn.clicked.connect(slot)
+            actions.addWidget(btn)
+        self._lay.addLayout(actions)
 
         close = QPushButton("CLOSE")
         close.setFixedHeight(30)
@@ -3149,6 +3254,67 @@ class MemoryOverlay(_HudOverlay):
         # The rebuild destroys the very ✕ button that emitted this signal, and
         # Qt is entitled to touch the sender after a slot returns; tearing it
         # down mid-emission is how a widget ends up half-alive on screen.
+        QTimer.singleShot(0, self._rebuild)
+
+    def _edit_entry(self, category: str, key: str, old_value: str, holder: QWidget):
+        """Editor inline de um valor da memória, sem expor segredos de API."""
+        row = QHBoxLayout(holder)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(4)
+        field = QLineEdit(rv_safe(old_value))
+        field.setFont(QFont("Courier New", 8))
+        field.setStyleSheet(
+            f"QLineEdit {{ background: #000d12; color: {C.TEXT}; "
+            f"border: 1px solid {C.PRI_DIM}; border-radius: 3px; padding: 2px 6px; }}")
+        ok = QPushButton("OK")
+        cancel = QPushButton("×")
+        for b in (ok, cancel):
+            b.setFixedSize(30, 22)
+            b.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setStyleSheet(
+                f"QPushButton {{ background: transparent; color: {C.PRI}; "
+                f"border: 1px solid {C.PRI_DIM}; border-radius: 3px; }}")
+        row.addWidget(field, 1)
+        row.addWidget(ok)
+        row.addWidget(cancel)
+
+        def _apply():
+            value = field.text().strip()
+            if value and value != rv_safe(old_value):
+                from memory.memory_manager import remember
+                remember(key, value, category)
+            QTimer.singleShot(0, self._rebuild)
+
+        ok.clicked.connect(_apply)
+        field.returnPressed.connect(_apply)
+        cancel.clicked.connect(lambda _=False: QTimer.singleShot(0, self._rebuild))
+        field.setFocus()
+
+    def _export_memory(self):
+        from memory import memory_manager
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Exportar memória", "jarvis_memoria.json", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            memory_manager.export_memory(path)
+            self._set_notice("Memória exportada com sucesso.")
+        except Exception as e:
+            self._set_notice(f"Falha ao exportar: {type(e).__name__}")
+        QTimer.singleShot(0, self._rebuild)
+
+    def _import_memory(self):
+        from memory import memory_manager
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Importar memória", "", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            count = memory_manager.import_memory(path, merge=True)
+            self._set_notice(f"Memória importada: {count} entradas.")
+        except Exception as e:
+            self._set_notice(f"Falha ao importar: {type(e).__name__}")
         QTimer.singleShot(0, self._rebuild)
 
 
@@ -5409,6 +5575,10 @@ class MainWindow(QMainWindow):
         sc_security = QShortcut(QKeySequence("Ctrl+Shift+C"), self)
         sc_security.activated.connect(self._open_residential_vision)
 
+        # Compact HUD mode, persisted across restarts.
+        sc_compact = QShortcut(QKeySequence("Ctrl+Shift+M"), self)
+        sc_compact.activated.connect(self._toggle_hud_compact)
+
     def _dispatch_ultra_command(self, command: str) -> None:
         """Send HUD requests through the existing, thread-safe assistant bridge.
 
@@ -7431,6 +7601,18 @@ class MainWindow(QMainWindow):
             pass
         self._refresh_hud_btn()
         self._log.append_log(f"SYS: HUD switched to {want}.")
+
+    def _toggle_hud_compact(self):
+        """Alterna o modo compacto do HUD e persiste a escolha."""
+        from memory.config_manager import get_hud_compact, save_hud_compact
+        want = not get_hud_compact()
+        save_hud_compact(want)
+        try:
+            self.hud.compact = want
+            self.hud.update()
+        except Exception:
+            pass
+        self._log.append_log(f"SYS: HUD compacto {'ativado' if want else 'desativado'}.")
 
     def _toggle_ptt(self):
         from memory.config_manager import (get_push_to_talk_enabled,

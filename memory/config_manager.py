@@ -165,6 +165,15 @@ def save_hud_style(style: str) -> None:
     _save_flag("hud_style", s if s in HUD_STYLES else "face")
 
 
+def get_hud_compact() -> bool:
+    """Modo compacto do HUD: menos espaço ocupado, mesmos controles acessíveis."""
+    return bool(load_api_keys().get("hud_compact", False))
+
+
+def save_hud_compact(enabled: bool) -> None:
+    _save_flag("hud_compact", bool(enabled))
+
+
 # ── Live-session tuning ──────────────────────────────────────────────────────
 # Everything here is optional and has a working default, so an untouched
 # config behaves exactly like a configured one. Each value is also a way out:

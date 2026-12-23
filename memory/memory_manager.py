@@ -1,7 +1,7 @@
 import json
 import re
 from datetime import datetime
-from threading import Lock
+from threading import RLock
 from pathlib import Path
 import sys
 
@@ -14,7 +14,7 @@ def get_base_dir() -> Path:
 
 BASE_DIR         = get_base_dir()
 MEMORY_PATH      = BASE_DIR / "memory" / "long_term.json"
-_lock            = Lock()
+_lock            = RLock()
 MAX_VALUE_LENGTH = 380
 
 # ── Why there are two very different numbers here ────────────────────────────
@@ -496,6 +496,108 @@ def forget(key: str, category: str = "notes") -> str:
 
 
 forget_memory = forget
+
+
+_CATEGORIES = frozenset(_empty_memory())
+
+
+def _validate_memory_file(data) -> dict:
+    """Aceita somente o formato de memória conhecido; rejeita JSON arbitrário."""
+    if not isinstance(data, dict):
+        raise ValueError("Arquivo de memória inválido: objeto JSON esperado.")
+    if not any(k in _CATEGORIES for k in data):
+        raise ValueError("Arquivo de memória inválido: nenhuma categoria reconhecida.")
+    clean: dict = {}
+    for cat, items in data.items():
+        if cat not in _CATEGORIES:
+            continue
+        if not isinstance(items, dict):
+            raise ValueError(f"Categoria inválida: {cat}")
+        clean[cat] = {}
+        for key, entry in items.items():
+            if not isinstance(key, str) or not key.strip():
+                continue
+            if isinstance(entry, dict):
+                val = entry.get("value")
+                if val is None:
+                    continue
+                clean[cat][key] = {
+                    "value": _truncate_value(str(val)),
+                    "updated": str(entry.get("updated", "") or "")[:32],
+                }
+            elif isinstance(entry, str):
+                clean[cat][key] = {
+                    "value": _truncate_value(entry),
+                    "updated": "",
+                }
+            else:
+                raise ValueError(f"Entrada inválida em {cat}/{key}")
+    return clean
+
+
+def export_memory(path=None) -> Path:
+    """Exporta a memória de longo prazo para um JSON legível (sem segredos de API)."""
+    target = Path(path) if path is not None else (
+        MEMORY_PATH.parent / f"memory_export_{datetime.now():%Y%m%d_%H%M%S}.json")
+    data = load_memory()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    try:
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False),
+                       encoding="utf-8")
+        import os
+        os.replace(tmp, target)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+    return target
+
+
+def import_memory(path, *, merge: bool = True) -> int:
+    """Importa entradas de um JSON exportado; devolve a quantidade importada.
+
+    Com ``merge=True`` (padrão) mescla sem apagar memórias já existentes.
+    Com ``merge=False`` substitui as categorias presentes no arquivo.
+    """
+    source = Path(path)
+    if not source.exists():
+        raise FileNotFoundError(f"Arquivo não encontrado: {source.name}")
+    try:
+        data = json.loads(source.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise ValueError("Arquivo de memória inválido: JSON corrompido.") from exc
+    clean = _validate_memory_file(data)
+
+    with _lock:
+        current = load_memory()
+        count = 0
+        for cat, items in clean.items():
+            if not merge:
+                current[cat] = {}
+            for key, entry in items.items():
+                existing = current[cat].get(key, {})
+                if not isinstance(existing, dict) or existing.get("value") != entry["value"]:
+                    count += 1
+                current[cat][key] = entry
+        if count or not merge:
+            current = _trim_to_limit(current)
+            MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+            tmp = MEMORY_PATH.with_name(MEMORY_PATH.name + ".tmp")
+            try:
+                tmp.write_text(json.dumps(current, indent=2, ensure_ascii=False),
+                               encoding="utf-8")
+                import os
+                os.replace(tmp, MEMORY_PATH)
+            finally:
+                if tmp.exists():
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        pass
+    return count
 
 
 # ── Session memory ─────────────────────────────────────────────────────────────

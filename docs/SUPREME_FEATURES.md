@@ -201,3 +201,28 @@ plugins/webcam_vision.py          # comandos de câmera / vigilância
 plugins/supreme_executor.py       # shell / Python / UAC / planner
 tests/test_supreme_features.py    # testes unitários dos novos módulos
 ```
+
+---
+
+## 9. HUD compacto e indicadores de status
+
+`Ctrl+Shift+M` (ou o botão **COMPACT HUD** em ⚙) alterna o modo compacto,
+persistido em `config/api_keys.json` (`hud_compact`). O centro do HUD, a fonte
+de estado e a onda são reduzidos sem esconder nenhum controle. A linha de
+status exibe, sem segredos, o provedor ativo e o estado do último agente.
+
+## 10. Agentes especializados e reconhecimento de objetos
+
+- `core/multi_agent.py` + `plugins/multi_agent.py`: 9 papéis especializados
+  (`coordinator`, `research`, `coding`, `files`, `automation`, `analysis`,
+  `vision`, `voice`, `planning`), contexto filtrado por papel, retry,
+  confirmação para ações sensíveis e histórico atômico em
+  `memory/agent_history.json` (ignorado pelo git). Ações: `run`, `history`,
+  `roles`. `decompose()` e `run_parallel()` permanecem compatíveis.
+- `plugins/object_detection.py`: captura um único quadro (webcam, tela ou
+  arquivo), codifica em memória e usa o provedor de visão configurado, com
+  suplemento offline HOG para pessoas. Sem modelos locais pesados e sem gravar
+  imagens em disco.
+
+Testes: `tests/test_multi_agent.py`, `tests/test_object_detection.py`,
+`tests/test_resilience.py` e `tests/test_hud_memory_extensions.py`.

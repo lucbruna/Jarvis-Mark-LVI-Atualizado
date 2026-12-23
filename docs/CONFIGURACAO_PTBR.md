@@ -77,6 +77,10 @@ O arquivo é **cifrado em repouso** desde esta versão:
 - **Migração automática:** se existir um `api_keys.json` antigo em texto plano,
   ele continua sendo lido normalmente e é regravado cifrado na primeira
   alteração. Nenhuma chave precisa ser re-digitada.
+- **Backups automáticos cifrados:** antes de cada gravação, a versão anterior é
+  copiada para `config/backups/api_keys.<data>.enc` (máximo de 5, sempre
+  cifrada e com permissão restrita). `core.secure_config.list_backups()` lista
+  e `restore_backup(caminho)` restaura a configuração anterior.
 - Se o arquivo estiver corrompido ou a chave de máquina for perdida, faça
   backup de `config/.jarvis.key` junto com `config/api_keys.json`; sem a chave,
   um envelope cifrado não pode ser recuperado.
@@ -89,6 +93,9 @@ Configurações mais usadas:
 | `assistant_name`, `user_name` | Nome do assistente e como ele deve te chamar |
 | `voice_name` | Voz (Charon, Puck, Kore, Fenrir, Aoede) |
 | `hud_style` | `face`, `core` ou `ultra3d` |
+| `hud_compact` | `true` reduz margens/centro e onda do HUD (atalho `Ctrl+Shift+M`), mantendo todos os controles |
+| `llm_max_attempts` | Limite opcional de tentativas por turno no failover (padrão: tentar todos os provedores ordenados) |
+| `tts_fallback` | ID do provedor de voz reserva (padrão automático: `system_tts` quando disponível); só atua antes do primeiro áudio |
 | `voice_name`, `input_device`, `output_device` | Voz e nome dos dispositivos de áudio (não índices) |
 | `wake_word_enabled`, `push_to_talk_enabled`, `thinking_enabled` | Modos de captura e raciocínio |
 | `dashboard_https` | Ativa HTTPS no dashboard remoto (gera certificado automaticamente) |
@@ -120,6 +127,11 @@ Abra o painel **ENGINE & PROVIDERS** nas configurações do HUD.
   ferramenta), evitando resposta duplicada ou ação repetida. Um provedor que
   falha entra em repouso com backoff exponencial; expirado o repouso, ele é
   sondado uma vez e reintegrado automaticamente se voltar a responder.
+  `failure_history()` registra quedas/trocas/recuperações usando apenas o tipo
+  do erro (nunca mensagens que possam conter chaves).
+- **Fallback de voz:** se o TTS principal falhar antes de emitir áudio, o app
+  tenta o reserva (`tts_fallback` ou voz do sistema); depois do primeiro chunk
+  de áudio não há segunda fala, para não duplicar a resposta.
 
 ---
 
@@ -139,6 +151,7 @@ Abra o painel **ENGINE & PROVIDERS** nas configurações do HUD.
 |---|---|
 | `Ctrl+Shift+J` | Abre/fecha o centro de comando **JARVIS ULTRA** (HUD fullscreen + gestos) |
 | `Ctrl+Shift+C` | Abre **📷 HOME SECURITY** (câmeras residenciais) |
+| `Ctrl+Shift+M` | Ativa/desativa o **HUD compacto** (persistente) |
 | `F11` | Tela cheia do HUD |
 | `F4` | Silenciar / ativar áudio |
 | `Esc` | Fechar overlay / interromper |
@@ -165,7 +178,18 @@ CPU (OpenCV MOG2 + HOG), integrando alertas ao HUD/voz.
 - Dashboard FastAPI para controle pelo celular; ative `"dashboard_https": true`
   em `config/api_keys.json` para HTTPS com certificado gerado automaticamente.
 - Memória de longo prazo e cache ficam em `memory/` e sobrevivem a reinícios.
+- No painel **WHAT JARVIS REMEMBERS** é possível **editar** qualquer valor,
+  **EXPORTAR** para JSON e **IMPORTAR** mesclando sem apagar o que já existe
+  (`memory.memory_manager.export_memory` / `import_memory`).
 - Use `plugins/backup.py` para cópias de segurança de configuração e memória.
+- **Agentes especializados:** o plugin `multi_agent` (`run | history | roles`)
+  coordena 9 papéis (coordenação, pesquisa, código, arquivos, automação,
+  análise, visão, voz, planejamento) em paralelo, com contexto filtrado por
+  papel, retry e histórico em `memory/agent_history.json`. Ações sensíveis
+  exigem confirmação.
+- **Reconhecimento de objetos:** o plugin `object_detection` analisa uma imagem
+  da webcam, da tela ou de arquivo via provedor de visão, com suplemento HOG
+  offline para pessoas; nada é gravado em disco sem solicitação.
 
 ---
 
@@ -195,6 +219,21 @@ python -m compileall -q .           # checagem de sintaxe
 > Depois de rodar `python -m providers._tests`, o arquivo `memory/cache.json`
 > pode ser alterado pelos testes; restaure com
 > `git checkout -- memory/cache.json` se necessário.
+
+### Diagnóstico físico no Windows
+
+Para reunir evidências de hardware, dispositivos, permissões de microfone/câmera,
+dependências e arquivos instalados (somente leitura, sem executar o assistente):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\verify_windows.ps1
+# ou, para salvar o relatório:
+powershell -ExecutionPolicy Bypass -File scripts\verify_windows.ps1 -OutFile relatorio_windows.txt
+```
+
+A validação de voz, webcam, gestos, HUD, UAC, câmeras IP, chamadas reais a
+provedores e instalação limpa/atualização/desinstalação continua sendo manual
+no computador do usuário (não é automatizável na CI Linux).
 
 ---
 
