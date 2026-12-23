@@ -193,8 +193,13 @@ class UltraHudOverlay(QWidget):
         root.addWidget(hint)
 
         self._timer = QTimer(self)
+        self._timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._timer.timeout.connect(self._animate)
-        self._timer.start(33)
+        # The cinematic canvas is software-rendered with QPainter. A 30 FPS
+        # full-screen repaint can saturate the UI thread on integrated GPUs,
+        # especially at 1440p/4K. 15 FPS keeps motion visible without starving
+        # the assistant's audio/UI event loop.
+        self._timer.start(66)
 
     def toggle_vision(self):
         if self._worker is not None:
@@ -282,6 +287,10 @@ class UltraHudOverlay(QWidget):
             self._status_label.setText(self._status)
 
     def _animate(self):
+        # Do not spend CPU/GPU time repainting a hidden or minimised overlay.
+        # Animation state resumes naturally when the window becomes visible.
+        if not self.isVisible() or self.isMinimized():
+            return
         self._pulse += 0.045
         if not self._paused and self._gesture in ("OPEN PALM", "TRACKING", "PINCH"):
             self._rotation += (self._cursor[0] - 0.5) * 0.035
