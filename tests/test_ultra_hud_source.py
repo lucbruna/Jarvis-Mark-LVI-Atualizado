@@ -134,3 +134,16 @@ def test_vision_toggle_keeps_worker_reference_when_stop_times_out():
     timeout_branch = toggle_body[toggle_body.index("if not self._worker.stop():"):toggle_body.index("self._worker = None")]
     assert "return" in timeout_branch
     assert "STOPPING CAMERA" in timeout_branch
+
+
+def test_main_window_waits_for_ultra_hud_destruction_before_closing():
+    source = UI.read_text(encoding="utf-8")
+    assert "self._closing_after_ultra = False" in source
+    assert "if self._closing_after_ultra:" in source
+    assert "QTimer.singleShot(0, self.close)" in source
+    start = source.index("    def closeEvent(self, event) -> None:", source.index("class MainWindow"))
+    end = source.index("    def _toggle_ultra_hud", start)
+    close_body = source[start:end]
+    assert "overlay.close()" in close_body
+    assert "event.ignore()" in close_body
+    assert "super().closeEvent(event)" in close_body
