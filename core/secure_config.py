@@ -20,13 +20,26 @@ from __future__ import annotations
 import base64
 import json
 import os
+import sys
 import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+def _runtime_base_dir() -> Path:
+    """Use the persistent install directory in frozen/compiled builds.
+
+    In one-file builds __file__ may point into a temporary extraction folder.
+    The Fernet key must live beside the user's persistent config, never inside
+    that disposable directory.
+    """
+    if getattr(sys, "frozen", False) or "__compiled__" in globals():
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
+BASE_DIR = _runtime_base_dir()
 CONFIG_DIR = BASE_DIR / "config"
 DEFAULT_CONFIG_FILE = CONFIG_DIR / "api_keys.json"
 BACKUP_DIR = CONFIG_DIR / "backups"
