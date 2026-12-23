@@ -5724,7 +5724,8 @@ class MainWindow(QMainWindow):
                 # second click cannot create a duplicate full-screen HUD.
                 self._ultra_hud.close()
                 return
-            from core.ultra_hud import UltraHudOverlay
+            from core.ultra_hud import UltraHudOverlay, write_ultra_diagnostic
+            write_ultra_diagnostic("ULTRA button clicked; beginning overlay creation")
             # Parent ownership keeps this top-level overlay tied to the main window.
             self._ultra_hud = UltraHudOverlay(
                 command_callback=self._dispatch_ultra_command,
@@ -5734,9 +5735,16 @@ class MainWindow(QMainWindow):
             # Clear the Python reference as soon as Qt destroys its C++ object;
             # otherwise the next click can call isVisible() on a deleted wrapper.
             self._ultra_hud.destroyed.connect(self._on_ultra_hud_destroyed)
+            write_ultra_diagnostic("Overlay object created; calling showFullScreen")
             self._ultra_hud.showFullScreen()
+            write_ultra_diagnostic("showFullScreen returned successfully")
             self.write_log("SYS: JARVIS ULTRA command centre online. Ctrl+Shift+J to toggle.")
         except Exception as exc:
+            try:
+                from core.ultra_hud import write_ultra_diagnostic
+                write_ultra_diagnostic("EXCEPTION in _toggle_ultra_hud", exc)
+            except Exception:
+                pass
             self.write_log(f"ERR: JARVIS ULTRA could not start — {exc}")
 
     def _show_camera_frame(self, img_bytes: bytes):
