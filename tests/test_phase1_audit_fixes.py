@@ -232,3 +232,18 @@ def test_dashboard_csrf_and_stop_all(monkeypatch, capsys):
     assert r.json()["ok"] is True
     assert stop_all.is_stopped() is True
     stop_all.reset()
+
+
+def test_dashboard_serves_command_center_without_cache():
+    pytest.importorskip("fastapi.testclient")
+    from fastapi.testclient import TestClient
+    from dashboard.server import DashboardServer
+
+    server = DashboardServer()
+    client = TestClient(server.app, base_url="http://127.0.0.1:8000")
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "Command Center" in response.text
+    assert 'id="feed"' in response.text
+    assert "Cache-Control" in response.headers
+    assert "no-store" in response.headers["Cache-Control"]
