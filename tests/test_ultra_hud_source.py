@@ -40,6 +40,13 @@ def test_overlay_is_owned_by_the_main_window():
     assert "parent=self" in source[start:end]
 
 
+def test_destroyed_overlay_reference_is_cleared_before_next_toggle():
+    source = UI.read_text(encoding="utf-8")
+    assert "self._ultra_hud.destroyed.connect(self._on_ultra_hud_destroyed)" in source
+    assert "def _on_ultra_hud_destroyed(self, *_args)" in source
+    assert "self._ultra_hud = None" in source
+
+
 def test_hand_tracking_uses_worker_signals_and_explicit_camera_start():
     tree = _tree(MODULE)
     source = MODULE.read_text(encoding="utf-8")
