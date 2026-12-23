@@ -11,6 +11,10 @@ config/api_keys.json
 config/certs/
 config/whatsapp_web/
 config/faces/
+config/residential_cameras.json
+config/residential_events.json
+config/.residential_key
+JarvisSecurity/
 memory/faces/
 **/token*.json
 **/client_secret*.json

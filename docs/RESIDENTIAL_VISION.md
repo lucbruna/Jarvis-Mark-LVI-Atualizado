@@ -1,0 +1,55 @@
+# Visão e Segurança Residencial (câmeras Wi-Fi / IP / ONVIF)
+
+Módulo independente e **opt-in** para integrar câmeras da rede local ao JARVIS,
+sem exigir GPU nem modelos locais pesados.
+
+## O que faz
+
+| Recurso | Onde |
+| --- | --- |
+| Cadastro por IP, URL RTSP/HTTP ou descoberta ONVIF (WS-Discovery) | `core/residential_vision.py` |
+| Teste de conexão (resolução, latência, backend) e snapshot JPEG | `core/residential_vision.py` |
+| Gerenciador de múltiplas câmeras + prévia ao vivo + feed de eventos | `ResidentialVisionOverlay` em `ui.py` |
+| Detecção leve de movimento (MOG2) e pessoas (HOG) com cooldown | `EventDetector` em `core/residential_vision.py` |
+| Vigilância em segundo plano, log de eventos e anúncio por voz/HUD | `ResidentialMonitor`, `main.py::_on_security_event` |
+| Comandos de voz e ferramentas do assistente | `plugins/residential_vision.py` |
+| Testes dedicados (sem câmera física) | `tests/test_residential_vision.py` |
+
+## Como usar
+
+1. Abra o painel pelo botão **📷 HOME SECURITY** no menu de configurações ou
+   pelo atalho **Ctrl+Shift+C**.
+2. Clique em **DESCOBRIR ONVIF** (opcional) ou preencha apelido, tipo
+   (`ip`, `rtsp`, `onvif`), IP/URL, porta, usuário e senha → **ADICIONAR**.
+3. **TESTAR** verifica o fluxo e mostra resolução/latência; **PRÉVIA: ON**
+   exibe o vídeo ao vivo; **SNAPSHOT** salva uma imagem em `JarvisSecurity/`.
+4. **INICIAR VIGILÂNCIA** liga o monitoramento opt-in. Eventos aparecem no HUD,
+   no log de atividades e são anunciados por voz (configurável em
+   `Configurações de plugins → Visão e Segurança Residencial`).
+
+Também é possível comandar por voz: *"listar as câmeras de casa"*, *"testar a
+câmera do portão"*, *"descobrir câmeras ONVIF"*, *"eventos das câmeras"*,
+*"iniciar vigilância residencial"*, *"parar vigilância residencial"*.
+
+## Segurança
+
+- **Somente LAN:** hosts são resolvidos e validados contra intervalos privados,
+  loopback/link-local ou uma lista explícita de CIDRs (`allowed_subnets`).
+  Endereços públicos e de metadados de nuvem são bloqueados antes de qualquer
+  conexão (proteção contra SSRF).
+- **Senhas cifradas em repouso** com Fernet (`cryptography`, já incluído em
+  `requirements.txt`) ou DPAPI no Windows. A chave local fica em
+  `config/.residential_key` com permissões restritas; arquivos, chave e
+  snapshots estão no `.gitignore`.
+- **Nunca expostas:** senhas e credenciais de URL são removidas de logs,
+  mensagens de erro, lista de câmeras da UI e respostas ao modelo.
+- **Desligado por padrão:** nenhuma câmera é aberta e nenhum pacote ONVIF é
+  enviado até o usuário agir explicitamente.
+
+## Desempenho
+
+OpenCV em CPU com frame reduzido a 320×240 para análise, HOG a cada ~2 s e
+intervalo configurável (padrão 1,5 s). Se o OpenCV tiver suporte a CUDA, o
+backend é reportado na interface, mas **nenhuma GPU é exigida**. Modelos de
+visão em nuvem não são chamados automaticamente, preservando privacidade e
+custo.
