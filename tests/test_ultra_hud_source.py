@@ -192,3 +192,41 @@ def test_ultra_hud_persists_launch_and_crash_diagnostics_outside_install_dir():
     ui_source = UI.read_text(encoding="utf-8")
     assert "ULTRA button clicked; beginning overlay creation" in ui_source
     assert "showFullScreen returned successfully" in ui_source
+
+
+def test_ultra_cards_open_real_modules_on_mouse_click():
+    source = MODULE.read_text(encoding="utf-8")
+    tree = _tree(MODULE)
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    canvas_methods = {n.name for n in classes["_HudCanvas"].body if isinstance(n, ast.FunctionDef)}
+    overlay_methods = {n.name for n in classes["UltraHudOverlay"].body if isinstance(n, ast.FunctionDef)}
+    assert "mousePressEvent" in canvas_methods
+    assert {"_on_canvas_click", "_open_module"} <= overlay_methods
+    assert all(name in source for name in ("_SystemStatusDialog", "_NeuralReactorDialog", "_BrowserDialog"))
+    assert 'self._open_module("system")' in source or 'self._open_module(module)' in source
+    assert "QDesktopServices.openUrl" in source
+
+
+def test_system_status_uses_live_host_telemetry_without_blocking_cpu_sampling():
+    source = MODULE.read_text(encoding="utf-8")
+    assert "psutil.cpu_percent(interval=None)" in source
+    assert "psutil.virtual_memory()" in source
+    assert "psutil.net_io_counters()" in source
+    assert "pynvml.nvmlDeviceGetUtilizationRates" in source
+    assert "self._timer.start(1500)" in source
+
+
+def test_neural_reactor_reports_observable_host_state_and_can_send_commands():
+    source = MODULE.read_text(encoding="utf-8")
+    assert "class _NeuralReactorDialog" in source
+    assert "self.command_callback(command)" in source
+    assert "CPU {cpu:.0f}%" in source
+    assert "Assistant bridge:" in source
+
+
+def test_browser_panel_has_embedded_engine_or_safe_default_browser_fallback():
+    source = MODULE.read_text(encoding="utf-8")
+    assert "class _BrowserDialog" in source
+    assert "QWebEngineView" in source
+    assert "QDesktopServices.openUrl(url)" in source
+    assert "Windows could not open the default browser" in source
