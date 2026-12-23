@@ -29,7 +29,8 @@ PLUGIN = {
 
 def _cfg():
     try:
-        cfg = json.loads(Path(__file__).resolve().parents[1].joinpath("config", "api_keys.json").read_text(encoding="utf-8"))
+        from core.secure_config import read_config
+        cfg = read_config()
         key = cfg.get("mailchimp_api_key", "")
         # datacenter is after the dash in the key
         dc = key.split("-")[-1] if "-" in key else "us1"

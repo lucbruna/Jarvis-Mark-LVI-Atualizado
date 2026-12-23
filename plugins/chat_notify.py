@@ -31,7 +31,8 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
     text = params.get("text", "")
     webhook = params.get("webhook_url", "")
     try:
-        cfg = json.loads(Path(__file__).resolve().parents[1].joinpath("config", "api_keys.json").read_text(encoding="utf-8"))
+        from core.secure_config import read_config
+        cfg = read_config()
         if platform == "slack":
             webhook = webhook or cfg.get("slack_webhook", "")
         elif platform == "discord":

@@ -5,4 +5,11 @@ python -m nuitka --standalone --onefile --enable-plugin=pyqt6 `
   --include-package=core --include-package=actions --include-package=plugins `
   --include-package=providers --include-package=memory --include-package=dashboard `
   --output-dir=dist_nuitka main.py
-Write-Output "Build complete: dist_nuitka\main.exe"
+# O instalador Inno Setup espera dist_nuitka\Mark-LVI.exe.
+$built = "dist_nuitka\main.exe"
+$target = "dist_nuitka\Mark-LVI.exe"
+if (Test-Path $built) {
+  if (Test-Path $target) { Remove-Item $target -Force }
+  Move-Item $built $target
+}
+Write-Output "Build complete: $target"

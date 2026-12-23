@@ -28,7 +28,8 @@ PLUGIN = {
 
 def _token():
     try:
-        cfg = json.loads(Path(__file__).resolve().parents[1].joinpath("config", "api_keys.json").read_text(encoding="utf-8"))
+        from core.secure_config import read_config
+        cfg = read_config()
         # Use username-password flow or session token
         return cfg.get("salesforce_access_token", ""), cfg.get("salesforce_instance_url", "")
     except Exception:

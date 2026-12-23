@@ -1,0 +1,213 @@
+"""Cifra em repouso para config/api_keys.json (e segredos em geral).
+
+O arquivo de configuração guarda chaves de API, credenciais de provedores e
+tokens de plugins. Antes ficava em texto plano; agora é gravado como um
+envelope JSON cifrado:
+
+    {"__jarvis_encrypted__": "fernet:<base64>"}   # ou "dpapi:<base64>"
+
+A criptografia usa Fernet (``cryptography``, já dependência do projeto) com uma
+chave de máquina de 32 bytes em ``config/.jarvis.key``; no Windows, se
+``cryptography`` não estiver disponível, usa DPAPI do usuário atual. A chave
+nunca sai da máquina e o arquivo é ignorado pelo git.
+
+Compatibilidade: ``read_config()`` aceita tanto o envelope cifrado quanto o
+JSON em texto plano de instalações antigas. A primeira escrita migra o arquivo
+automaticamente para o formato cifrado, sem exigir nenhuma ação do usuário.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+CONFIG_DIR = BASE_DIR / "config"
+DEFAULT_CONFIG_FILE = CONFIG_DIR / "api_keys.json"
+KEY_PATH = CONFIG_DIR / ".jarvis.key"
+ENVELOPE_KEY = "__jarvis_encrypted__"
+
+
+class ConfigCryptoError(RuntimeError):
+    """Não foi possível cifrar/decifrar a configuração com segurança."""
+
+
+def _restrict_permissions(path: Path) -> None:
+    """Restringe a chave ao usuário atual (POSIX 0600 + icacls no Windows)."""
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    if os.name == "nt":
+        try:
+            import subprocess
+            subprocess.run(
+                ["icacls", str(path), "/inheritance:r", "/grant:r",
+                 f"{os.environ.get('USERNAME', '')}:F"],
+                capture_output=True, timeout=3, check=False,
+            )
+        except Exception:
+            pass
+
+
+def _machine_key() -> bytes:
+    """Lê (ou cria, atomically) a chave local de 32 bytes."""
+    if not KEY_PATH.exists():
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        key = os.urandom(32)
+        tmp = KEY_PATH.with_suffix(".tmp")
+        tmp.write_bytes(key)
+        _restrict_permissions(tmp)
+        os.replace(tmp, KEY_PATH)
+    return KEY_PATH.read_bytes()
+
+
+def _dpapi_encrypt(raw: bytes) -> str:
+    import ctypes
+    from ctypes import wintypes
+
+    class _DATA_BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD),
+                    ("pbData", ctypes.POINTER(ctypes.c_byte))]
+
+    crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+    crypt32.CryptProtectData.argtypes = [
+        ctypes.POINTER(_DATA_BLOB), wintypes.LPCWSTR,
+        ctypes.POINTER(_DATA_BLOB), wintypes.HANDLE,
+        ctypes.POINTER(ctypes.c_void_p), wintypes.DWORD,
+        ctypes.POINTER(_DATA_BLOB)]
+    crypt32.CryptProtectData.restype = wintypes.BOOL
+    src = _DATA_BLOB(len(raw), ctypes.cast(
+        ctypes.create_string_buffer(raw), ctypes.POINTER(ctypes.c_byte)))
+    dst = _DATA_BLOB()
+    if not crypt32.CryptProtectData(ctypes.byref(src), None, None, None,
+                                    None, 0, ctypes.byref(dst)):
+        raise OSError("CryptProtectData failed")
+    blob = ctypes.string_at(dst.pbData, dst.cbData)
+    crypt32.CryptFreeBlob.argtypes = [ctypes.POINTER(_DATA_BLOB)]
+    crypt32.CryptFreeBlob(ctypes.byref(dst))
+    return "dpapi:" + base64.b64encode(blob).decode("ascii")
+
+
+def _dpapi_decrypt(stored: str) -> bytes:
+    import ctypes
+    from ctypes import wintypes
+
+    class _DATA_BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD),
+                    ("pbData", ctypes.POINTER(ctypes.c_byte))]
+
+    crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+    crypt32.CryptUnprotectData.argtypes = [
+        ctypes.POINTER(_DATA_BLOB), ctypes.POINTER(wintypes.LPWSTR),
+        ctypes.POINTER(_DATA_BLOB), wintypes.HANDLE,
+        ctypes.POINTER(ctypes.c_void_p), wintypes.DWORD,
+        ctypes.POINTER(_DATA_BLOB)]
+    crypt32.CryptUnprotectData.restype = wintypes.BOOL
+    raw = base64.b64decode(stored[6:])
+    src = _DATA_BLOB(len(raw), ctypes.cast(
+        ctypes.create_string_buffer(raw), ctypes.POINTER(ctypes.c_byte)))
+    dst = _DATA_BLOB()
+    if not crypt32.CryptUnprotectData(ctypes.byref(src), None, None, None,
+                                      None, None, 0, ctypes.byref(dst)):
+        raise OSError("CryptUnprotectData failed")
+    out = ctypes.string_at(dst.pbData, dst.cbData)
+    crypt32.CryptFreeBlob.argtypes = [ctypes.POINTER(_DATA_BLOB)]
+    crypt32.CryptFreeBlob(ctypes.byref(dst))
+    return out
+
+
+def encrypt_text(secret: str) -> str:
+    """Cifra um texto com Fernet (preferencial) ou DPAPI no Windows."""
+    if not secret:
+        return ""
+    try:
+        from cryptography.fernet import Fernet
+        return "fernet:" + Fernet(base64.urlsafe_b64encode(_machine_key()))\
+            .encrypt(secret.encode("utf-8")).decode("ascii")
+    except Exception:
+        pass
+    if os.name == "nt":
+        try:
+            return _dpapi_encrypt(secret.encode("utf-8"))
+        except Exception:
+            pass
+    raise ConfigCryptoError(
+        "Não é possível cifrar a configuração: instale cryptography "
+        "(pip install cryptography) ou execute no Windows com DPAPI."
+    )
+
+
+def decrypt_text(stored: str) -> str:
+    """Decifra um texto produzido por ``encrypt_text``.
+
+    Formatos sem prefixo são devolvidos como estão (compatibilidade com valores
+    legados não cifrados). falha de decifragem levanta ConfigCryptoError.
+    """
+    if not stored:
+        return ""
+    if stored.startswith("fernet:"):
+        try:
+            from cryptography.fernet import Fernet
+            return Fernet(base64.urlsafe_b64encode(_machine_key()))\
+                .decrypt(stored[7:].encode("ascii")).decode("utf-8")
+        except Exception as exc:
+            raise ConfigCryptoError("Falha ao decifrar configuração Fernet.") from exc
+    if stored.startswith("dpapi:") and os.name == "nt":
+        try:
+            return _dpapi_decrypt(stored).decode("utf-8")
+        except Exception as exc:
+            raise ConfigCryptoError("Falha ao decifrar configuração DPAPI.") from exc
+    return stored
+
+
+def is_encrypted_file(path: Path | str | None = None) -> bool:
+    """True se o arquivo está no envelope cifrado atual."""
+    target = Path(path) if path is not None else DEFAULT_CONFIG_FILE
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        return isinstance(data, dict) and ENVELOPE_KEY in data
+    except Exception:
+        return False
+
+
+def read_config(path: Path | str | None = None) -> dict:
+    """Lê a configuração, aceitando envelope cifrado ou JSON legado em texto plano."""
+    target = Path(path) if path is not None else DEFAULT_CONFIG_FILE
+    if not target.exists():
+        return {}
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise ConfigCryptoError(f"Configuração inválida: {target.name}") from exc
+    if not isinstance(data, dict):
+        return {}
+    if ENVELOPE_KEY in data:
+        plain = decrypt_text(str(data[ENVELOPE_KEY]))
+        decoded = json.loads(plain)
+        if not isinstance(decoded, dict):
+            raise ConfigCryptoError("Conteúdo cifrado inválido.")
+        return decoded
+    return data
+
+
+def write_config(data: dict, path: Path | str | None = None) -> None:
+    """Grava a configuração sempre cifrada, de forma atômica."""
+    target = Path(path) if path is not None else DEFAULT_CONFIG_FILE
+    target.parent.mkdir(parents=True, exist_ok=True)
+    envelope = {ENVELOPE_KEY: encrypt_text(
+        json.dumps(data, indent=4, ensure_ascii=False)
+    )}
+    tmp = target.with_name(target.name + ".tmp")
+    try:
+        tmp.write_text(json.dumps(envelope, ensure_ascii=False), encoding="utf-8")
+        _restrict_permissions(tmp)
+        os.replace(tmp, target)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass

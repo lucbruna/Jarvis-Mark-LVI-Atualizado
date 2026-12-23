@@ -16,4 +16,10 @@ args = [
 ]
 print("Running:", " ".join(args))
 subprocess.run(args, check=True, cwd=str(ROOT))
-print("Build complete: dist_nuitka/main.exe")
+# O instalador Inno Setup espera dist_nuitka\Mark-LVI.exe.
+built = ROOT / "dist_nuitka" / "main.exe"
+target = ROOT / "dist_nuitka" / "Mark-LVI.exe"
+if built.exists():
+    target.unlink(missing_ok=True)
+    built.replace(target)
+print(f"Build complete: {target.relative_to(ROOT)}")

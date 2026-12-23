@@ -328,8 +328,8 @@ def _render_prompt(template: str, values: dict) -> str:
 
 
 def _get_api_key() -> str:
-    with open(API_CONFIG_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)["gemini_api_key"]
+    from core.secure_config import read_config
+    return read_config(API_CONFIG_PATH)["gemini_api_key"]
 
 
 def _load_system_prompt() -> str:
@@ -1160,7 +1160,8 @@ class JarvisLive:
 
         # Load customization from config
         try:
-            _cfg = json.loads(open(API_CONFIG_PATH, encoding="utf-8").read())
+            from core.secure_config import read_config
+            _cfg = read_config(API_CONFIG_PATH)
             self._asst_name = (_cfg.get("assistant_name") or "JARVIS").strip()
             _user_name = (_cfg.get("user_name") or "").strip()
         except Exception:

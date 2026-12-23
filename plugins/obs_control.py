@@ -30,7 +30,8 @@ def _client():
     except ImportError:
         return None, "obsws-python not installed. Run: pip install obsws-python"
     try:
-        cfg = json.loads(Path(__file__).resolve().parents[1].joinpath("config", "api_keys.json").read_text(encoding="utf-8"))
+        from core.secure_config import read_config
+        cfg = read_config()
         host = cfg.get("obs_host", "localhost")
         port = int(cfg.get("obs_port", 4455))
         password = cfg.get("obs_password", "")

@@ -100,6 +100,10 @@
 
 ## 🚀 Installation
 
+> Guia completo em português (instalação limpa, configuração cifrada, provedores,
+> câmeras IP e solução de problemas):
+> **[docs/CONFIGURACAO_PTBR.md](docs/CONFIGURACAO_PTBR.md)**.
+
 ```bash
 git clone https://github.com/lucbruna/Jarvis-Mark-LVI-Atualizado.git
 cd Jarvis-Mark-LVI-Atualizado
@@ -184,7 +188,7 @@ plugins/     # drop-in plugins (148 active)
 providers/   # STT/LLM/TTS providers + audio + schema
 memory/      # config_manager, memory_manager, cache
 dashboard/   # FastAPI remote dashboard
-docs/        # SUPREME_FEATURES.md and architecture/API guides
+docs/        # CONFIGURACAO_PTBR.md, RESIDENTIAL_VISION.md, SUPREME_FEATURES.md, API guides
 ui.py        # PyQt6 HUD (3 centrepiece styles)
 main.py      # orchestration, tool dispatch, permission gating
 ```

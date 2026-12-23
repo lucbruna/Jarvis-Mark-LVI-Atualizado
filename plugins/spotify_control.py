@@ -31,7 +31,8 @@ def _sp():
     except ImportError:
         return None, "spotipy not installed. Run: pip install spotipy"
     try:
-        cfg = json.loads(Path(__file__).resolve().parents[1].joinpath("config", "api_keys.json").read_text(encoding="utf-8"))
+        from core.secure_config import read_config
+        cfg = read_config()
         sp = spotipy.Spotify(auth_manager=SpotifyOAuth(
             client_id=cfg.get("spotify_client_id", ""),
             client_secret=cfg.get("spotify_client_secret", ""),

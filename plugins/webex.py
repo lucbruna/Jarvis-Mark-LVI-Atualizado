@@ -27,7 +27,8 @@ PLUGIN = {
 
 def _token():
     try:
-        cfg = json.loads(Path(__file__).resolve().parents[1].joinpath("config", "api_keys.json").read_text(encoding="utf-8"))
+        from core.secure_config import read_config
+        cfg = read_config()
         return cfg.get("webex_token", "")
     except Exception:
         return ""
@@ -41,7 +42,8 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
     room_id = params.get("room_id", "")
     if not room_id:
         try:
-            cfg = json.loads(Path(__file__).resolve().parents[1].joinpath("config", "api_keys.json").read_text(encoding="utf-8"))
+            from core.secure_config import read_config
+            cfg = read_config()
             room_id = cfg.get("webex_room_id", "")
         except Exception:
             pass

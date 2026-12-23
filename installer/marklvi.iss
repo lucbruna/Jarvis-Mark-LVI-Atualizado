@@ -3,8 +3,8 @@
 
 #define MyAppName "Mark LVI"
 #define MyAppVersion "1.0.0"
-#define MyAppPublisher "FatihMakes"
-#define MyAppURL "https://github.com/FatihMakes/Mark-LVI"
+#define MyAppPublisher "lucbruna"
+#define MyAppURL "https://github.com/lucbruna/Jarvis-Mark-LVI-Atualizado"
 #define MyAppExeName "Mark-LVI.exe"
 
 [Setup]
@@ -37,10 +37,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "quicklaunchicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked; OnlyBelowVersion: 6.1; Check: not IsAdminInstallMode
 
 [Files]
-Source: "dist\Mark-LVI.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "dist_nuitka\Mark-LVI.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "config\*"; DestDir: "{app}\config"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "memory\*"; DestDir: "{app}\memory"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "readme.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

@@ -66,7 +66,8 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
     if provider == "notion":
         try:
             import requests
-            cfg = json.loads(Path(__file__).resolve().parents[1].joinpath("config", "api_keys.json").read_text(encoding="utf-8"))
+            from core.secure_config import read_config
+            cfg = read_config()
             token = cfg.get("notion_token", "")
             if not token:
                 return outcome.failed("notes_notion", "Notion token not configured")

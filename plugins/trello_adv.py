@@ -30,7 +30,8 @@ PLUGIN = {
 
 def _cfg():
     try:
-        cfg = json.loads(Path(__file__).resolve().parents[1].joinpath("config", "api_keys.json").read_text(encoding="utf-8"))
+        from core.secure_config import read_config
+        cfg = read_config()
         return cfg.get("trello_api_key", ""), cfg.get("trello_token", "")
     except Exception:
         return "", ""

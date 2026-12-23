@@ -44,7 +44,8 @@ class _HandWorker(QThread):
 
         camera_index = self.camera_index
         try:
-            cfg = json.loads((Path(__file__).resolve().parent.parent / "config" / "api_keys.json").read_text(encoding="utf-8"))
+            from core.secure_config import read_config
+            cfg = read_config()
             camera_index = int(cfg.get("camera_index", camera_index))
         except Exception:
             pass

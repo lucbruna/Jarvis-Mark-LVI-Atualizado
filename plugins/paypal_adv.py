@@ -27,7 +27,8 @@ PLUGIN = {
 
 def _token():
     try:
-        cfg = json.loads(Path(__file__).resolve().parents[1].joinpath("config", "api_keys.json").read_text(encoding="utf-8"))
+        from core.secure_config import read_config
+        cfg = read_config()
         client_id = cfg.get("paypal_client_id", "")
         secret = cfg.get("paypal_secret", "")
         if not client_id or not secret:

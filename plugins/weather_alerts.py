@@ -29,7 +29,8 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
     location = params.get("location", "")
     provider = (params.get("provider") or "openweather").lower()
     try:
-        cfg = json.loads(Path(__file__).resolve().parents[1].joinpath("config", "api_keys.json").read_text(encoding="utf-8"))
+        from core.secure_config import read_config
+        cfg = read_config()
         key = cfg.get("openweather_api_key", "")
     except Exception:
         key = ""

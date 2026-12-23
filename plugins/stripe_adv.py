@@ -27,7 +27,8 @@ PLUGIN = {
 
 def _key():
     try:
-        cfg = json.loads(Path(__file__).resolve().parents[1].joinpath("config", "api_keys.json").read_text(encoding="utf-8"))
+        from core.secure_config import read_config
+        cfg = read_config()
         return cfg.get("stripe_secret_key", "")
     except Exception:
         return ""

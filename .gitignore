@@ -14,6 +14,7 @@ config/faces/
 config/residential_cameras.json
 config/residential_events.json
 config/.residential_key
+config/.jarvis.key
 JarvisSecurity/
 memory/faces/
 **/token*.json

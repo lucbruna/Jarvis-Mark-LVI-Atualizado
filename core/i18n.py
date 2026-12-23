@@ -23,8 +23,8 @@ def _locale() -> str:
     lang = os.environ.get("JARVIS_LANG", "").strip()
     if not lang:
         try:
-            import json as _j
-            cfg = _j.loads((_BASE / "config" / "api_keys.json").read_text(encoding="utf-8"))
+            from core.secure_config import read_config
+            cfg = read_config(_BASE / "config" / "api_keys.json")
             lang = (cfg.get("language") or cfg.get("ui_language") or "").strip()
         except Exception:
             lang = ""

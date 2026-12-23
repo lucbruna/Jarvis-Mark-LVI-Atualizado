@@ -28,7 +28,8 @@ PLUGIN = {
 
 def _token():
     try:
-        cfg = json.loads(Path(__file__).resolve().parents[1].joinpath("config", "api_keys.json").read_text(encoding="utf-8"))
+        from core.secure_config import read_config
+        cfg = read_config()
         import base64
         creds = base64.b64encode(f"{cfg.get('zoom_client_id','')}:{cfg.get('zoom_client_secret','')}".encode()).decode()
         data = urllib.parse.urlencode({"grant_type": "account_credentials", "account_id": cfg.get("zoom_account_id", "")}).encode() if False else __import__("urllib.parse").urlencode({"grant_type": "account_credentials", "account_id": cfg.get("zoom_account_id", "")}).encode()

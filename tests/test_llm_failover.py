@@ -67,6 +67,52 @@ class FailoverTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError, "All configured"):
             await self.collect(llm)
 
+    async def test_cooldown_keeps_backup_active_then_probes_primary_recovery(self):
+        now = [100.0]
+        primary = FakeProvider(error=ConnectionError("offline"))
+        backup = FakeProvider(events=[{"text": "from backup"}])
+        llm = FailoverLLM(primary, [backup], cooldown=30.0, clock=lambda: now[0])
+        self.assertEqual(await self.collect(llm), [{"text": "from backup"}])
+        self.assertIs(llm.active_provider, backup)
+
+        # Within the cooldown the dead primary is not retried.
+        now[0] += 10.0
+        self.assertEqual(await self.collect(llm), [{"text": "from backup"}])
+        self.assertEqual(primary.calls, 1)
+        self.assertEqual(backup.calls, 2)
+
+        # After the cooldown the primary is probed once and reinstated.
+        primary.error = None
+        primary.events = [{"text": "from primary"}]
+        now[0] += 25.0
+        self.assertEqual(await self.collect(llm), [{"text": "from primary"}])
+        self.assertEqual(primary.calls, 2)
+        self.assertIs(llm.active_provider, primary)
+
+    async def test_failed_recovery_probe_rest_with_backoff(self):
+        now = [0.0]
+        primary = FakeProvider(error=ConnectionError("offline"))
+        backup = FakeProvider(events=[{"text": "ok"}])
+        llm = FailoverLLM(primary, [backup], cooldown=10.0, clock=lambda: now[0])
+        await self.collect(llm)
+        now[0] += 11.0
+        self.assertEqual(await self.collect(llm), [{"text": "ok"}])
+        self.assertEqual(primary.calls, 2)
+        # Second failure doubles the backoff, so no immediate third probe.
+        now[0] += 5.0
+        self.assertEqual(await self.collect(llm), [{"text": "ok"}])
+        self.assertEqual(primary.calls, 2)
+
+    def test_probe_status_redacts_secrets(self):
+        import ui
+        values = {"api_key": "sk-super-secret-12345",
+                  "base_url": "https://api.example/v1?api_key=sk-super-secret-12345"}
+        safe = ui.ProvidersOverlay._safe_probe_text(
+            "401 for https://api.example/v1?api_key=sk-super-secret-12345 "
+            "using sk-super-secret-12345", values)
+        self.assertNotIn("sk-super-secret-12345", safe)
+        self.assertIn("***", safe)
+
 
 if __name__ == "__main__":
     unittest.main()

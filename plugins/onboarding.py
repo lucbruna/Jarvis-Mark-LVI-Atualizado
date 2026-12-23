@@ -30,8 +30,8 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
     cfg_path = base / "config" / "api_keys.json"
     if cfg_path.exists():
         try:
-            import json
-            cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+            from core.secure_config import read_config
+            cfg = read_config(cfg_path)
             if cfg.get("gemini_api_key"):
                 checks.append("✓ Gemini API key configured")
             else:

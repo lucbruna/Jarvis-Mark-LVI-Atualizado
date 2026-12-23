@@ -29,7 +29,8 @@ PLUGIN = {
 
 def _cfg():
     try:
-        cfg = json.loads(Path(__file__).resolve().parents[1].joinpath("config", "api_keys.json").read_text(encoding="utf-8"))
+        from core.secure_config import read_config
+        cfg = read_config()
         return cfg.get("home_assistant_url", os.environ.get("HA_URL", "")), cfg.get("home_assistant_token", os.environ.get("HA_TOKEN", ""))
     except Exception:
         return os.environ.get("HA_URL", ""), os.environ.get("HA_TOKEN", "")

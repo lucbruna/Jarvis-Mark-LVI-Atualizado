@@ -33,7 +33,8 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
     source = params.get("source", "auto")
     url = params.get("url", "https://libretranslate.com")
     try:
-        cfg = json.loads(Path(__file__).resolve().parents[1].joinpath("config", "api_keys.json").read_text(encoding="utf-8"))
+        from core.secure_config import read_config
+        cfg = read_config()
         url = cfg.get("libretranslate_url", url)
     except Exception:
         pass

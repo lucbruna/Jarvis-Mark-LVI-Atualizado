@@ -30,7 +30,8 @@ def _token():
     except ImportError:
         return None, "msal not installed"
     try:
-        cfg = json.loads(Path(__file__).resolve().parents[1].joinpath("config", "api_keys.json").read_text(encoding="utf-8"))
+        from core.secure_config import read_config
+        cfg = read_config()
         app = msal.PublicClientApplication(cfg.get("onedrive_client_id", ""), authority="https://login.microsoftonline.com/common")
         accounts = app.get_accounts()
         if not accounts:

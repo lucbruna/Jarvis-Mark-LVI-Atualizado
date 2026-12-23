@@ -31,7 +31,8 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
     action = (params.get("action") or "").lower()
     db_id = params.get("database_id", "")
     try:
-        cfg = json.loads(Path(__file__).resolve().parents[1].joinpath("config", "api_keys.json").read_text(encoding="utf-8"))
+        from core.secure_config import read_config
+        cfg = read_config()
         token = cfg.get("notion_token", "")
     except Exception:
         token = ""

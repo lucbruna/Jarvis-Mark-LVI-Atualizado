@@ -28,7 +28,8 @@ PLUGIN = {
 
 def _token():
     try:
-        cfg = json.loads(Path(__file__).resolve().parents[1].joinpath("config", "api_keys.json").read_text(encoding="utf-8"))
+        from core.secure_config import read_config
+        cfg = read_config()
         return cfg.get("telegram_bot_token", "")
     except Exception:
         return ""
@@ -43,7 +44,8 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
     chat_id = params.get("chat_id", "")
     if not chat_id:
         try:
-            cfg = json.loads(Path(__file__).resolve().parents[1].joinpath("config", "api_keys.json").read_text(encoding="utf-8"))
+            from core.secure_config import read_config
+            cfg = read_config()
             chat_id = cfg.get("telegram_chat_id", "")
         except Exception:
             pass

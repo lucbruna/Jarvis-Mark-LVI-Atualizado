@@ -110,7 +110,8 @@ def _openai_image(prompt, w, h):
     key = os.environ.get("OPENAI_API_KEY") or ""
     # try config file
     try:
-        cfg = json.loads(Path(__file__).resolve().parents[1].joinpath("config", "api_keys.json").read_text(encoding="utf-8"))
+        from core.secure_config import read_config
+        cfg = read_config()
         key = key or cfg.get("openai_api_key") or cfg.get("image_api_key") or ""
     except Exception:
         pass
@@ -171,7 +172,8 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
         # procedural MP4 (animated frames) when no token is configured.
         token = os.environ.get("REPLICATE_API_TOKEN", "")
         try:
-            cfg = json.loads(Path(__file__).resolve().parents[1].joinpath("config", "api_keys.json").read_text(encoding="utf-8"))
+            from core.secure_config import read_config
+            cfg = read_config()
             token = token or cfg.get("replicate_api_token", "")
         except Exception:
             pass

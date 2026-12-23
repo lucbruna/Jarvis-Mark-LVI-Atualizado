@@ -92,7 +92,8 @@ API_FILE   = CONFIG_DIR / "api_keys.json"
 def _read_full_config() -> dict:
     """Read api_keys.json config dict. Returns {} on any error."""
     try:
-        return json.loads(API_FILE.read_text(encoding="utf-8"))
+        from core.secure_config import read_config
+        return read_config(API_FILE)
     except Exception:
         return {}
 
@@ -4216,35 +4217,68 @@ class ProvidersOverlay(_HudOverlay):
             lb.setText(text)
             lb.setStyleSheet(f"color: {colour}; background: transparent; border: none;")
 
+    @staticmethod
+    def _safe_probe_text(text: str, values: dict) -> str:
+        """Redact stored secrets and URL query tokens before showing an error."""
+        import re
+        out = str(text or "")
+        for k, v in (values or {}).items():
+            if isinstance(v, str) and len(v) >= 4 and any(
+                    t in str(k).lower() for t in ("key", "token", "secret", "pass")):
+                out = out.replace(v, "***")
+        out = re.sub(
+            r"([?&](?:api_?key|access_token|token|key|secret|password)=)[^&\s]+",
+            r"\1***", out, flags=re.IGNORECASE)
+        return out[:180]
+
     def _test(self, pid: str) -> None:
         # Read the boxes BEFORE letting Qt run. `processEvents` will happily
         # deliver a queued rebuild, which deletes the very widgets this is
         # about to read — and a deleted QWidget raises rather than returning
         # something wrong, so it takes the click down with it.
+        # The network probe itself runs off the Qt thread: a slow cloud endpoint
+        # must never freeze the panel, and no worker may touch a widget.
+        import threading
         values = self._values(pid)
         self._say(pid, "checking…", C.TEXT_DIM)
         QApplication.processEvents()
-        try:
-            inst = self._registry.build(pid, values)
-            probe = getattr(inst, "probe", None)
-            if probe is None:
-                self._say(pid, "Nothing to check for this one.", C.TEXT_DIM)
-                return
-            ok, msg = probe()
-        except Exception as e:
-            self._say(pid, f"✕  {type(e).__name__}: {str(e)[:150]}", C.RED)
-            return
-        self._say(pid, ("✓  " if ok else "✕  ") + msg, C.GREEN if ok else C.ACC)
-        # TEST is also where "can this model see?" gets answered — by asking the
-        # endpoint, not the user. Write the answer back into the stored settings
-        # so the assistant is told the truth about its own eyes.
-        seen = (getattr(inst, "caps", {}) or {}).get("vision")
-        if ok and seen is not None:
-            from memory.config_manager import save_provider_config
-            save_provider_config(pid, {"vision": "1" if seen else ""})
-            entry = self._edits.get(pid, {}).get("vision")
-            if entry is not None and isinstance(entry[0], QComboBox):
-                entry[0].setCurrentIndex(1 if seen else 0)
+
+        def work():
+            ok, msg, seen = False, "", None
+            try:
+                inst = self._registry.build(pid, values)
+                probe = getattr(inst, "probe", None)
+                if probe is None:
+                    QTimer.singleShot(0, lambda: self._say(
+                        pid, "Nothing to check for this one.", C.TEXT_DIM))
+                    return
+                ok, msg = probe()
+                seen = (getattr(inst, "caps", {}) or {}).get("vision")
+            except Exception as e:
+                msg = f"✕  {type(e).__name__}: " \
+                      f"{self._safe_probe_text(str(e), values)}"
+                ok = False
+            else:
+                msg = ("✓  " if ok else "✕  ") + self._safe_probe_text(msg, values)
+
+            def done():
+                try:
+                    self._say(pid, msg, C.GREEN if ok else C.ACC)
+                except RuntimeError:
+                    return  # widget was rebuilt while the probe was in flight
+                # TEST is also where "can this model see?" gets answered — by
+                # asking the endpoint, not the user. Persist the truth so the
+                # assistant is told the truth about its own eyes.
+                if ok and seen is not None:
+                    from memory.config_manager import save_provider_config
+                    save_provider_config(pid, {"vision": "1" if seen else ""})
+                    entry = self._edits.get(pid, {}).get("vision")
+                    if entry is not None and isinstance(entry[0], QComboBox):
+                        entry[0].setCurrentIndex(1 if seen else 0)
+
+            QTimer.singleShot(0, done)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _list(self, pid: str) -> None:
         values = self._values(pid)          # before processEvents — see _test
@@ -5463,8 +5497,8 @@ class MainWindow(QMainWindow):
             # Reuse camera index detected by screen_processor (cached in api_keys.json)
             cam_idx = 0
             try:
-                import json as _j
-                cfg = _j.loads((CONFIG_DIR / "api_keys.json").read_text())
+                from core.secure_config import read_config
+                cfg = read_config(CONFIG_DIR / "api_keys.json")
                 cam_idx = int(cfg.get("camera_index", 0))
             except Exception:
                 pass

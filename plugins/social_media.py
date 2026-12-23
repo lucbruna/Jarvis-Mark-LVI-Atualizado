@@ -32,7 +32,8 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
     if platform == "twitter":
         try:
             import tweepy
-            cfg = json.loads(Path(__file__).resolve().parents[1].joinpath("config", "api_keys.json").read_text(encoding="utf-8"))
+            from core.secure_config import read_config
+            cfg = read_config()
             client = tweepy.Client(
                 consumer_key=cfg.get("twitter_api_key"), consumer_secret=cfg.get("twitter_api_secret"),
                 access_token=cfg.get("twitter_access_token"), access_token_secret=cfg.get("twitter_access_secret"),

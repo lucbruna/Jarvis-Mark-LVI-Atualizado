@@ -982,8 +982,9 @@ def test_panel_settings_survive():
                                        save_provider_mode,
                                        save_sidecar_provider)
 
+    from core.secure_config import read_config as _read_config
     _cfg_file = Path(__file__).resolve().parent.parent / "config" / "api_keys.json"
-    restore = (json.loads(_cfg_file.read_text(encoding="utf-8")).get("providers")
+    restore = (_read_config(_cfg_file).get("providers")
                if _cfg_file.exists() else None)
 
     try:
@@ -1032,7 +1033,8 @@ def test_panel_settings_survive():
         real = pathlib.Path.write_text
 
         def counted(self, *a, **k):
-            if self.name == "api_keys.json":
+            # secure_config writes atomically via api_keys.json.tmp + os.replace
+            if self.name.startswith("api_keys.json"):
                 writes[0] += 1
             return real(self, *a, **k)
 

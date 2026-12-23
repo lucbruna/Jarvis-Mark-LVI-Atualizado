@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from core.secure_config import read_config
 from memory import config_manager
 
 
@@ -35,7 +36,7 @@ class LLMFallbackConfigTests(unittest.TestCase):
                     pipeline={"llm": "primary"},
                     llm_fallbacks=["backup-a", "primary", "backup-a", " backup-b "],
                 )
-                saved = json.loads(config_file.read_text(encoding="utf-8"))
+                saved = read_config(config_file)
             self.assertEqual(
                 saved["providers"]["llm_fallbacks"], ["backup-a", "backup-b"]
             )
@@ -64,7 +65,7 @@ class LLMFallbackConfigTests(unittest.TestCase):
             with patch.object(config_manager, "CONFIG_DIR", config_dir), \
                  patch.object(config_manager, "CONFIG_FILE", config_file):
                 config_manager.save_providers(llm_fallback_profiles=values)
-                saved = json.loads(config_file.read_text(encoding="utf-8"))
+                saved = read_config(config_file)
                 loaded = config_manager.get_llm_fallback_profiles()
         self.assertEqual([p["profile_id"] for p in loaded], ["fast", "reason"])
         self.assertEqual(loaded[1]["config"]["base_url"], "https://two.example/v1")
