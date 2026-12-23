@@ -11,6 +11,9 @@ TARGET = OUTPUT / "Mark-LVI.exe"
 args = [
     sys.executable, "-m", "nuitka",
     "--standalone", "--onefile",
+    # MSVC previously exhausted its compiler heap on google.genai.types.c.
+    # Nuitka low-memory also limits C compilation to one job.
+    "--low-memory",
     # CI is non-interactive: allow Nuitka to fetch required build tools (e.g. Dependency Walker).
     "--assume-yes-for-downloads",
     "--enable-plugin=pyqt6",
