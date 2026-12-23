@@ -32,7 +32,7 @@ def write_ultra_diagnostic(message: str, exc: BaseException | None = None) -> No
         if _DIAG_HANDLE is None or _DIAG_HANDLE.closed:
             _DIAG_HANDLE = _DIAG_PATH.open("a", encoding="utf-8", buffering=1)
         stamp = datetime.now().astimezone().isoformat(timespec="milliseconds")
-        _DIAG_HANDLE.write(f"\\n[{stamp}] {message}\\n")
+        _DIAG_HANDLE.write(f"\n[{stamp}] {message}\n")
         if exc is not None:
             _DIAG_HANDLE.write("".join(traceback.format_exception(type(exc), exc, exc.__traceback__)))
         _DIAG_HANDLE.flush()
@@ -99,7 +99,7 @@ class _HudCanvas(QWidget):
                 painter.drawText(
                     self.rect().adjusted(24, 24, -24, -24),
                     Qt.AlignmentFlag.AlignCenter,
-                    f"ULTRA HUD RENDER ERROR\\n{type(exc).__name__}: {exc}",
+                    f"ULTRA HUD RENDER ERROR\n{type(exc).__name__}: {exc}",
                 )
                 painter.end()
             except Exception:
