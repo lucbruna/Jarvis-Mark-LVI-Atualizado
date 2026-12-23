@@ -74,6 +74,14 @@ novamente sobre a instalação existente: `config\` e `memory\` são preservados
 > Ações que alteram o sistema passam pelo portão de permissões e, quando
 > aplicável, pelo UAC do Windows.
 
+### Atualização automática incremental
+
+O aplicativo verifica o GitHub ao abrir e a cada 24h, aplicando somente o que
+mudou (`git fetch/merge --ff-only` + `pip` apenas se `requirements.txt`
+mudou; no exe, patch binário bsdiff validado por SHA-256). Para desativar a
+aplicação automática ou ajustar o intervalo, veja
+[docs/ATUALIZACOES.md](ATUALIZACOES.md).
+
 ---
 
 ## 3. Configuração inicial e segurança de `config/api_keys.json`

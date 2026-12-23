@@ -582,8 +582,13 @@ class JarvisLive:
         self._no_mic_announced = False
         self.ui             = ui
         try:
-            from core.updater import start_background
-            start_background(ui=self.ui, interval=86400.0)
+            from core import updater as _updater
+            _ucfg = _updater._config()
+            _updater.start_background(
+                ui=self.ui,
+                interval=float(_ucfg["check_interval_hours"]) * 3600.0,
+                auto_apply=bool(_ucfg["auto_apply"]),
+            )
         except Exception:
             pass
         self._asst_name     = "JARVI    S"   # updated each session from config

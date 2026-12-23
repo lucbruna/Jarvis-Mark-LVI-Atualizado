@@ -19,6 +19,9 @@ google-genai>=2.8.0,<3
 # somebody else's transitive dependency works right up until they drop it.
 httpx>=0.27,<1
 
+# Binary delta patches for incremental automatic updates (core/updater.py).
+bsdiff4>=1.2,<2
+
 # ── Web search & browser control ──────────────────────────────────────────────
 requests>=2.31,<3
 beautifulsoup4>=4.12,<5

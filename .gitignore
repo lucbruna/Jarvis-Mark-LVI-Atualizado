@@ -15,6 +15,7 @@ config/residential_cameras.json
 config/residential_events.json
 config/.residential_key
 config/.jarvis.key
+config/updater.json
 config/backups/
 config/agent_history.json
 memory/agent_history.json
