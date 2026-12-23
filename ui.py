@@ -5738,14 +5738,24 @@ class MainWindow(QMainWindow):
             write_ultra_diagnostic("Overlay object created; calling showFullScreen")
             self._ultra_hud.showFullScreen()
             write_ultra_diagnostic("showFullScreen returned successfully")
-            self.write_log("SYS: JARVIS ULTRA command centre online. Ctrl+Shift+J to toggle.")
+            # MainWindow exposes the Qt log signal, not JarvisBridge.write_log().
+            # Emit defensively so a logging failure can never crash this handler.
+            try:
+                self._log_sig.emit(
+                    "SYS: JARVIS ULTRA command centre online. Ctrl+Shift+J to toggle."
+                )
+            except Exception:
+                write_ultra_diagnostic("Could not emit ULTRA-ready message")
         except Exception as exc:
             try:
                 from core.ultra_hud import write_ultra_diagnostic
                 write_ultra_diagnostic("EXCEPTION in _toggle_ultra_hud", exc)
             except Exception:
                 pass
-            self.write_log(f"ERR: JARVIS ULTRA could not start — {exc}")
+            try:
+                self._log_sig.emit(f"ERR: JARVIS ULTRA could not start — {exc}")
+            except Exception:
+                pass
 
     def _show_camera_frame(self, img_bytes: bytes):
         """Slot — display camera preview overlay (main thread)."""
