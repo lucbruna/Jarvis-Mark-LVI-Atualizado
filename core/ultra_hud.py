@@ -69,8 +69,21 @@ def _enable_ultra_crash_diagnostics() -> None:
 _enable_ultra_crash_diagnostics()
 
 from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPen, QRadialGradient
-from PyQt6.QtWidgets import QWidget, QLineEdit, QPushButton, QLabel, QHBoxLayout, QVBoxLayout
+from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPen, QRadialGradient, QDesktopServices
+from PyQt6.QtCore import QUrl
+from PyQt6.QtWidgets import (QWidget, QLineEdit, QPushButton, QLabel, QHBoxLayout, QVBoxLayout, QDialog, QGridLayout, QProgressBar)
+
+try:
+    import psutil
+except Exception:
+    psutil = None
+
+try:
+    from PyQt6.QtWebEngineWidgets import QWebEngineView
+    HAVE_ULTRA_WEBENGINE = True
+except Exception:
+    QWebEngineView = None
+    HAVE_ULTRA_WEBENGINE = False
 
 
 class _HudCanvas(QWidget):
@@ -204,6 +217,226 @@ class _HandWorker(QThread):
             self.status.emit("VISION STANDBY")
 
 
+
+class _SystemStatusDialog(QDialog):
+    """Live, non-blocking hardware and OS telemetry for the ULTRA dashboard."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("JARVIS ULTRA · SYSTEM STATUS")
+        self.resize(620, 430)
+        self.setStyleSheet("QDialog{background:#04111c;color:#c9f8ff;} QLabel{color:#a9eefa;font:11px Consolas;} QProgressBar{background:#102638;border:1px solid #1b6078;height:13px;text-align:center;color:#d8fbff;} QProgressBar::chunk{background:#20badb;}")
+        layout = QVBoxLayout(self)
+        heading = QLabel("◈  LIVE SYSTEM TELEMETRY")
+        heading.setStyleSheet("font:bold 16px Consolas;color:#70eaff;padding:8px;")
+        layout.addWidget(heading)
+        grid = QGridLayout()
+        layout.addLayout(grid)
+        self._values = {}
+        for row, (key, title) in enumerate((
+            ("cpu", "CPU"), ("memory", "RAM"), ("gpu", "GPU"),
+            ("disk", "SYSTEM DISK"), ("network", "NETWORK"),
+            ("temperature", "TEMPERATURE"), ("processes", "PROCESSES"),
+            ("uptime", "UPTIME"),
+        )):
+            label = QLabel(title)
+            value = QLabel("Collecting…")
+            value.setStyleSheet("color:#e0fbff;font:bold 11px Consolas;")
+            grid.addWidget(label, row, 0)
+            grid.addWidget(value, row, 1)
+            self._values[key] = value
+        self._note = QLabel("Metrics are read locally. GPU/temperature depend on available drivers and sensors.")
+        self._note.setWordWrap(True)
+        self._note.setStyleSheet("color:#568b9d;padding:8px;")
+        layout.addWidget(self._note)
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self.refresh_metrics)
+        self._timer.start(1500)
+        self.refresh_metrics()
+
+    def refresh_metrics(self):
+        if psutil is None:
+            self._values["cpu"].setText("psutil unavailable")
+            self._values["memory"].setText("psutil unavailable")
+            return
+        try:
+            self._values["cpu"].setText(f"{psutil.cpu_percent(interval=None):.0f}%")
+            mem = psutil.virtual_memory()
+            self._values["memory"].setText(f"{mem.percent:.0f}%  ·  {mem.used / 1024**3:.1f} / {mem.total / 1024**3:.1f} GB")
+            disk = psutil.disk_usage(str(Path.home().anchor or "/"))
+            self._values["disk"].setText(f"{disk.percent:.0f}% used  ·  {disk.free / 1024**3:.1f} GB free")
+            self._values["processes"].setText(str(len(psutil.pids())))
+            boot = max(0, int(time.time() - psutil.boot_time()))
+            self._values["uptime"].setText(f"{boot // 86400}d {(boot % 86400) // 3600}h {(boot % 3600) // 60}m")
+            try:
+                counters = psutil.net_io_counters()
+                previous = getattr(self, "_net_previous", None)
+                self._net_previous = (counters.bytes_sent, counters.bytes_recv, time.monotonic())
+                if previous:
+                    elapsed = max(.1, self._net_previous[2] - previous[2])
+                    sent = max(0, counters.bytes_sent - previous[0]) / elapsed / 1024
+                    recv = max(0, counters.bytes_recv - previous[1]) / elapsed / 1024
+                    self._values["network"].setText(f"↓ {recv:.1f} KB/s  ↑ {sent:.1f} KB/s")
+                else:
+                    self._values["network"].setText("Sampling…")
+            except Exception:
+                self._values["network"].setText("Unavailable")
+            self._values["gpu"].setText(self._gpu_status())
+            self._values["temperature"].setText(self._temperature_status())
+        except Exception as exc:
+            self._note.setText(f"Telemetry error: {type(exc).__name__}: {exc}")
+
+    @staticmethod
+    def _gpu_status():
+        try:
+            import pynvml
+            pynvml.nvmlInit()
+            handle = pynvml.nvmlDeviceGetHandleByIndex(0)
+            name = pynvml.nvmlDeviceGetName(handle)
+            if isinstance(name, bytes):
+                name = name.decode("utf-8", "replace")
+            util = pynvml.nvmlDeviceGetUtilizationRates(handle).gpu
+            mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
+            return f"{name} · {util}% · VRAM {mem.used / mem.total * 100:.0f}%"
+        except Exception:
+            return "NVIDIA telemetry unavailable (driver/NVML)"
+    @staticmethod
+    def _temperature_status():
+        try:
+            temps = psutil.sensors_temperatures() if hasattr(psutil, "sensors_temperatures") else {}
+            values = [entry.current for group in temps.values() for entry in group if entry.current is not None]
+            return f"{max(values):.0f} °C" if values else "Sensor unavailable"
+        except Exception:
+            return "Sensor unavailable"
+
+
+class _NeuralReactorDialog(QDialog):
+    """Interactive reactor view; reports observable app/host telemetry, not invented model internals."""
+
+    def __init__(self, command_callback=None, parent=None):
+        super().__init__(parent)
+        self.command_callback = command_callback
+        self.setWindowTitle("JARVIS ULTRA · NEURAL REACTOR")
+        self.resize(640, 460)
+        self.setStyleSheet("QDialog{background:#030d19;color:#c9f8ff;} QLabel{color:#a9eefa;font:11px Consolas;} QPushButton{color:#aaf5ff;background:#08283a;border:1px solid #19728c;padding:10px;font:bold 10px Consolas;} QLineEdit{color:#e0fbff;background:#061a28;border:1px solid #17627b;padding:10px;}")
+        layout = QVBoxLayout(self)
+        title = QLabel("◉  NEURAL REACTOR / LIVE CORE")
+        title.setStyleSheet("font:bold 16px Consolas;color:#70eaff;padding:8px;")
+        layout.addWidget(title)
+        self._core = QLabel("CORE ONLINE · UI EVENT LOOP ACTIVE")
+        self._core.setStyleSheet("font:bold 13px Consolas;color:#7df5ff;padding:16px;")
+        self._core.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self._core)
+        self._telemetry = QLabel("Sampling host telemetry…")
+        self._telemetry.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self._telemetry)
+        self._activity = QLabel("Assistant bridge: " + ("CONNECTED TO COMMAND CALLBACK" if callable(command_callback) else "NOT AVAILABLE"))
+        self._activity.setWordWrap(True)
+        layout.addWidget(self._activity)
+        self._pulse = 0
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._refresh)
+        self._timer.start(1000)
+        self._refresh()
+        command_row = QHBoxLayout()
+        self._command = QLineEdit()
+        self._command.setPlaceholderText("Enviar uma instrução ao JARVIS…")
+        self._command.returnPressed.connect(self._send)
+        send = QPushButton("TRANSMIT")
+        send.clicked.connect(self._send)
+        command_row.addWidget(self._command, 1)
+        command_row.addWidget(send)
+        layout.addLayout(command_row)
+        close = QPushButton("CLOSE REACTOR")
+        close.clicked.connect(self.close)
+        layout.addWidget(close)
+
+    def _refresh(self):
+        self._pulse = (self._pulse + 1) % 4
+        if psutil is not None:
+            try:
+                cpu = psutil.cpu_percent(interval=None)
+                ram = psutil.virtual_memory().percent
+                self._telemetry.setText(f"HOST LOAD   CPU {cpu:.0f}%   ·   RAM {ram:.0f}%   ·   PID {os.getpid()}")
+            except Exception:
+                self._telemetry.setText(f"PROCESS {os.getpid()} · TELEMETRY LIMITED")
+        else:
+            self._telemetry.setText(f"PROCESS {os.getpid()} · psutil unavailable")
+        self._core.setText("◉  NEURAL CORE " + "·" * (self._pulse + 1) + "\nJARVIS INTERFACE ACTIVE")
+
+    def _send(self):
+        command = self._command.text().strip()
+        if not command:
+            return
+        if callable(self.command_callback):
+            self.command_callback(command)
+            self._activity.setText("Command submitted to the JARVIS assistant.")
+            self._command.clear()
+        else:
+            self._activity.setText("Assistant command bridge is not available in this session.")
+
+
+class _BrowserDialog(QDialog):
+    """Embedded Qt WebEngine when installed; otherwise a clear external-browser fallback."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("JARVIS ULTRA · WEB BROWSER")
+        self.resize(1050, 700)
+        self.setStyleSheet("QDialog{background:#030d19;color:#c9f8ff;} QLineEdit{color:#e0fbff;background:#061a28;border:1px solid #17627b;padding:9px;} QPushButton{color:#aaf5ff;background:#08283a;border:1px solid #19728c;padding:9px;font:bold 10px Consolas;} QLabel{color:#8fcbd9;font:11px Consolas;}")
+        layout = QVBoxLayout(self)
+        row = QHBoxLayout()
+        self._address = QLineEdit("https://www.google.com")
+        self._address.returnPressed.connect(self.navigate)
+        go = QPushButton("GO")
+        go.clicked.connect(self.navigate)
+        back = QPushButton("BACK")
+        forward = QPushButton("FORWARD")
+        reload_btn = QPushButton("RELOAD")
+        row.addWidget(back)
+        row.addWidget(forward)
+        row.addWidget(self._address, 1)
+        row.addWidget(reload_btn)
+        row.addWidget(go)
+        layout.addLayout(row)
+        if HAVE_ULTRA_WEBENGINE:
+            self._view = QWebEngineView(self)
+            layout.addWidget(self._view, 1)
+            back.clicked.connect(self._view.back)
+            forward.clicked.connect(self._view.forward)
+            reload_btn.clicked.connect(self._view.reload)
+            self.navigate()
+        else:
+            self._view = None
+            note = QLabel("EMBEDDED ENGINE NOT INSTALLED\n\nUse GO to open the address in your Windows default browser. The ULTRA interface remains open.")
+            note.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            note.setWordWrap(True)
+            layout.addWidget(note, 1)
+            back.setEnabled(False)
+            forward.setEnabled(False)
+            reload_btn.setEnabled(False)
+            self._note = note
+        close = QPushButton("CLOSE BROWSER PANEL")
+        close.clicked.connect(self.close)
+        layout.addWidget(close)
+
+    def navigate(self):
+        target = self._address.text().strip()
+        if not target:
+            return
+        if "://" not in target:
+            target = "https://" + target
+        url = QUrl.fromUserInput(target)
+        if self._view is not None:
+            self._view.setUrl(url)
+        else:
+            opened = QDesktopServices.openUrl(url)
+            self._note.setText(
+                "Opened in the default browser. Return here to enter another address."
+                if opened else "Windows could not open the default browser. Check the system browser association."
+            )
+
+
 class UltraHudOverlay(QWidget):
     """Immersive full-screen command centre; gestures are local UI controls."""
 
@@ -248,6 +481,7 @@ class UltraHudOverlay(QWidget):
         root.addLayout(top)
 
         self._canvas = _HudCanvas(self._paint_canvas, self)
+        self._canvas.mousePressEvent = self._on_canvas_click
         root.addWidget(self._canvas, 1)
 
         controls = QHBoxLayout()
@@ -280,6 +514,33 @@ class UltraHudOverlay(QWidget):
         # the assistant's audio/UI event loop.
         self._timer.start(66)
         write_ultra_diagnostic("UltraHudOverlay.__init__ completed; animation timer started")
+
+    def _open_module(self, module: str):
+        write_ultra_diagnostic(f"Opening ULTRA module: {module}")
+        if module == "system":
+            dialog = _SystemStatusDialog(self)
+        elif module == "reactor":
+            dialog = _NeuralReactorDialog(self.command_callback, self)
+        elif module == "browser":
+            dialog = _BrowserDialog(self)
+        else:
+            return
+        dialog.setModal(False)
+        dialog.show()
+        self._module_dialogs = getattr(self, "_module_dialogs", [])
+        self._module_dialogs = [item for item in self._module_dialogs if item is not None and item.isVisible()]
+        self._module_dialogs.append(dialog)
+
+    def _on_canvas_click(self, event):
+        point = event.position().toPoint()
+        w, h = self._canvas.width(), self._canvas.height()
+        tile_y, tile_h = int(h * .70), int(h * .20)
+        tile_w = max(150, int(w * .25))
+        for x, module in ((20, "system"), (int(w * .39), "reactor"), (int(w * .72), "browser")):
+            rect = (x, tile_y, tile_w, tile_h)
+            if rect[0] <= point.x() <= rect[0] + rect[2] and rect[1] <= point.y() <= rect[1] + rect[3]:
+                self._open_module(module)
+                return
 
     def toggle_vision(self):
         if self._worker is not None:
@@ -343,13 +604,14 @@ class UltraHudOverlay(QWidget):
         # Gesture selection is restricted to the three visible, read-only/action-safe HUD tiles.
         px, py = x * self._canvas.width(), y * self._canvas.height()
         w, h = self._canvas.width(), self._canvas.height()
-        if px < w * 0.34 and py > h * 0.62:
-            self._dispatch("mostre o status do sistema")
-        elif px > w * 0.66 and py > h * 0.62:
-            self._dispatch("abra o navegador")
-        else:
-            self._status = "PINCH SELECT · CENTRAL REACTOR"
-            self._status_label.setText(self._status)
+        tile_y, tile_h = int(h * .70), int(h * .20)
+        tile_w = max(150, int(w * .25))
+        if py < tile_y or py > tile_y + tile_h:
+            return
+        for x, module in ((20, "system"), (int(w * .39), "reactor"), (int(w * .72), "browser")):
+            if x <= px <= x + tile_w:
+                self._open_module(module)
+                return
 
     def _dispatch(self, command):
         if callable(self.command_callback):
