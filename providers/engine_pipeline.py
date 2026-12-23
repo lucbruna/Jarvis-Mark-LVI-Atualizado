@@ -1160,6 +1160,30 @@ def _make(cfg: dict) -> PipelineEngine:
     llm = part("llm")
     if llm is None:
         raise RuntimeError("the pipeline engine needs a language model")
+
+    # Optional ordered fallback provider IDs. Empty by default, so existing
+    # installations retain exactly their current single-provider behaviour.
+    fallback_specs = cfg.get("llm_fallbacks") or []
+    if isinstance(fallback_specs, dict):
+        fallback_specs = [fallback_specs]
+    if isinstance(fallback_specs, str):
+        fallback_specs = [item.strip() for item in fallback_specs.split(",") if item.strip()]
+    if fallback_specs:
+        from .failover import FailoverLLM
+        fallback_instances = []
+        for spec in fallback_specs:
+            if isinstance(spec, dict):
+                fallback_id = str(spec.get("provider_id") or spec.get("id") or "openai_compat").strip()
+                fallback_cfg = spec.get("config")
+                if not isinstance(fallback_cfg, dict):
+                    fallback_cfg = get_provider_config(fallback_id)
+            else:
+                fallback_id = str(spec).strip()
+                fallback_cfg = get_provider_config(fallback_id)
+            if fallback_id:
+                fallback_instances.append(registry.build(fallback_id, fallback_cfg))
+        llm = FailoverLLM(llm, fallback_instances, log=cfg.get("log"))
+
     return PipelineEngine(llm, part("stt"), part("tts"),
                           config=cfg.get("live_config"), log=cfg.get("log"))
 
