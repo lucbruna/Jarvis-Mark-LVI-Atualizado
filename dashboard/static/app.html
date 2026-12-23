@@ -1,155 +1,108 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>JARVIS Dashboard</title>
+  <title>JARVIS MARK LVI — Command Center</title>
+  <meta name="theme-color" content="#050914">
   <style>
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-    :root {
-      --bg:      #07090f;
-      --surface: rgba(255,255,255,0.04);
-      --border:  rgba(255,255,255,0.07);
-      --accent:  #6366f1;
-      --adim:    rgba(99,102,241,0.14);
-      --text:    #dde3ed;
-      --muted:   #5e6a7e;
-      --green:   #22c55e;
-      --gdim:    rgba(34,197,94,0.14);
-    }
-    html, body {
-      height: 100%; background: var(--bg); color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-      display: flex; flex-direction: column; overflow: hidden;
-    }
-
-    /* ── HEADER ── */
-    header {
-      flex-shrink: 0; display: flex; align-items: center; gap: 10px;
-      padding: 12px 16px; border-bottom: 1px solid var(--border);
-      background: rgba(7,9,15,0.95);
-    }
-    .logo { font-size: 15px; font-weight: 700; letter-spacing: 6px; }
-    .logo em { color: var(--accent); font-style: normal; }
-    .pill {
-      display: flex; align-items: center; gap: 6px; padding: 4px 11px;
-      border-radius: 99px; background: var(--surface); border: 1px solid var(--border);
-      font-size: 10px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase;
-      color: var(--muted); transition: all 0.3s;
-    }
-    .pill.on { background: var(--gdim); border-color: rgba(34,197,94,0.3); color: var(--green); }
-    .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); transition: background 0.3s; }
-    .pill.on .dot { background: var(--green); animation: blink 2s infinite; }
-    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.4} }
-    .spacer { flex: 1; }
-    .enc-badge {
-      font-size: 9px; font-weight: 700; letter-spacing: 1.5px; padding: 3px 8px;
-      border-radius: 4px; display: none;
-    }
-    .enc-badge.on  { display: block; background: rgba(34,197,94,0.1); border: 1px solid rgba(34,197,94,0.25); color: var(--green); }
-    .enc-badge.off { display: block; background: rgba(255,100,100,0.08); border: 1px solid rgba(255,100,100,0.2); color: #f87171; }
-    .url { font-size: 10px; font-family: monospace; color: var(--muted); padding: 4px 9px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
-
-    /* ── FEED ── */
-    main { flex: 1; overflow-y: auto; padding: 14px 16px 8px; display: flex; flex-direction: column; gap: 10px; }
-    main::-webkit-scrollbar { width: 3px; }
-    main::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
-    .msg { max-width: 82%; padding: 10px 14px; border-radius: 14px; font-size: 14px; line-height: 1.55; animation: pop 0.18s ease; }
-    @keyframes pop { from { opacity:0; transform:translateY(4px); } }
-    .msg-j   { align-self:flex-start; background:var(--adim);   border:1px solid rgba(99,102,241,0.18); border-bottom-left-radius:4px; }
-    .msg-u   { align-self:flex-end;   background:var(--surface); border:1px solid var(--border);        border-bottom-right-radius:4px; }
-    .msg-sys { align-self:center; font-size:11px; color:var(--muted); padding:2px 0; background:transparent; border:none; letter-spacing:0.3px; }
-    .lbl { font-size:9px; font-weight:700; letter-spacing:2px; text-transform:uppercase; opacity:0.45; margin-bottom:4px; }
-    .msg-j .lbl { color:var(--accent); }
-    .msg-u .lbl { color:var(--muted); text-align:right; }
-
-    /* ── FILE CARD ── */
-    .msg-file {
-      align-self: flex-end;
-      background: var(--surface); border: 1px solid var(--border);
-      border-radius: 14px; border-bottom-right-radius: 4px;
-      padding: 11px 14px; display: flex; align-items: center; gap: 12px;
-      max-width: 82%; animation: pop 0.18s ease;
-    }
-    .fc-icon { font-size: 26px; flex-shrink: 0; }
-    .fc-meta { flex: 1; min-width: 0; }
-    .fc-lbl  { font-size:9px; font-weight:700; letter-spacing:2px; text-transform:uppercase; opacity:0.45; color:var(--muted); margin-bottom:4px; }
-    .fc-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .fc-size { font-size: 11px; color: var(--muted); margin-top: 2px; }
-    .fc-bar-wrap { height: 3px; background: var(--border); border-radius: 2px; margin-top: 7px; overflow: hidden; }
-    .fc-bar { height: 100%; width: 0%; background: var(--accent); border-radius: 2px; transition: width 0.12s linear; }
-    .fc-status { font-size: 10px; font-weight: 700; letter-spacing: 1px; flex-shrink: 0; color: var(--muted); }
-    .fc-status.done { color: var(--green); }
-    .fc-status.err  { color: #f87171; }
-    .fc-dl { display:block; margin-top:6px; font-size:11px; color:var(--accent); text-decoration:none; font-weight:600; }
-    .fc-dl:hover { opacity: 0.8; }
-
-    /* ── FOOTER ── */
-    footer { flex-shrink:0; padding:10px 14px; border-top:1px solid var(--border); background:rgba(7,9,15,0.95); display:flex; gap:8px; align-items:center; }
-    #inp { flex:1; padding:11px 14px; background:var(--surface); border:1.5px solid var(--border); border-radius:12px; color:var(--text); font-size:14px; outline:none; transition:border-color 0.15s; }
-    #inp:focus { border-color: var(--accent); }
-    #inp::placeholder { color: var(--muted); }
-    .btn { padding:11px 15px; border:none; border-radius:12px; font-size:11px; font-weight:700; letter-spacing:1.5px; cursor:pointer; transition:opacity 0.15s,transform 0.1s; }
-    .btn:active { transform: scale(0.96); }
-    .btn:hover  { opacity: 0.82; }
-    .btn-send { background: var(--accent); color: #fff; }
-    .btn-wake { background:var(--surface); border:1px solid var(--border); color:var(--muted); display:none; }
-    .btn-wake.show { display:block; color:var(--green); border-color:rgba(34,197,94,0.35); }
-    .btn-attach {
-      background: var(--surface); border: 1px solid var(--border); color: var(--muted);
-      padding: 11px 13px; font-size: 16px; line-height: 1; border-radius: 12px;
-      cursor: pointer; transition: opacity 0.15s, transform 0.1s; display: flex;
-      align-items: center; justify-content: center; flex-shrink: 0;
-    }
-    .btn-attach:hover  { opacity: 0.82; border-color: var(--accent); color: var(--accent); }
-    .btn-attach:active { transform: scale(0.96); }
-
-    /* ── MIC BUTTON ── */
-    #mic-btn {
-      background: var(--surface); border: 1px solid var(--border); color: var(--muted);
-      padding: 11px 13px; font-size: 16px; line-height: 1; border-radius: 12px;
-      cursor: pointer; transition: opacity 0.15s, transform 0.1s, background 0.2s, border-color 0.2s;
-      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-    }
-    #mic-btn:hover  { opacity: 0.82; border-color: var(--accent); color: var(--accent); }
-    #mic-btn:active { transform: scale(0.96); }
-    #mic-btn.recording {
-      background: rgba(239,68,68,0.15); border-color: rgba(239,68,68,0.45); color: #ef4444;
-      animation: mic-pulse 1s ease-in-out infinite;
-    }
-    #mic-btn.unsupported { opacity: 0.3; cursor: not-allowed; }
-    @keyframes mic-pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:0.65;transform:scale(0.97)} }
-
-    /* ── TOAST ── */
-    #toast {
-      position:fixed; top:66px; left:50%; transform:translateX(-50%) translateY(-8px);
-      background:rgba(34,197,94,0.16); border:1px solid rgba(34,197,94,0.4);
-      color:var(--green); font-size:12px; font-weight:700; letter-spacing:1px;
-      padding:7px 18px; border-radius:99px;
-      opacity:0; transition:opacity 0.22s,transform 0.22s;
-      pointer-events:none; white-space:nowrap;
-    }
-    #toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
-  </style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{color-scheme:dark;--bg:#050914;--panel:#091525;--panel2:#0d1d30;--line:rgba(92,190,230,.17);--line2:rgba(92,220,255,.38);--cyan:#42dcff;--blue:#4b8dff;--violet:#9c7bff;--green:#38f2a3;--amber:#ffc66d;--red:#ff647c;--text:#e7f4ff;--muted:#7890a8;--glow:0 0 28px rgba(66,220,255,.12)}
+html,body{height:100%;min-height:100%;background:radial-gradient(ellipse at 50% -20%,rgba(28,91,143,.25),transparent 55%),var(--bg);color:var(--text);font-family:Inter,"Segoe UI",system-ui,sans-serif;overflow:hidden}
+body{display:flex;flex-direction:column}
+button,input{font:inherit}
+header{height:68px;flex:none;display:flex;align-items:center;gap:15px;padding:0 24px;border-bottom:1px solid var(--line);background:rgba(5,10,20,.88);backdrop-filter:blur(18px);box-shadow:0 8px 30px rgba(0,0,0,.18);z-index:2}
+.logo{font-size:19px;font-weight:800;letter-spacing:5px;color:#effaff;text-shadow:0 0 18px rgba(66,220,255,.28)}
+.logo em{font-style:normal;color:var(--cyan)}
+.brand-sub{font-size:9px;letter-spacing:2px;color:var(--muted);margin-top:3px}
+.brand-wrap{display:flex;flex-direction:column}
+.pill,.enc-badge,.url,.micro-chip{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:7px;background:rgba(15,31,49,.72);padding:7px 11px;font-size:10px;font-weight:700;letter-spacing:1.2px;color:var(--muted);text-transform:uppercase}
+.pill.on{color:var(--green);border-color:rgba(56,242,163,.34);background:rgba(56,242,163,.07)}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 12px currentColor}
+.pill.on .dot{animation:blink 1.8s infinite}
+@keyframes blink{50%{opacity:.35}}
+.enc-badge{display:none;font-size:9px}.enc-badge.on{display:flex;color:var(--green);border-color:rgba(56,242,163,.25)}.enc-badge.off{display:flex;color:var(--red);border-color:rgba(255,100,124,.3)}
+.spacer{flex:1}.url{font-family:ui-monospace,monospace;text-transform:none;letter-spacing:0}
+.top-actions{display:flex;gap:8px;align-items:center}
+.workspace{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 248px;gap:16px;padding:17px 20px 14px;max-width:1600px;width:100%;margin:0 auto}
+.chat-shell,.side-shell{min-height:0;border:1px solid var(--line);border-radius:15px;background:linear-gradient(155deg,rgba(13,29,48,.94),rgba(7,16,29,.96));box-shadow:var(--glow);overflow:hidden}
+.chat-shell{display:flex;flex-direction:column;position:relative}
+.chat-head{height:52px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 17px;border-bottom:1px solid var(--line);background:rgba(18,39,61,.48)}
+.section-kicker{font-size:10px;font-weight:800;letter-spacing:2px;color:var(--cyan);text-transform:uppercase}
+.chat-hint{font-size:10px;color:var(--muted);letter-spacing:.6px}
+main#feed{flex:1;min-height:0;overflow-y:auto;padding:22px clamp(14px,3vw,34px);display:flex;flex-direction:column;gap:12px;background-image:linear-gradient(rgba(88,176,220,.025) 1px,transparent 1px),linear-gradient(90deg,rgba(88,176,220,.025) 1px,transparent 1px);background-size:32px 32px}
+main#feed::-webkit-scrollbar{width:5px}main#feed::-webkit-scrollbar-thumb{background:#24415a;border-radius:5px}
+.msg{max-width:min(78%,720px);padding:12px 16px;border-radius:13px;font-size:14px;line-height:1.6;animation:pop .2s ease;white-space:pre-wrap;overflow-wrap:anywhere}
+@keyframes pop{from{opacity:0;transform:translateY(5px)}}
+.msg-j{align-self:flex-start;background:linear-gradient(135deg,rgba(34,106,145,.22),rgba(30,55,91,.25));border:1px solid rgba(66,220,255,.22);border-bottom-left-radius:4px}
+.msg-u{align-self:flex-end;background:rgba(124,112,207,.12);border:1px solid rgba(156,123,255,.22);border-bottom-right-radius:4px}
+.msg-sys{align-self:center;font-size:10px;color:var(--muted);padding:5px 12px;background:rgba(8,19,33,.8);border:1px solid var(--line);border-radius:99px;letter-spacing:.5px}
+.lbl{font-size:9px;font-weight:800;letter-spacing:2px;text-transform:uppercase;opacity:.75;margin-bottom:5px}
+.msg-j .lbl{color:var(--cyan)}.msg-u .lbl{color:#b5a5ff;text-align:right}
+.msg-file{align-self:flex-end;background:rgba(13,29,48,.95);border:1px solid var(--line2);border-radius:13px;padding:12px 15px;display:flex;align-items:center;gap:12px;max-width:82%;animation:pop .2s ease}
+.fc-icon{font-size:25px}.fc-meta{flex:1;min-width:0}.fc-lbl{font-size:9px;font-weight:800;letter-spacing:1.5px;color:var(--muted);margin-bottom:4px}.fc-name{font-size:13px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fc-size{font-size:11px;color:var(--muted);margin-top:3px}.fc-bar-wrap{height:3px;background:#20384f;border-radius:4px;margin-top:8px;overflow:hidden}.fc-bar{height:100%;width:0;background:var(--cyan);transition:width .12s}.fc-status{font-size:10px;font-weight:800;color:var(--muted)}.fc-status.done{color:var(--green)}.fc-status.err{color:var(--red)}.fc-dl{display:block;margin-top:7px;font-size:11px;color:var(--cyan);text-decoration:none}
+.side-shell{display:flex;flex-direction:column;padding:15px;gap:13px}
+.side-title{font-size:10px;font-weight:800;letter-spacing:2px;color:var(--cyan);text-transform:uppercase}
+.core-orb{width:112px;height:112px;margin:8px auto 4px;border-radius:50%;display:grid;place-items:center;position:relative;background:radial-gradient(circle,rgba(66,220,255,.15),rgba(66,220,255,.025) 58%,transparent 70%);border:1px solid rgba(66,220,255,.2);box-shadow:inset 0 0 25px rgba(66,220,255,.09),0 0 28px rgba(66,220,255,.09)}
+.core-orb:before,.core-orb:after{content:"";position:absolute;inset:8px;border:1px solid rgba(66,220,255,.34);border-radius:50%;animation:orbit 12s linear infinite}
+.core-orb:after{inset:18px;border-style:dashed;border-color:rgba(156,123,255,.42);animation:orbit 18s linear infinite reverse}
+@keyframes orbit{to{transform:rotate(360deg)}}
+.core-mark{font-size:28px;font-weight:900;letter-spacing:2px;color:var(--cyan);text-shadow:0 0 20px rgba(66,220,255,.6)}
+.core-caption{text-align:center;font-size:9px;letter-spacing:2px;color:var(--muted)}
+.status-card{border:1px solid var(--line);border-radius:10px;padding:11px 12px;background:rgba(6,17,30,.62)}
+.status-label{font-size:9px;letter-spacing:1.6px;color:var(--muted);text-transform:uppercase}
+.status-value{font-size:13px;font-weight:700;margin-top:6px;color:var(--text)}
+.status-value.live{color:var(--green)}
+.side-foot{margin-top:auto;border-top:1px solid var(--line);padding-top:12px;font-size:9px;line-height:1.7;color:var(--muted);letter-spacing:.6px}
+footer{flex:none;display:flex;gap:9px;align-items:center;padding:13px 20px calc(13px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:rgba(5,10,20,.94)}
+#inp{flex:1;min-width:0;padding:13px 16px;background:rgba(13,29,48,.92);border:1px solid var(--line2);border-radius:10px;color:var(--text);font-size:14px;outline:none;transition:border .2s,box-shadow .2s}
+#inp:focus{border-color:var(--cyan);box-shadow:0 0 0 3px rgba(66,220,255,.08)}#inp::placeholder{color:#71869c}
+.btn{padding:12px 17px;border:1px solid transparent;border-radius:9px;font-size:10px;font-weight:900;letter-spacing:1.3px;cursor:pointer;transition:transform .12s,filter .15s}
+.btn:hover,.btn-attach:hover,#mic-btn:hover{filter:brightness(1.2);transform:translateY(-1px)}
+.btn:active{transform:scale(.97)}.btn-send{color:#04111b;background:linear-gradient(135deg,#65e7ff,#429dff);box-shadow:0 5px 18px rgba(66,180,255,.17)}
+.btn-wake{display:none;color:var(--green);background:rgba(56,242,163,.08);border-color:rgba(56,242,163,.3)}.btn-wake.show{display:block}
+.btn-attach,#mic-btn{display:flex;align-items:center;justify-content:center;flex:none;padding:11px 13px;border:1px solid var(--line);border-radius:9px;background:rgba(13,29,48,.9);color:#a7c3d8;cursor:pointer;font-size:16px}
+#mic-btn.recording{color:var(--red);border-color:var(--red);background:rgba(255,100,124,.12);animation:mic-pulse 1s infinite}
+#mic-btn.unsupported{opacity:.3;cursor:not-allowed}@keyframes mic-pulse{50%{opacity:.55;transform:scale(.97)}}
+#toast{position:fixed;top:78px;left:50%;transform:translate(-50%,-8px);z-index:10;background:#0d302c;border:1px solid rgba(56,242,163,.4);color:var(--green);font-size:11px;font-weight:800;letter-spacing:1px;padding:9px 18px;border-radius:9px;opacity:0;transition:.2s;pointer-events:none}#toast.show{opacity:1;transform:translate(-50%,0)}
+@media(max-width:760px){header{height:60px;padding:0 13px;gap:9px}.logo{font-size:16px;letter-spacing:3px}.brand-sub{font-size:8px}.url{display:none}.enc-badge{font-size:8px;padding:5px}.workspace{display:block;padding:10px 9px 8px}.side-shell{display:none}.chat-shell{height:100%;border-radius:12px}.chat-head{height:43px;padding:0 12px}.chat-hint{display:none}main#feed{padding:14px 11px}.msg{max-width:92%;font-size:13px}footer{padding:9px 9px calc(9px + env(safe-area-inset-bottom));gap:6px}#inp{padding:12px 11px;font-size:13px}.btn{padding:11px 12px;font-size:9px}.btn-attach,#mic-btn{padding:10px 11px}.top-actions{gap:5px}.pill{padding:6px 8px;font-size:9px}}
+@media(max-width:390px){.brand-sub{display:none}.enc-badge{display:none!important}footer{gap:5px}.btn-send{padding:10px}.btn-wake{padding:10px 8px}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
+</style>
 </head>
 <body>
   <div id="toast"></div>
   <header>
-    <div class="logo"><em>J</em>ARVIS</div>
-    <div class="pill" id="pill"><span class="dot"></span><span id="st">Connecting</span></div>
+    <div class="brand-wrap"><div class="logo"><em>J</em>ARVIS</div><div class="brand-sub">MARK LVI · COMMAND CENTER</div></div>
+    <div class="pill" id="pill"><span class="dot"></span><span id="st">Conectando</span></div>
     <div class="enc-badge" id="enc">AES-GCM</div>
     <div class="spacer"></div>
-    <div class="url">__IP__:__PORT__</div>
+    <div class="top-actions"><div class="micro-chip">◈ LINK SEGURO</div><div class="url">__IP__:__PORT__</div></div>
   </header>
-  <main id="feed"></main>
+  <section class="workspace">
+    <section class="chat-shell">
+      <div class="chat-head"><div class="section-kicker">◈ Canal de comunicação</div><div class="chat-hint">SESSÃO REMOTA · CRIPTOGRAFADA</div></div>
+      <main id="feed" aria-live="polite"></main>
+    </section>
+    <aside class="side-shell" aria-label="Estado do sistema">
+      <div class="side-title">◈ Núcleo do sistema</div>
+      <div class="core-orb"><div class="core-mark">J</div></div>
+      <div class="core-caption">MARK LVI · AI CORE</div>
+      <div class="status-card"><div class="status-label">Conexão</div><div class="status-value" id="connection-state">Aguardando link</div></div>
+      <div class="status-card"><div class="status-label">Criptografia</div><div class="status-value" id="crypto-state">Verificando canal</div></div>
+      <div class="status-card"><div class="status-label">Sessão</div><div class="status-value">Controle remoto</div></div>
+      <div class="side-foot">INTERFACE HOLOGRÁFICA<br>CPU-FIRST · PRIVACY BY DESIGN<br>JARVIS SYSTEMS / MARK LVI</div>
+    </aside>
+  </section>
   <footer>
-    <input id="inp" placeholder="Send a command to JARVIS…" autocomplete="off">
-    <label class="btn-attach" for="file-inp" title="Send file">📎</label>
+    <input id="inp" placeholder="Digite um comando para o JARVIS…" autocomplete="off" aria-label="Comando para o JARVIS">
+    <label class="btn-attach" for="file-inp" title="Enviar arquivo">📎</label>
     <input type="file" id="file-inp" multiple accept="*/*" style="display:none">
-    <button id="mic-btn" onclick="doMic()" title="Voice command">🎤</button>
-    <button class="btn btn-wake" id="wake" onclick="doWake()">WAKE</button>
-    <button class="btn btn-send" onclick="doSend()">SEND</button>
+    <button id="mic-btn" onclick="doMic()" title="Comando de voz" aria-label="Comando de voz">🎤</button>
+    <button class="btn btn-wake" id="wake" onclick="doWake()">ACORDAR</button>
+    <button class="btn btn-send" onclick="doSend()">ENVIAR</button>
   </footer>
+
 
   <script>
     // ── Auth — bearer token ───────────────────────────────────────────────────
@@ -230,10 +183,10 @@
     (async () => {
       _encReady = _sessionKey ? await _initCrypto(_sessionKey) : false;
       if (_encReady) {
-        encBadge.className = 'enc-badge on';
+        encBadge.className = 'enc-badge on'; const cs=document.getElementById('crypto-state'); if(cs)cs.textContent='AES-256-GCM ativo';
       } else {
         encBadge.className = 'enc-badge off';
-        encBadge.textContent = 'NO ENC';
+        encBadge.textContent = 'NO ENC'; const cs=document.getElementById('crypto-state'); if(cs)cs.textContent='Canal sem criptografia';
       }
     })();
 
@@ -247,9 +200,9 @@
     const _wsUrl   = `${_wsProto}://${location.host}/ws?token=${encodeURIComponent(_authToken)}`;
     const ws       = new WebSocket(_wsUrl);
 
-    ws.onopen    = () => { sys('Remote session active.'); toast('Connected to JARVIS'); };
-    ws.onclose   = () => sys('Connection lost — refresh to reconnect.');
-    ws.onerror   = () => sys('Connection error.');
+    ws.onopen    = () => { sys('Sessão remota ativa.'); toast('JARVIS conectado'); const c=document.getElementById('connection-state'); if(c){c.textContent='Conectado';c.classList.add('live');} };
+    ws.onclose   = () => { sys('Conexão perdida — atualize para reconectar.'); const c=document.getElementById('connection-state'); if(c){c.textContent='Desconectado';c.classList.remove('live');} };
+    ws.onerror   = () => { sys('Erro de conexão.'); const c=document.getElementById('connection-state'); if(c)c.textContent='Erro de conexão'; };
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
       if (m.type === 'log')           append(m.speaker, m.text);
@@ -261,9 +214,9 @@
 
     function setStatus(s) {
       if (s === 'active') {
-        pill.className = 'pill on'; stTxt.textContent = 'Active'; wake.classList.remove('show');
+        pill.className = 'pill on'; stTxt.textContent = 'Ativo'; wake.classList.remove('show');
       } else {
-        pill.className = 'pill'; stTxt.textContent = 'Sleeping'; wake.classList.add('show');
+        pill.className = 'pill'; stTxt.textContent = 'Em espera'; wake.classList.add('show');
       }
     }
 
