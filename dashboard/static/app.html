@@ -68,6 +68,52 @@ footer{flex:none;display:flex;gap:9px;align-items:center;padding:13px 20px calc(
 @media(max-width:760px){header{height:60px;padding:0 13px;gap:9px}.logo{font-size:16px;letter-spacing:3px}.brand-sub{font-size:8px}.url{display:none}.enc-badge{font-size:8px;padding:5px}.workspace{display:block;padding:10px 9px 8px}.side-shell{display:none}.chat-shell{height:100%;border-radius:12px}.chat-head{height:43px;padding:0 12px}.chat-hint{display:none}main#feed{padding:14px 11px}.msg{max-width:92%;font-size:13px}footer{padding:9px 9px calc(9px + env(safe-area-inset-bottom));gap:6px}#inp{padding:12px 11px;font-size:13px}.btn{padding:11px 12px;font-size:9px}.btn-attach,#mic-btn{padding:10px 11px}.top-actions{gap:5px}.pill{padding:6px 8px;font-size:9px}}
 @media(max-width:390px){.brand-sub{display:none}.enc-badge{display:none!important}footer{gap:5px}.btn-send{padding:10px}.btn-wake{padding:10px 8px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
+
+/* ── Holographic Command Deck · lightweight CSS 3D ─────────────────────── */
+:root{--glass:rgba(11,27,45,.48);--specular:rgba(173,239,255,.24);--depth:0 24px 70px rgba(0,0,0,.42)}
+body{isolation:isolate;background:
+ radial-gradient(ellipse at 50% 8%,rgba(35,125,177,.19),transparent 43%),
+ radial-gradient(ellipse at 92% 82%,rgba(94,67,178,.12),transparent 38%),
+ radial-gradient(ellipse at 8% 78%,rgba(22,132,157,.10),transparent 34%),#030812}
+body:before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:.23;background-image:linear-gradient(rgba(91,191,230,.07) 1px,transparent 1px),linear-gradient(90deg,rgba(91,191,230,.07) 1px,transparent 1px);background-size:54px 54px;mask-image:radial-gradient(ellipse at center,#000 15%,transparent 82%)}
+body:after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(115deg,transparent 15%,rgba(67,211,255,.025) 48%,transparent 72%);animation:ambient-sweep 18s linear infinite}
+@keyframes ambient-sweep{from{transform:translateX(-35%)}to{transform:translateX(35%)}}
+header{background:rgba(3,9,18,.68);border-bottom-color:rgba(99,211,255,.22);box-shadow:0 12px 40px rgba(0,0,0,.24),inset 0 -1px rgba(188,245,255,.05)}
+.logo{text-shadow:0 0 26px rgba(66,220,255,.42)}
+.workspace{grid-template-columns:minmax(0,1fr) 276px;gap:18px;padding:19px 22px 16px;perspective:1400px}
+.chat-shell,.side-shell{background:linear-gradient(145deg,rgba(15,35,57,.67),rgba(5,14,27,.79));backdrop-filter:blur(22px) saturate(145%);-webkit-backdrop-filter:blur(22px) saturate(145%);border-color:rgba(111,211,247,.22);box-shadow:var(--depth),inset 0 1px rgba(221,249,255,.10),inset 0 0 40px rgba(47,163,208,.035);position:relative}
+.chat-shell:before,.side-shell:before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(125deg,rgba(185,245,255,.075),transparent 22%,transparent 72%,rgba(139,111,255,.045));z-index:0}
+.chat-head{background:linear-gradient(90deg,rgba(22,57,82,.55),rgba(13,29,49,.22));border-bottom-color:rgba(110,219,255,.16);position:relative;z-index:1}
+main#feed{position:relative;z-index:1;background-image:radial-gradient(circle at 50% 0,rgba(69,192,235,.055),transparent 46%),linear-gradient(rgba(88,176,220,.025) 1px,transparent 1px),linear-gradient(90deg,rgba(88,176,220,.025) 1px,transparent 1px)}
+.msg{backdrop-filter:blur(12px);box-shadow:0 8px 24px rgba(0,0,0,.12)}
+.msg-j{background:linear-gradient(135deg,rgba(29,115,151,.24),rgba(24,48,83,.32));border-color:rgba(93,224,255,.28);box-shadow:inset 0 1px rgba(192,245,255,.09),0 10px 30px rgba(0,0,0,.16)}
+.msg-u{background:linear-gradient(135deg,rgba(110,91,183,.17),rgba(44,39,82,.30));border-color:rgba(172,150,255,.28);box-shadow:inset 0 1px rgba(228,220,255,.08),0 10px 30px rgba(0,0,0,.16)}
+.side-shell{padding:17px;gap:14px;transform:translateZ(18px)}
+.side-title{letter-spacing:2.5px}
+.core-orb{width:194px;height:194px;margin:6px auto 0;border:1px solid rgba(104,225,255,.31);background:radial-gradient(circle at 50% 47%,rgba(84,224,255,.18),rgba(30,106,153,.10) 34%,rgba(10,31,52,.13) 57%,transparent 70%);box-shadow:inset 0 0 45px rgba(66,220,255,.14),0 0 55px rgba(66,220,255,.15),0 0 110px rgba(68,132,255,.07);transform-style:preserve-3d;perspective:700px;animation:core-float 6s ease-in-out infinite}
+@keyframes core-float{0%,100%{transform:translateY(0) rotateX(7deg)}50%{transform:translateY(-5px) rotateX(-5deg)}}
+.core-orb:before{inset:10px;border:1px solid rgba(96,230,255,.55);border-left-color:transparent;border-right-color:rgba(96,230,255,.15);box-shadow:0 0 18px rgba(66,220,255,.15);transform:rotateX(66deg) rotateZ(0deg);animation:orbit3d 11s linear infinite}
+.core-orb:after{inset:26px;border:1px dashed rgba(170,139,255,.55);transform:rotateY(68deg);animation:orbit3d 17s linear infinite reverse}
+@keyframes orbit3d{to{transform:rotateX(66deg) rotateZ(360deg)}}
+.core-mark{width:86px;height:86px;display:grid;place-items:center;border-radius:50%;font-size:36px;letter-spacing:0;border:1px solid rgba(133,232,255,.5);background:radial-gradient(circle at 36% 28%,rgba(224,252,255,.26),rgba(37,157,205,.17) 28%,rgba(5,20,38,.8) 72%);box-shadow:inset 0 0 22px rgba(99,225,255,.27),0 0 32px rgba(66,220,255,.34),0 0 0 8px rgba(66,220,255,.035);transform:translateZ(38px);position:relative}
+.core-mark:after{content:"";position:absolute;inset:-14px;border-radius:50%;border:1px solid rgba(87,215,255,.22);border-top-color:rgba(183,244,255,.8);transform:rotateX(68deg);box-shadow:0 0 15px rgba(66,220,255,.16)}
+.core-caption{font-size:9px;letter-spacing:2.7px;color:#9bb9cd;text-shadow:0 0 14px rgba(66,220,255,.32)}
+.status-card{background:linear-gradient(135deg,rgba(19,43,65,.52),rgba(7,19,34,.48));backdrop-filter:blur(14px);border-color:rgba(105,195,231,.19);box-shadow:inset 0 1px rgba(212,245,255,.055),0 8px 22px rgba(0,0,0,.13);transition:transform .2s,border-color .2s,background .2s}
+.status-card:hover{transform:translateY(-2px);border-color:rgba(90,220,255,.4);background:rgba(18,48,70,.64)}
+.status-value{letter-spacing:.2px}
+.core-orb.is-active{box-shadow:inset 0 0 55px rgba(56,242,163,.15),0 0 65px rgba(56,242,163,.22),0 0 120px rgba(66,220,255,.1)}
+.core-orb.is-active .core-mark{color:var(--green);border-color:rgba(56,242,163,.55);text-shadow:0 0 22px rgba(56,242,163,.7)}
+.core-orb.is-thinking{filter:hue-rotate(28deg);animation:core-thinking 1.8s ease-in-out infinite}
+@keyframes core-thinking{50%{filter:hue-rotate(85deg) brightness(1.22);transform:translateY(-3px) rotateX(12deg) scale(1.025)}}
+footer{background:rgba(3,9,18,.76);backdrop-filter:blur(20px);border-top-color:rgba(99,211,255,.2)}
+#inp{background:rgba(12,30,49,.72);backdrop-filter:blur(12px);box-shadow:inset 0 1px rgba(220,248,255,.045)}
+.btn-send{box-shadow:0 6px 24px rgba(66,180,255,.22),inset 0 1px rgba(255,255,255,.45)}
+.btn-attach,#mic-btn{background:rgba(14,33,52,.65);backdrop-filter:blur(12px);box-shadow:inset 0 1px rgba(210,244,255,.06)}
+:focus-visible{outline:2px solid var(--cyan);outline-offset:3px}
+@media(max-width:760px){.workspace{grid-template-columns:minmax(0,1fr);padding:10px 9px 8px}.chat-shell,.side-shell{backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}body:before{background-size:38px 38px}.chat-shell{transform:none}}
+@media(max-width:420px){.core-orb{width:150px;height:150px}}
+@media(prefers-reduced-motion:reduce){body:after,.core-orb{animation:none!important}}
+
 </style>
 </head>
 <body>
@@ -86,7 +132,7 @@ footer{flex:none;display:flex;gap:9px;align-items:center;padding:13px 20px calc(
     </section>
     <aside class="side-shell" aria-label="Estado do sistema">
       <div class="side-title">◈ Núcleo do sistema</div>
-      <div class="core-orb"><div class="core-mark">J</div></div>
+      <div class="core-orb" id="jarvis-core" role="img" aria-label="Núcleo holográfico do JARVIS"><div class="core-mark">J</div></div>
       <div class="core-caption">MARK LVI · AI CORE</div>
       <div class="status-card"><div class="status-label">Conexão</div><div class="status-value" id="connection-state">Aguardando link</div></div>
       <div class="status-card"><div class="status-label">Criptografia</div><div class="status-value" id="crypto-state">Verificando canal</div></div>
