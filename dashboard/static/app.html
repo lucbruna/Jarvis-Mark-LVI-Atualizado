@@ -251,6 +251,8 @@ footer{background:rgba(3,9,18,.76);backdrop-filter:blur(20px);border-top-color:r
     ws.onerror   = () => { sys('Erro de conexão.'); const c=document.getElementById('connection-state'); if(c)c.textContent='Erro de conexão'; };
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
+      const core = document.getElementById('jarvis-core');
+      if (core && m.type === 'log') { core.classList.add('is-thinking'); setTimeout(() => core.classList.remove('is-thinking'), 1800); }
       if (m.type === 'log')           append(m.speaker, m.text);
       if (m.type === 'status')        setStatus(m.state);
       if (m.type === 'wake')          sys('Wake word detected — connecting…');
@@ -259,6 +261,8 @@ footer{background:rgba(3,9,18,.76);backdrop-filter:blur(20px);border-top-color:r
     };
 
     function setStatus(s) {
+      const core = document.getElementById('jarvis-core');
+      if (core) core.classList.toggle('is-active', s === 'active');
       if (s === 'active') {
         pill.className = 'pill on'; stTxt.textContent = 'Ativo'; wake.classList.remove('show');
       } else {
