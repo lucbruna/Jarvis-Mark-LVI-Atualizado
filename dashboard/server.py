@@ -16,6 +16,7 @@ import re
 import secrets
 import socket
 import string
+import sys
 import threading
 import time
 from pathlib import Path
@@ -613,7 +614,23 @@ def _ensure_certs() -> bool:
 
 
 def _read(name: str) -> str:
-    return (STATIC_DIR / name).read_text(encoding="utf-8")
+    """Read dashboard assets from the one-file bundle or installed fallback.
+
+    One-file extraction paths are temporary. The installer also ships static
+    assets beside the executable as a durable fallback.
+    """
+    candidates = [STATIC_DIR / name]
+    if getattr(sys, "frozen", False) or "__compiled__" in globals():
+        candidates.append(
+            Path(sys.executable).resolve().parent / "dashboard" / "static" / name
+        )
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate.read_text(encoding="utf-8")
+    searched = ", ".join(str(path) for path in candidates)
+    raise FileNotFoundError(
+        f"Dashboard asset {name!r} not found. Searched: {searched}"
+    )
 
 
 # â”€â”€ DashboardServer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
