@@ -89,13 +89,25 @@ except Exception:
 class _HudCanvas(QWidget):
     """Canvas with a real Qt virtual paintEvent override."""
 
-    def __init__(self, paint_callback, parent=None, click_callback=None):
+    def __init__(self, paint_callback, parent=None, click_callback=None, hover_callback=None):
         super().__init__(parent)
         self._paint_callback = paint_callback
         self._click_callback = click_callback
+        self._hover_callback = hover_callback
+        self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         write_ultra_diagnostic("HUD canvas constructed")
         self.setMinimumHeight(300)
+
+    def mouseMoveEvent(self, event):
+        if callable(self._hover_callback):
+            self._hover_callback(event.position().toPoint())
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        if callable(self._hover_callback):
+            self._hover_callback(None)
+        super().leaveEvent(event)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and callable(self._click_callback):
@@ -489,7 +501,10 @@ class UltraHudOverlay(QWidget):
         top.addWidget(close)
         root.addLayout(top)
 
-        self._canvas = _HudCanvas(self._paint_canvas, self, self._on_canvas_click)
+        self._hover_tile = -1
+        self._canvas = _HudCanvas(
+            self._paint_canvas, self, self._on_canvas_click, self._on_canvas_hover
+        )
         root.addWidget(self._canvas, 1)
 
         controls = QHBoxLayout()
@@ -539,12 +554,22 @@ class UltraHudOverlay(QWidget):
         self._module_dialogs = [item for item in self._module_dialogs if item is not None and item.isVisible()]
         self._module_dialogs.append(dialog)
 
+    def _on_canvas_hover(self, point):
+        """Highlight the exact glass module under the pointer without polling."""
+        hovered = -1
+        if point is not None:
+            for index, (x, y, width, height) in enumerate(getattr(self, "_tile_rects", ())):
+                if x <= point.x() <= x + width and y <= point.y() <= y + height:
+                    hovered = index
+                    break
+        if hovered != self._hover_tile:
+            self._hover_tile = hovered
+            self._canvas.update()
+
     def _on_canvas_click(self, event):
         point = event.position().toPoint()
-        w, h = self._canvas.width(), self._canvas.height()
-        rects = getattr(self, "_tile_rects", ())
         modules = ("system", "reactor", "browser")
-        for rect, module in zip(rects, modules):
+        for rect, module in zip(getattr(self, "_tile_rects", ()), modules):
             x, y, rw, rh = rect
             if x <= point.x() <= x + rw and y <= point.y() <= y + rh:
                 self._open_module(module)
@@ -874,6 +899,16 @@ class UltraHudOverlay(QWidget):
         for i, (title, subtitle, action, number, accent) in enumerate(tiles):
             x = left + i*(panel_w+gap)
             self._tile_rects.append((x, panel_y, panel_w, panel_h))
+            # Hover response: a restrained volumetric halo and lifted edge make
+            # each module feel like an interactive holographic surface.
+            if getattr(self, "_hover_tile", -1) == i:
+                halo = QRadialGradient(x + panel_w*.5, panel_y + panel_h*.5, panel_w*.78)
+                halo.setColorAt(0, QColor(accent.red(), accent.green(), accent.blue(), 58))
+                halo.setColorAt(1, QColor(accent.red(), accent.green(), accent.blue(), 0))
+                p.fillRect(x-24, panel_y-22, panel_w+48, panel_h+44, halo)
+                p.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 225), 2))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(x-2, panel_y-2, panel_w+4, panel_h+4, 20, 20)
             # Multi-layer extrusion, glass body and a crisp specular bevel.
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(0, 0, 0, 125))
