@@ -22,7 +22,7 @@ jobs:
       - name: Prepare clean test configuration
         run: |
           mkdir -p config
-          printf '{}\\n' > config/api_keys.json
+          printf '{}\n' > config/api_keys.json
       - name: Compile
         run: python -m compileall -q .
       - name: Provider self-tests
@@ -59,15 +59,15 @@ jobs:
       - name: Verify executable expected by installer
         shell: pwsh
         run: |
-          $exe = "dist_nuitka\\Mark-LVI.exe"
+          $exe = "dist_nuitka\Mark-LVI.exe"
           if (-not (Test-Path $exe)) { throw "Nuitka executable missing: $exe" }
           Get-Item $exe | Select-Object FullName, Length
       - name: Compile installer with Inno Setup
         shell: pwsh
         run: |
-          & "C:\\Program Files (x86)\\Inno Setup 6\\ISCC.exe" installer\\marklvi.iss
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\marklvi.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
-          $setup = "installer\\output\\MarkLVI-Setup-1.0.0.exe"
+          $setup = "installer\output\MarkLVI-Setup-1.0.0.exe"
           if (-not (Test-Path $setup)) { throw "Installer output missing: $setup" }
           Get-Item $setup | Select-Object FullName, Length
       - name: Upload Windows installer artifact
