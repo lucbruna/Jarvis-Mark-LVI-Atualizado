@@ -5,13 +5,21 @@ on:
     paths:
       - "providers/failover.py"
       - "providers/engine_pipeline.py"
+      - "main.py"
+      - "ui.py"
+      - "memory/config_manager.py"
       - "tests/test_llm_failover.py"
+      - "tests/test_llm_fallback_config.py"
       - ".github/workflows/jarvis-llm-failover.yml"
   pull_request:
     paths:
       - "providers/failover.py"
       - "providers/engine_pipeline.py"
+      - "main.py"
+      - "ui.py"
+      - "memory/config_manager.py"
       - "tests/test_llm_failover.py"
+      - "tests/test_llm_fallback_config.py"
       - ".github/workflows/jarvis-llm-failover.yml"
 
 jobs:
@@ -23,6 +31,8 @@ jobs:
         with:
           python-version: "3.11"
       - name: Compile changed modules
-        run: python -m compileall -q providers/failover.py providers/engine_pipeline.py
+        run: python -m compileall -q main.py ui.py memory/config_manager.py providers/failover.py providers/engine_pipeline.py
       - name: Run failover regression tests
         run: python -m unittest discover -s tests -p test_llm_failover.py -v
+      - name: Run fallback configuration tests
+        run: python -m unittest discover -s tests -p test_llm_fallback_config.py -v
