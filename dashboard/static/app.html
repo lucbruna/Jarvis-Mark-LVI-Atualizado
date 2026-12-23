@@ -114,6 +114,33 @@ footer{background:rgba(3,9,18,.76);backdrop-filter:blur(20px);border-top-color:r
 @media(max-width:420px){.core-orb{width:150px;height:150px}}
 @media(prefers-reduced-motion:reduce){body:after,.core-orb{animation:none!important}}
 
+
+/* ── Cinematic pass: deeper glass, luminous edges and restrained motion ── */
+header{height:74px;padding-inline:clamp(14px,2.4vw,34px);background:linear-gradient(105deg,rgba(5,17,31,.92),rgba(8,25,43,.72) 48%,rgba(8,13,31,.92));border-bottom:1px solid rgba(93,222,255,.34);box-shadow:0 14px 48px rgba(0,0,0,.38),inset 0 -1px rgba(195,248,255,.10)}
+.logo{font-size:21px;letter-spacing:6px;text-shadow:0 0 10px rgba(66,220,255,.42),0 0 34px rgba(66,220,255,.22)}
+.workspace{gap:20px;padding:clamp(12px,2vw,24px);perspective:1600px}
+.chat-shell,.side-shell{border-radius:18px;border-color:rgba(104,220,255,.30);box-shadow:0 28px 90px rgba(0,0,0,.48),inset 0 1px rgba(224,250,255,.13),inset 0 0 48px rgba(54,180,230,.055)}
+.chat-shell{transform:translateZ(8px)}
+.side-shell{background:linear-gradient(155deg,rgba(16,42,65,.78),rgba(5,14,28,.84));box-shadow:0 28px 75px rgba(0,0,0,.48),inset 0 1px rgba(225,250,255,.14),inset 0 0 54px rgba(64,193,240,.07)}
+.chat-head{height:58px;background:linear-gradient(90deg,rgba(20,66,91,.66),rgba(11,27,47,.45));}
+.section-kicker,.side-title{color:#8ceeff;text-shadow:0 0 16px rgba(66,220,255,.35);letter-spacing:2.8px}
+main#feed{background-size:28px 28px;background-image:linear-gradient(rgba(88,196,235,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(88,196,235,.035) 1px,transparent 1px),radial-gradient(ellipse at 50% 0,rgba(36,149,198,.10),transparent 58%)}
+main#feed:before{content:"";position:sticky;top:0;left:0;right:0;height:1px;flex:none;background:linear-gradient(90deg,transparent,rgba(93,232,255,.42),transparent);box-shadow:0 0 18px rgba(66,220,255,.25);pointer-events:none}
+.core-orb{width:210px;height:210px;margin:8px auto 2px;border-color:rgba(128,237,255,.48);box-shadow:inset 0 0 54px rgba(66,220,255,.19),0 0 45px rgba(66,220,255,.20),0 0 115px rgba(66,132,255,.12),0 0 0 12px rgba(66,220,255,.025)}
+.core-orb:before{inset:7px;border-width:2px;border-top-color:rgba(230,253,255,.88);filter:drop-shadow(0 0 8px rgba(66,220,255,.62))}
+.core-orb:after{inset:23px;border-width:1px;box-shadow:0 0 18px rgba(156,123,255,.16)}
+.core-mark{width:94px;height:94px;font-size:39px;background:radial-gradient(circle at 34% 25%,rgba(244,255,255,.38),rgba(48,184,226,.20) 28%,rgba(3,16,32,.92) 72%);box-shadow:inset 0 0 28px rgba(99,225,255,.35),0 0 38px rgba(66,220,255,.48),0 0 0 10px rgba(66,220,255,.045)}
+.status-card{border-radius:12px;padding:13px 14px;background:linear-gradient(130deg,rgba(24,57,82,.58),rgba(7,20,37,.66));border-color:rgba(105,211,245,.25);box-shadow:inset 0 1px rgba(225,250,255,.09),0 12px 26px rgba(0,0,0,.18)}
+.status-label{letter-spacing:2px}
+.status-value{font-size:14px;text-shadow:0 0 12px rgba(66,220,255,.10)}
+footer{padding:15px clamp(12px,2vw,24px) calc(15px + env(safe-area-inset-bottom));background:linear-gradient(90deg,rgba(3,10,20,.96),rgba(7,20,35,.91),rgba(3,10,20,.96));border-top-color:rgba(91,213,255,.28)}
+#inp{min-height:48px;border-radius:12px;border-color:rgba(89,207,246,.34);background:linear-gradient(120deg,rgba(13,35,56,.88),rgba(7,19,34,.88));box-shadow:inset 0 1px rgba(225,250,255,.07),0 8px 28px rgba(0,0,0,.18)}
+.btn-send{min-width:112px;border-radius:11px;background:linear-gradient(120deg,#8bf1ff,#45b6ff 55%,#6a91ff);box-shadow:0 8px 28px rgba(66,180,255,.28),inset 0 1px rgba(255,255,255,.62)}
+.btn-attach,#mic-btn{min-width:46px;min-height:46px;border-radius:11px;border-color:rgba(104,211,246,.24)}
+.pill,.enc-badge,.url,.micro-chip{border-color:rgba(102,218,255,.25);background:linear-gradient(135deg,rgba(17,46,68,.75),rgba(7,20,35,.72));box-shadow:inset 0 1px rgba(220,249,255,.07)}
+@media(max-width:760px){header{height:62px}.workspace{gap:10px}.core-orb{width:164px;height:164px}.core-mark{width:74px;height:74px;font-size:31px}footer{padding:10px 9px calc(10px + env(safe-area-inset-bottom))}#inp{min-height:42px}.btn-send{min-width:0}}
+@media(prefers-reduced-motion:reduce){.core-orb,.core-orb:before,.core-orb:after{animation:none!important}}
+
 </style>
 </head>
 <body>
