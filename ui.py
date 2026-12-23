@@ -5340,7 +5340,7 @@ class MainWindow(QMainWindow):
         self._customize_overlay: CustomizeOverlay | None = None
 
         central = QWidget()
-        central.setStyleSheet(f"background: {C.BG};")
+        central.setStyleSheet(f"""background: qradialgradient(cx:0.50,cy:0.38,radius:1.15,fx:0.50,fy:0.38,stop:0 #102b43,stop:0.48 {C.BG},stop:1 #02050c);""")
         self.setCentralWidget(central)
 
         root = QVBoxLayout(central)
@@ -5573,8 +5573,8 @@ class MainWindow(QMainWindow):
         self._center_split = QSplitter(Qt.Orientation.Vertical)
         self._center_split.setStyleSheet(f"""
             QSplitter::handle {{
-                background: {C.BORDER};
-                height: 4px;
+                background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {C.BG},stop:0.5 {C.PRI_DIM},stop:1 {C.BG});
+                height: 5px;
             }}
             QSplitter::handle:hover {{
                 background: {C.PRI_DIM};
@@ -6465,8 +6465,8 @@ class MainWindow(QMainWindow):
 
     def _build_header(self) -> QWidget:
         w = QWidget()
-        w.setFixedHeight(62)
-        w.setStyleSheet(f"background: {C.DARK}; border-bottom: 1px solid {C.BORDER_B};")
+        w.setFixedHeight(74)
+        w.setStyleSheet(f"""background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #0c2034,stop:0.48 {C.DARK},stop:1 #07101e); border-bottom: 1px solid {C.BORDER_B};""")
         lay = QHBoxLayout(w)
         lay.setContentsMargins(16, 0, 16, 0)
 
@@ -6534,16 +6534,16 @@ class MainWindow(QMainWindow):
         lay.addSpacing(4)
         lay.addWidget(self._ctrl_btn)
         self._ultra_btn = QPushButton("◈")
-        self._ultra_btn.setFixedSize(30, 26)
+        self._ultra_btn.setFixedSize(38, 32)
         self._ultra_btn.setFont(QFont("Courier New", 12, QFont.Weight.Bold))
         self._ultra_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._ultra_btn.setToolTip("JARVIS ULTRA — cinematic gesture command center (Ctrl+Shift+J)")
         self._ultra_btn.setStyleSheet(f"""
             QPushButton {{
-                color: {C.PRI}; background: {C.PRI_GHO};
-                border: 1px solid {C.PRI_DIM}; border-radius: 4px;
+                color: {C.WHITE}; background: qradialgradient(cx:0.5,cy:0.35,radius:1,stop:0 #174a68,stop:1 #071827);
+                border: 1px solid {C.PRI}; border-radius: 7px;
             }}
-            QPushButton:hover {{ color: {C.WHITE}; border-color: {C.PRI}; }}
+            QPushButton:hover {{ color: {C.WHITE}; border-color: {C.WHITE}; background: qradialgradient(cx:0.5,cy:0.35,radius:1,stop:0 #216b8c,stop:1 #0a2438); }}
         """)
         self._ultra_btn.clicked.connect(self._toggle_ultra_hud)
         lay.addSpacing(4)
@@ -6554,7 +6554,7 @@ class MainWindow(QMainWindow):
         _disp = self._assistant_name.upper()
         self._title_lbl = QLabel(_disp)
         self._title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._title_lbl.setFont(QFont("Segoe UI", 18, QFont.Weight.Bold))
+        self._title_lbl.setFont(QFont("Segoe UI", 20, QFont.Weight.Bold))
         self._title_lbl.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         mid.addWidget(self._title_lbl)
         _sub_text = ("A Friendly Assistant"
@@ -6621,8 +6621,8 @@ class MainWindow(QMainWindow):
 
     def _build_left_panel(self) -> QWidget:
         w = QWidget()
-        w.setFixedWidth(_LEFT_W)
-        w.setStyleSheet(f"background: {C.DARK}; border-right: 1px solid {C.BORDER};")
+        w.setFixedWidth(194)
+        w.setStyleSheet(f"""background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #081525,stop:1 #050c18); border-right: 1px solid {C.BORDER_B};""")
         lay = QVBoxLayout(w)
         lay.setContentsMargins(8, 10, 8, 10)
         lay.setSpacing(6)
@@ -6648,7 +6648,7 @@ class MainWindow(QMainWindow):
 
         info_panel = QWidget()
         info_panel.setStyleSheet(
-            f"background: {C.PANEL2}; border: 1px solid {C.BORDER}; border-radius: 4px;"
+            f"background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #17334b,stop:1 #091827); border: 1px solid {C.BORDER_B}; border-radius: 8px;"
         )
         ip_lay = QVBoxLayout(info_panel)
         ip_lay.setContentsMargins(6, 5, 6, 5)
@@ -6692,8 +6692,8 @@ class MainWindow(QMainWindow):
         return w
     def _build_right_panel(self) -> QWidget:
         w = QWidget()
-        w.setFixedWidth(_RIGHT_W)
-        w.setStyleSheet(f"background: {C.DARK}; border-left: 1px solid {C.BORDER};")
+        w.setFixedWidth(374)
+        w.setStyleSheet(f"""background: qlineargradient(x1:1,y1:0,x2:0,y2:1,stop:0 #0b1b2d,stop:1 #050b16); border-left: 1px solid {C.BORDER_B};""")
         lay = QVBoxLayout(w)
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(6)
