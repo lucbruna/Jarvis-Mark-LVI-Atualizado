@@ -29,7 +29,7 @@ def test_canvas_uses_a_real_qt_paint_event_override():
     methods = {n.name for n in classes["_HudCanvas"].body if isinstance(n, ast.FunctionDef)}
     assert {"__init__", "paintEvent"} <= methods
     source = MODULE.read_text(encoding="utf-8")
-    assert "_HudCanvas(self._paint_canvas, self)" in source
+    assert "_HudCanvas(self._paint_canvas, self, self._on_canvas_click)" in source
     assert "self._canvas.paintEvent = self._paint_canvas" not in source
 
 
@@ -230,3 +230,14 @@ def test_browser_panel_has_embedded_engine_or_safe_default_browser_fallback():
     assert "QWebEngineView" in source
     assert "QDesktopServices.openUrl(url)" in source
     assert "Windows could not open the default browser" in source
+
+
+def test_ultra_hud_uses_layered_holographic_3d_visual_language():
+    source = MODULE.read_text(encoding="utf-8")
+    assert "QLinearGradient" in source
+    assert "Perspective floor grid" in source
+    assert "Floating concentric rings" in source
+    assert "Main spherical shell" in source
+    assert "Glassmorphism information panels" in source
+    assert "self._tile_rects" in source
+
