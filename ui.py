@@ -2577,6 +2577,373 @@ class AudioDeviceOverlay(_HudOverlay):
             self.picked.emit()
 
 
+class ResidentialVisionOverlay(_HudOverlay):
+    """Painel de Visão e Segurança Residencial (câmeras Wi-Fi/IP/ONVIF da LAN).
+
+    Opt-in: nada é conectado até o usuário cadastrar uma câmera e testar ou
+    iniciar a vigilância. A prévia e os testes rodam em thread de trabalho e
+    devolvem resultados por sinal Qt — nunca bloqueiam o thread da interface.
+    Nenhuma senha aparece neste painel nem nos logs.
+    """
+
+    event_announced = pyqtSignal(str)   # frase curta para voz / HUD
+    _status = pyqtSignal(str)
+    _fill_host = pyqtSignal(str)
+    _preview = pyqtSignal(object, str)  # (QImage ou None, mensagem)
+    _OW = 640
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        from core import residential_vision as rv
+        self._rv = rv
+        self._selected_id = ""
+        self._cap = None
+        self._cap_id = ""
+        self._preview_on = False
+
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"""
+            ResidentialVisionOverlay {{
+                background: rgba(0, 6, 10, 248);
+                border: 1px solid {C.BORDER_B};
+                border-radius: 6px;
+            }}
+        """)
+        self.setFixedWidth(self._OW)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(6)
+
+        hdr = QLabel("📷  VISÃO E SEGURANÇA RESIDENCIAL")
+        hdr.setFont(QFont("Courier New", 11, QFont.Weight.Bold))
+        hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        lay.addWidget(hdr)
+
+        self._status_lbl = QLabel()
+        self._status_lbl.setFont(QFont("Courier New", 8))
+        self._status_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        lay.addWidget(self._status_lbl)
+
+        sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
+        sep.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
+        lay.addWidget(sep)
+
+        # Coluna esquerda: lista + formulário; direita: prévia + eventos.
+        cols = QHBoxLayout()
+        cols.setSpacing(12)
+        left = QVBoxLayout()
+        right = QVBoxLayout()
+
+        self._list = QListWidget()
+        self._list.setFixedHeight(110)
+        self._list.setFont(QFont("Courier New", 8))
+        self._list.setStyleSheet(
+            f"QListWidget {{ background: #000d12; color: {C.TEXT}; "
+            f"border: 1px solid {C.BORDER}; border-radius: 3px; }}"
+            f"QListWidget::item:selected {{ background: {C.PRI_GHO}; }}")
+        self._list.currentItemChanged.connect(self._on_pick)
+        left.addWidget(QLabel("CÂMERAS CADASTRADAS"))
+        left.addWidget(self._list)
+
+        form = QHBoxLayout()
+        self._name = QLineEdit(); self._name.setPlaceholderText("Apelido (Portão)")
+        self._kind = QComboBox(); self._kind.addItems(["ip", "rtsp", "onvif"])
+        self._host = QLineEdit(); self._host.setPlaceholderText("IP ou URL RTSP")
+        self._port = QLineEdit(); self._port.setPlaceholderText("Porta")
+        self._port.setFixedWidth(58)
+        for w in (self._name, self._kind, self._host, self._port):
+            w.setFixedHeight(26)
+            w.setFont(QFont("Courier New", 8))
+        form.addWidget(self._name); form.addWidget(self._kind)
+        form.addWidget(self._host, 1); form.addWidget(self._port)
+        left.addLayout(form)
+
+        cred = QHBoxLayout()
+        self._user = QLineEdit(); self._user.setPlaceholderText("Usuário")
+        self._pwd = QLineEdit(); self._pwd.setPlaceholderText("Senha (cifrada)")
+        self._pwd.setEchoMode(QLineEdit.EchoMode.Password)
+        for w in (self._user, self._pwd):
+            w.setFixedHeight(26)
+            w.setFont(QFont("Courier New", 8))
+        cred.addWidget(self._user); cred.addWidget(self._pwd)
+        left.addLayout(cred)
+
+        def _btn(label: str, slot, width: int = 0):
+            b = QPushButton(label)
+            b.setFixedHeight(25)
+            b.setFont(QFont("Courier New", 7))
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setStyleSheet(_BTN_STYLE_DIM)
+            b.clicked.connect(slot)
+            if width:
+                b.setFixedWidth(width)
+            return b
+
+        row1 = QHBoxLayout()
+        row1.addWidget(_btn("ADICIONAR", self._add))
+        row1.addWidget(_btn("TESTAR", self._test))
+        row1.addWidget(_btn("SNAPSHOT", self._snapshot))
+        row1.addWidget(_btn("REMOVER", self._remove))
+        left.addLayout(row1)
+
+        row2 = QHBoxLayout()
+        row2.addWidget(_btn("DESCOBRIR ONVIF", self._discover))
+        self._watch_btn = _btn("INICIAR VIGILÂNCIA", self._toggle_watch)
+        row2.addWidget(self._watch_btn)
+        left.addLayout(row2)
+        cols.addLayout(left, 3)
+
+        cap_lbl = QLabel("PRÉVIA AO VIVO")
+        cap_lbl.setFont(QFont("Courier New", 8))
+        cap_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        right.addWidget(cap_lbl)
+        self._preview_lbl = QLabel("Sem imagem")
+        self._preview_lbl.setFixedSize(240, 150)
+        self._preview_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._preview_lbl.setStyleSheet(
+            f"background: #000a0e; color: {C.TEXT_DIM}; "
+            f"border: 1px solid {C.BORDER}; font: 8pt 'Courier New';")
+        right.addWidget(self._preview_lbl)
+
+        self._prev_btn = _btn("PRÉVIA: OFF", self._toggle_preview)
+        right.addWidget(self._prev_btn)
+        ev_lbl = QLabel("EVENTOS RECENTES")
+        ev_lbl.setFont(QFont("Courier New", 8))
+        ev_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        right.addWidget(ev_lbl)
+        self._events = QTextEdit()
+        self._events.setReadOnly(True)
+        self._events.setFixedHeight(110)
+        self._events.setFont(QFont("Courier New", 7))
+        self._events.setStyleSheet(
+            f"background: #000d12; color: {C.TEXT}; border: 1px solid {C.BORDER};")
+        right.addWidget(self._events)
+        cols.addLayout(right, 2)
+        lay.addLayout(cols)
+
+        self._status.connect(self._set_status)
+        self._fill_host.connect(self._on_fill_host)
+        self._preview.connect(self._show_preview)
+        self._timer = QTimer(self)
+        self._timer.setInterval(700)
+        self._timer.timeout.connect(self._grab_preview)
+        self._refresh()
+
+    def _set_status(self, text: str) -> None:
+        self._status_lbl.setText(rv_safe(text))
+
+    def _refresh(self) -> None:
+        from core import residential_vision as rv
+        cams = rv.public_cameras()
+        self._list.clear()
+        for c in cams:
+            item = QListWidgetItem(
+                f"{c.get('name', '?')}  [{c['id']}]  {c['kind']} {c['host']}"
+                f"{'  ●' if c.get('enabled') else ''}")
+            item.setData(Qt.ItemDataRole.UserRole, c["id"])
+            self._list.addItem(item)
+        mon = getattr(rv.ResidentialMonitor, "_ui_instance", None)
+        watch = bool(mon and mon.running)
+        self._watch_btn.setText("PARAR VIGILÂNCIA" if watch else "INICIAR VIGILÂNCIA")
+        self._status_lbl.setText(
+            f"{len(cams)} câmera(s) · vigilância "
+            f"{'ATIVA' if watch else 'DESLIGADA'} · {rv.hardware_info()['backend']} · LAN apenas"
+        )
+        events = rv.load_events(limit=12)
+        self._events.setPlainText("\n".join(
+            f"{e.get('time', '?')} {e.get('camera_name', '?')}: {e.get('kind')}"
+            for e in events) or "Nenhum evento registrado.")
+
+    def _on_pick(self, item, _prev=None):
+        if item is None:
+            return
+        cid = item.data(Qt.ItemDataRole.UserRole)
+        self._selected_id = str(cid or "")
+        cam = next((c for c in self._rv.public_cameras()
+                    if c["id"] == self._selected_id), None)
+        if cam:
+            self._name.setText(cam.get("name", ""))
+            idx = self._kind.findText(cam.get("kind", "ip"))
+            self._kind.setCurrentIndex(max(0, idx))
+            self._host.setText(cam.get("url") or cam.get("host", ""))
+            self._port.setText(str(cam.get("port", "")))
+            self._user.setText(cam.get("username", ""))
+            self._pwd.clear()
+
+    def _selected_camera(self, include_secrets: bool = False):
+        cid = self._selected_id
+        cams = self._rv.load_cameras(include_secrets=include_secrets)
+        return next((c for c in cams if c["id"] == cid), None)
+
+    def _run_bg(self, fn):
+        import threading
+        def _worker():
+            try:
+                text = fn()
+            except Exception as e:
+                text = rv_safe(str(e))
+            self._status.emit(text)
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _add(self):
+        from core import residential_vision as rv
+        name = self._name.text()
+        kind = self._kind.currentText()
+        host = self._host.text()
+        port = self._port.text() or None
+        user = self._user.text()
+        password = self._pwd.text()
+        self._pwd.clear()
+        def _work():
+            cam = rv.add_camera(
+                name=name, kind=kind, host=None, url=host, port=port,
+                username=user, password=password,
+            )
+            return f"Câmera '{cam['name']}' cadastrada (id {cam['id']}). Senha cifrada."
+        self._run_bg(_work)
+        QTimer.singleShot(250, self._refresh)
+
+    def _remove(self):
+        cam = self._selected_camera()
+        if cam and self._rv.remove_camera(cam["id"]):
+            self._set_status(f"Câmera '{cam['name']}' removida.")
+            self._refresh()
+
+    def _test(self):
+        cam = self._selected_camera(include_secrets=True)
+        if not cam:
+            self._set_status("Selecione uma câmera.")
+            return
+        def _work():
+            res = self._rv.test_camera(cam)
+            if res["ok"]:
+                return f"OK: {res['width']}x{res['height']} · {res['latency_ms']} ms · {res['backend']}"
+            return "Falha: " + rv_safe(res["error"])
+        self._run_bg(_work)
+
+    def _snapshot(self):
+        cam = self._selected_camera(include_secrets=True)
+        if not cam:
+            self._set_status("Selecione uma câmera.")
+            return
+        def _work():
+            data, res = self._rv.capture_snapshot(cam)
+            if data:
+                return f"Snapshot salvo: {res['path']}"
+            return "Falha: " + rv_safe(res["error"])
+        self._run_bg(_work)
+
+    def _on_fill_host(self, url: str):
+        self._host.setText(url)
+        self._kind.setCurrentIndex(2)
+
+    def _discover(self):
+        def _work():
+            found = self._rv.discover_onvif(timeout=2.0)
+            if not found:
+                return "Nenhuma câmera ONVIF encontrada na LAN."
+            self._fill_host.emit(found[0]["onvif_url"])
+            return f"{len(found)} câmera(s) ONVIF descoberta(s); primeira preenchida."
+        self._run_bg(_work)
+
+    def _toggle_watch(self):
+        from core import residential_vision as rv
+        mon = getattr(rv.ResidentialMonitor, "_ui_instance", None)
+        if mon and mon.running:
+            mon.stop()
+            self._set_status("Vigilância desligada.")
+        else:
+            cams = rv.public_cameras()
+            if not cams:
+                self._set_status("Cadastre uma câmera antes de iniciar.")
+                return
+            full = rv.load_cameras(include_secrets=True)
+            for cam in full:
+                cam["enabled"] = True
+            rv.save_cameras(full)
+            if mon is None:
+                mon = rv.ResidentialMonitor(on_event=self._on_event, interval=1.5)
+                rv.ResidentialMonitor._ui_instance = mon
+            mon.start()
+            self._set_status("Vigilância residencial ativa (detecção em CPU).")
+        self._refresh()
+
+    def _on_event(self, event: dict):
+        msg = (f"ALERTA: {event.get('camera_name', 'Câmera')} — "
+               f"{event.get('kind', 'evento')}.")
+        self.event_announced.emit(msg)
+
+    def _toggle_preview(self):
+        self._preview_on = not self._preview_on
+        self._prev_btn.setText("PRÉVIA: ON" if self._preview_on else "PRÉVIA: OFF")
+        if self._preview_on:
+            self._timer.start()
+        else:
+            self._timer.stop()
+            self._release_cap()
+            self._preview_lbl.setText("Sem imagem")
+
+    def _release_cap(self):
+        if self._cap is not None:
+            try:
+                self._cap.release()
+            except Exception:
+                pass
+        self._cap = None
+        self._cap_id = ""
+
+    def _grab_preview(self):
+        if not self._preview_on or not self.isVisible():
+            return
+        cam = self._selected_camera(include_secrets=True)
+        if not cam:
+            return
+        import cv2
+        try:
+            if self._cap_id != cam["id"]:
+                self._release_cap()
+                self._cap = self._rv._open_capture(self._rv.camera_url(cam))
+                self._cap_id = cam["id"]
+            if self._cap is None or not self._cap.isOpened():
+                self._preview.emit(None, "Câmera offline")
+                return
+            ok, frame = self._cap.read()
+            if not ok or frame is None:
+                self._preview.emit(None, "Sem imagem")
+                return
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            h, w = rgb.shape[:2]
+            from PyQt6.QtGui import QImage
+            img = QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy()
+            self._preview.emit(img, "")
+        except Exception as e:
+            self._preview.emit(None, rv_safe(str(e)))
+
+    def _show_preview(self, img, err: str):
+        if img is not None:
+            self._preview_lbl.setPixmap(
+                QPixmap.fromImage(img).scaled(
+                    self._preview_lbl.size(), Qt.AspectRatioMode.KeepAspectRatio))
+        elif err:
+            self._preview_lbl.setText(err[:40])
+
+    def hideEvent(self, e):
+        self._timer.stop()
+        self._preview_on = False
+        self._release_cap()
+        super().hideEvent(e)
+
+
+def rv_safe(text: str) -> str:
+    """Redação de credenciais para qualquer texto exibido no painel."""
+    try:
+        from core.residential_vision import redact
+        return redact(str(text or ""))
+    except Exception:
+        return str(text or "")
+
+
 class MemoryOverlay(_HudOverlay):
     """Everything JARVIS has stored about you, and when it learned it.
 
@@ -5001,6 +5368,10 @@ class MainWindow(QMainWindow):
         sc_ultra = QShortcut(QKeySequence("Ctrl+Shift+J"), self)
         sc_ultra.activated.connect(self._toggle_ultra_hud)
 
+        # Opt-in security-camera panel: no camera/network access until opened.
+        sc_security = QShortcut(QKeySequence("Ctrl+Shift+C"), self)
+        sc_security.activated.connect(self._open_residential_vision)
+
     def _dispatch_ultra_command(self, command: str) -> None:
         """Send HUD requests through the existing, thread-safe assistant bridge.
 
@@ -6098,6 +6469,14 @@ class MainWindow(QMainWindow):
         prov_btn.setStyleSheet(_BTN_STYLE_DIM)
         prov_btn.clicked.connect(self._open_providers)
         lay.addWidget(prov_btn)
+
+        sec_btn = QPushButton("📷  HOME SECURITY")
+        sec_btn.setFixedHeight(26)
+        sec_btn.setFont(QFont("Courier New", 7))
+        sec_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        sec_btn.setStyleSheet(_BTN_STYLE_DIM)
+        sec_btn.clicked.connect(self._open_residential_vision)
+        lay.addWidget(sec_btn)
 
         w.adjustSize()
         return w
@@ -7287,6 +7666,28 @@ class MainWindow(QMainWindow):
         ov = MemoryOverlay(parent=self.centralWidget())
         self._centre_overlay(ov)
         self._memory_overlay = ov
+
+    # ── Residential vision / security cameras ────────────────────────────────
+
+    def _open_residential_vision(self):
+        """Open the LAN-only camera panel; imported lazily on first click."""
+        try:
+            ov = ResidentialVisionOverlay(parent=self.centralWidget())
+        except Exception as e:
+            self._log.append_log(f"ERR: Home security panel unavailable — {rv_safe(str(e))}")
+            return
+        ov.event_announced.connect(self._on_security_event)
+        self._centre_overlay(ov)
+        self._residential_overlay = ov
+
+    def _on_security_event(self, message: str):
+        self._log.append_log(f"SEC: {rv_safe(message)}")
+        cb = getattr(self, "on_security_event", None)
+        if cb:
+            try:
+                cb(rv_safe(message))
+            except Exception:
+                pass
 
     # ── Irreversible-action confirmation ─────────────────────────────────────
 

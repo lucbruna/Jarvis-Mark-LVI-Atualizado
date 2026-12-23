@@ -702,6 +702,8 @@ class JarvisLive:
         self.ui.get_plugins = self._plugin_registry.list_for_ui
         self.ui.get_plugin_settings = self._plugin_registry.settings_schemas  # for the settings tab
         self.ui.request_say = self.plugin_say   # plugins: mid-task speech channel
+        # Residential security events reach both the HUD and the spoken channel.
+        self.ui.on_security_event = self._on_security_event
 
         # Hot-reload: watch actions/ and plugins/ for changes and rediscover.
         try:
@@ -846,6 +848,24 @@ class JarvisLive:
         # what they are waiting to see.
         return wake_install(logger=lambda m: print(f"[Wake] {m}"),
                             notify=lambda m: self.ui.write_log(f"SYS: {m}"))
+
+    def _on_security_event(self, message: str) -> None:
+        """Announce a residential-camera event through voice + HUD."""
+        try:
+            from memory.config_manager import get_plugin_config
+            cfg = get_plugin_config("residential_vision") or {}
+            if str(cfg.get("announce_events", True)).strip().lower() in ("0", "false", "no", "off"):
+                return
+        except Exception:
+            pass
+        try:
+            self.ui.write_log(f"SEC: {message}")
+        except Exception:
+            pass
+        self.plugin_say(
+            f"Alerta de segurança residencial. {message} "
+            "Informe o usuário de forma breve em português e não execute nenhuma ação."
+        )
 
     def plugin_say(self, instruction: str) -> None:
         """

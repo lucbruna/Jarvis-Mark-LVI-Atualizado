@@ -1,7 +1,7 @@
 # JARVIS — Mark LVI (Mark-LVI)
 
 > A voice-first desktop assistant with an ultra-realistic 3D holographic HUD,
-> face/gesture/voice control, webcam vision, 147 drop-in plugins, local/remote LLM
+> face/gesture/voice control, webcam & LAN security cameras, 148 drop-in plugins, local/remote LLM
 > providers, unrestricted autonomous execution, and a fixed GitHub Actions CI.
 
 ![Python](https://img.shields.io/badge/python-3.11-blue)
@@ -45,6 +45,13 @@
 - Destructive actions require on-screen confirmation unless **unrestricted mode**
   is explicitly enabled. See [docs/SUPREME_FEATURES.md](docs/SUPREME_FEATURES.md).
 
+### 📷 Visão e Segurança Residencial (LAN)
+- Cadastro de câmeras Wi-Fi/IP por IP, RTSP ou descoberta ONVIF; painel
+  **📷 HOME SECURITY** (`Ctrl+Shift+C`) com teste, prévia ao vivo, snapshots e
+  eventos de movimento/pessoas em CPU leve.
+- Opt-in, somente rede local, senhas cifradas em repouso e nunca expostas em
+  logs/UI/modelo. Guia: [docs/RESIDENTIAL_VISION.md](docs/RESIDENTIAL_VISION.md).
+
 ### 📁 Files & desktop
 - List, read, write, create, move, copy, rename, delete (to Recycle Bin), search, organize desktop.
 - Disk usage, file info, largest files.
@@ -85,7 +92,7 @@
 - TLS, QR pairing, remote keys.
 
 ### 🔌 Plugin system
-- 147 active drop-in plugins in `plugins/` (all load cleanly).
+- 148 active drop-in plugins in `plugins/` (all load cleanly).
 - Each plugin declares `PLUGIN` and `run()`; settings via `PLUGIN_SETTINGS`.
 - Generic `PluginSettingsOverlay` renders forms automatically.
 
@@ -173,7 +180,7 @@ save_plugin_config("slack_notify", {"webhook_url": "https://hooks.slack.com/..."
 core/        # permissions, confirm, sandbox, holo3d, face_engine,
              # gesture_engine, dictation, gemini, llm clients, updater, ...
 actions/     # built-in tools (file_controller, desktop, computer_control, ...)
-plugins/     # drop-in plugins (147 active)
+plugins/     # drop-in plugins (148 active)
 providers/   # STT/LLM/TTS providers + audio + schema
 memory/      # config_manager, memory_manager, cache
 dashboard/   # FastAPI remote dashboard
@@ -238,4 +245,4 @@ MIT — see [LICENSE](LICENSE).
 Based on [Mark-LVI](https://github.com/FatihMakes/Mark-LVI) / Mark-LVIII by
 FatihMakes, extended with an ultra-realistic 3D HUD, offline face access,
 hand-gesture and voice dictation control, webcam vision, Supreme Executor,
-unrestricted mode, 147 working plugins, and a repaired GitHub Actions pipeline.
+unrestricted mode, 148 working plugins, and a repaired GitHub Actions pipeline.
