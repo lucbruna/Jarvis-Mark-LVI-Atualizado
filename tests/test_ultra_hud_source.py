@@ -158,3 +158,13 @@ def test_toggle_does_not_drop_overlay_when_camera_close_is_deferred():
     assert "self._ultra_hud.close()" in close_branch
     assert "self._ultra_hud = None" not in close_branch
     assert "destroyed.connect(self._on_ultra_hud_destroyed)" in body
+
+
+def test_cinematic_hud_limits_software_render_rate():
+    source = MODULE.read_text(encoding="utf-8")
+    assert "self._timer.start(66)" in source
+    assert "if not self.isVisible() or self.isMinimized():" in source
+    animate_start = source.index("    def _animate(self):")
+    animate_end = source.index("    def _paint_canvas", animate_start)
+    animate_body = source[animate_start:animate_end]
+    assert animate_body.index("if not self.isVisible()") < animate_body.index("self._canvas.update()")
