@@ -680,7 +680,8 @@ class UltraHudOverlay(QWidget):
             size = 1 + (i % 3 == 0)
             p.drawEllipse(sx, sy, size, size)
 
-        # Perspective floor grid converging at the reactor horizon.
+        # Perspective floor grid converging at the reactor horizon. The slow
+        # phase drift creates parallax without expensive 3D dependencies.
         horizon = h * .60
         p.save()
         p.setClipRect(0, int(horizon), w, h)
@@ -692,12 +693,22 @@ class UltraHudOverlay(QWidget):
         for i in range(-12, 13):
             bottom_x = w*.5 + i*w*.105
             p.drawLine(int(w*.5), int(horizon), int(bottom_x), h)
-        for j in range(1, 10):
-            t = (j / 9) ** 1.8
+        grid_phase = (self._pulse * 13.0) % 1.0
+        for j in range(1, 11):
+            t = ((j / 10 + grid_phase * .075) % 1.0) ** 1.8
             yy = horizon + (h-horizon)*t
-            p.setPen(QPen(QColor(31, 178, 220, int(12 + t*32)), 1))
+            p.setPen(QPen(QColor(31, 178, 220, int(10 + t*34)), 1))
             p.drawLine(0, int(yy), w, int(yy))
         p.restore()
+
+        # Moving data particles and fine scan traces give the bridge depth.
+        p.setPen(Qt.PenStyle.NoPen)
+        for i in range(30):
+            px = (i * 173 + int(self._pulse * (18 + i % 5) * 8)) % max(1, w)
+            py = (i * 97 + int(self._pulse * (10 + i % 7) * 5)) % max(1, int(h * .62))
+            alpha = 28 + int(34 * (0.5 + 0.5 * math.sin(self._pulse + i)))
+            p.setBrush(QColor(91, 226, 255, alpha))
+            p.drawEllipse(px, py, 2 if i % 4 else 3, 2 if i % 4 else 3)
 
         # Header and status chips.
         p.setPen(QColor("#80efff"))
@@ -756,6 +767,19 @@ class UltraHudOverlay(QWidget):
         p.setBrush(inner)
         p.drawEllipse(int(cx-radius*.48), int(cy-radius*.48), int(radius*.96), int(radius*.96))
 
+        # Fine energy meridians across the spherical shell.
+        p.save()
+        p.translate(cx, cy)
+        p.rotate(math.degrees(self._pulse * .34))
+        for i in range(8):
+            p.save()
+            p.rotate(i * 45)
+            p.setPen(QPen(QColor(106, 241, 255, 48 + (i % 2) * 22), 1))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawArc(int(-radius*.55), int(-radius*.78), int(radius*1.1), int(radius*1.56), 0, 180*16)
+            p.restore()
+        p.restore()
+
         # Rotating segmented orbital ring and luminous nodes.
         p.save()
         p.translate(cx, cy)
@@ -772,6 +796,19 @@ class UltraHudOverlay(QWidget):
             p.drawEllipse(int(rr*1.08)-3, -3, 6, 6)
             p.restore()
         p.restore()
+
+        # Bright specular sweep and a subtle energy pulse at the heart.
+        highlight = QRadialGradient(cx-radius*.34, cy-radius*.42, radius*.48)
+        highlight.setColorAt(0, QColor(238, 255, 255, 105))
+        highlight.setColorAt(.34, QColor(115, 245, 255, 35))
+        highlight.setColorAt(1, QColor(115, 245, 255, 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(highlight)
+        p.drawEllipse(int(cx-radius*.70), int(cy-radius*.70), int(radius*1.4), int(radius*1.4))
+        pulse_r = radius * (.18 + .025 * (1 + math.sin(self._pulse * 2.2)))
+        p.setPen(QPen(QColor(185, 255, 255, 150), 1))
+        p.setBrush(QColor(72, 230, 255, 28))
+        p.drawEllipse(int(cx-pulse_r), int(cy-pulse_r), int(pulse_r*2), int(pulse_r*2))
 
         # Reactor labels and slim telemetry rails.
         p.setPen(QColor("#bafaff"))
@@ -806,10 +843,12 @@ class UltraHudOverlay(QWidget):
         for i, (title, subtitle, action, number, accent) in enumerate(tiles):
             x = left + i*(panel_w+gap)
             self._tile_rects.append((x, panel_y, panel_w, panel_h))
-            # Drop shadow, glass body, upper bevel and luminous edge.
+            # Multi-layer extrusion, glass body and a crisp specular bevel.
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(0, 0, 0, 105))
-            p.drawRoundedRect(x+5, panel_y+8, panel_w, panel_h, 18, 18)
+            p.setBrush(QColor(0, 0, 0, 125))
+            p.drawRoundedRect(x+7, panel_y+10, panel_w, panel_h, 18, 18)
+            p.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 24))
+            p.drawRoundedRect(x+3, panel_y+4, panel_w, panel_h, 18, 18)
             glass = QLinearGradient(x, panel_y, x+panel_w, panel_y+panel_h)
             glass.setColorAt(0, QColor(14, 42, 69, 238))
             glass.setColorAt(.48, QColor(7, 26, 48, 224))
@@ -822,18 +861,34 @@ class UltraHudOverlay(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 22))
             p.drawEllipse(x+panel_w-76, panel_y+12, 58, 58)
-            p.setPen(QColor(accent.red(), accent.green(), accent.blue(), 230))
+            # Floating luminous emblem, typography hierarchy and live activity rail.
+            emblem_x, emblem_y = x+panel_w-48, panel_y+43
+            p.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 115), 1))
+            p.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 18))
+            p.drawEllipse(emblem_x-24, emblem_y-24, 48, 48)
+            p.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 205), 1.5))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(emblem_x-17, emblem_y-17, 34, 34)
+            p.drawArc(emblem_x-17, emblem_y-17, 34, 34, int(self._pulse*180*16), 235*16)
+            p.setPen(QColor(accent.red(), accent.green(), accent.blue(), 235))
             p.setFont(QFont("Consolas", max(9, int(h*.018)), QFont.Weight.Bold))
             p.drawText(x+20, panel_y+37, title)
-            p.setPen(QColor("#8cb9cb"))
+            p.setPen(QColor("#9ac7d8"))
             p.setFont(QFont("Consolas", max(7, int(h*.010))))
             p.drawText(x+20, panel_y+59, subtitle)
             p.setPen(QColor("#e2fbff"))
             p.setFont(QFont("Consolas", max(8, int(h*.012)), QFont.Weight.Bold))
             p.drawText(x+20, panel_y+panel_h-24, "↗  " + action)
-            p.setPen(QColor(accent.red(), accent.green(), accent.blue(), 120))
+            p.setPen(QColor(accent.red(), accent.green(), accent.blue(), 130))
             p.setFont(QFont("Consolas", max(14, int(h*.026)), QFont.Weight.Bold))
             p.drawText(x+panel_w-52, panel_y+panel_h-18, number)
+            rail_y = panel_y+panel_h-9
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 32))
+            p.drawRoundedRect(x+20, rail_y, max(10, panel_w-40), 2, 1, 1)
+            rail_w = max(10, int((panel_w-40) * (.48 + .12 * math.sin(self._pulse+i))))
+            p.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 205))
+            p.drawRoundedRect(x+20, rail_y, rail_w, 2, 1, 1)
 
         # Visible camera inset only after explicit user activation.
         if self._camera_image is not None:
