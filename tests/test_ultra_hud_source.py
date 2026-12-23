@@ -120,6 +120,8 @@ def test_overlay_defers_close_when_camera_worker_is_still_running():
     close_body = source[close_start:]
     assert "if not worker.stop():" in close_body
     assert "worker.finished.connect(self.close)" in close_body
+    assert "if not worker.isRunning():" in close_body
+    assert "QTimer.singleShot(0, self.close)" in close_body
     assert "event.ignore()" in close_body
     assert close_body.index("event.ignore()") < close_body.index("self._timer.stop()")
 
