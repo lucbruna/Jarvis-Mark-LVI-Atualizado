@@ -609,15 +609,12 @@ class UltraHudOverlay(QWidget):
         self._last_gesture = gesture
 
     def _activate_at(self, x, y):
-        # Gesture selection is restricted to the three visible, read-only/action-safe HUD tiles.
+        # Gesture selection uses the same live rectangles as the rendered glass panels.
         px, py = x * self._canvas.width(), y * self._canvas.height()
-        w, h = self._canvas.width(), self._canvas.height()
-        tile_y, tile_h = int(h * .70), int(h * .20)
-        tile_w = max(150, int(w * .25))
-        if py < tile_y or py > tile_y + tile_h:
-            return
-        for x, module in ((20, "system"), (int(w * .39), "reactor"), (int(w * .72), "browser")):
-            if x <= px <= x + tile_w:
+        modules = ("system", "reactor", "browser")
+        for rect, module in zip(getattr(self, "_tile_rects", ()), modules):
+            rx, ry, rw, rh = rect
+            if rx <= px <= rx + rw and ry <= py <= ry + rh:
                 self._open_module(module)
                 return
 
