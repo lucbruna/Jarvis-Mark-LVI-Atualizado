@@ -862,10 +862,15 @@ class DashboardServer:
             # Auth is handled client-side via sessionStorage bearer token.
             # Server-side header auth can't work here because browser navigations
             # don't send custom headers (location.href doesn't carry Authorization).
+            # Revalidate the UI document after every application restart/update.
             html = (self._app_html
                     .replace("__IP__", self._ip)
                     .replace("__PORT__", str(PORT)))
-            return HTMLResponse(html)
+            return HTMLResponse(html, headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            })
 
         @app.post("/login")
         async def login(req: Request):
