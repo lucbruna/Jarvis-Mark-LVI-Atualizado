@@ -58,8 +58,17 @@ def _resolve_folder(folder: str) -> Path:
     mapping = {"pictures": home / "Pictures", "desktop": home / "Desktop",
                "documents": home / "Documents", "downloads": home / "Downloads"}
     p = mapping.get((folder or "pictures").lower(), Path(folder).expanduser())
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+    try:
+        p.mkdir(parents=True, exist_ok=True)
+        if p.is_dir():
+            return p
+    except OSError:
+        pass
+    # A redirected known folder can refuse subfolder creation (WinError 2);
+    # fall back to a plain home subfolder instead of failing the creation.
+    fb = home / "JARVIS-midia"
+    fb.mkdir(parents=True, exist_ok=True)
+    return fb
 
 
 def _reveal(path: Path) -> None:

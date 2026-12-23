@@ -165,6 +165,7 @@ obsws-python      # obs_control (OBS Studio websocket)
 reportlab         # pdf_templates / report generators
 pywhatkit         # whatsapp_auto helpers
 pydub             # audio plugins (metadata/conversion; ffmpeg still external)
+lameenc           # text_to_mp3: MP3 encoding without an external ffmpeg
 mediapipe         # core/gesture_engine hand tracking (Tasks API on 1.x)
 #
 # Not installed by default (about 50 MB): the Push-up counter's body tracking.

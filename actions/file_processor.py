@@ -85,6 +85,23 @@ def _output_path(src: Path, suffix: str, new_ext: str = None) -> Path:
     name = f"{src.stem}_{suffix}{ext}"
     return src.parent / name
 
+
+def _run_ffmpeg(cmd: list, out: Path, timeout: int = 600) -> str:
+    """Run ffmpeg and VERIFY the output exists. '' on success, else the
+    human reason (last stderr line). The branches below used to ignore the
+    return code and report success for files ffmpeg never wrote — and
+    answer with only the basename, so the user could not find the file."""
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout)
+    except Exception as e:
+        return f"{type(e).__name__}: {e}"
+    if r.returncode != 0:
+        tail = (r.stderr or b"").decode("utf-8", "replace").strip().splitlines()
+        return tail[-1][:300] if tail else f"ffmpeg exit {r.returncode}"
+    if not out.exists() or out.stat().st_size == 0:
+        return "ffmpeg terminou sem criar o arquivo de saída"
+    return ""
+
 def _process_image(path: Path, action: str, params: dict, speak=None) -> str:
     try:
         from PIL import Image
@@ -622,14 +639,12 @@ def _process_video(path: Path, action: str, params: dict, speak=None) -> str:
         if not _ffmpeg_available():
             return "ffmpeg not found. Install ffmpeg to extract audio."
         out = _output_path(path, "audio", ".mp3")
-        try:
-            subprocess.run(
-                ["ffmpeg", "-i", str(path), "-q:a", "0", "-map", "a", str(out), "-y"],
-                capture_output=True, timeout=300
-            )
-            return f"Audio extracted. Saved: {out.name}"
-        except Exception as e:
-            return f"Extract audio failed: {e}"
+        err = _run_ffmpeg(
+            ["ffmpeg", "-i", str(path), "-q:a", "0", "-map", "a", str(out), "-y"],
+            out, timeout=300)
+        if err:
+            return f"Extract audio failed: {err}"
+        return f"Audio extracted. Saved: {out}"
 
     if action == "trim":
         start = params.get("start", "00:00:00")
@@ -637,60 +652,53 @@ def _process_video(path: Path, action: str, params: dict, speak=None) -> str:
         if not _ffmpeg_available():
             return "ffmpeg not found."
         out = _output_path(path, f"trim", path.suffix)
-        try:
-            cmd = ["ffmpeg", "-i", str(path), "-ss", str(start)]
-            if end:
-                cmd += ["-to", str(end)]
-            cmd += ["-c", "copy", str(out), "-y"]
-            subprocess.run(cmd, capture_output=True, timeout=600)
-            return f"Trimmed video saved: {out.name}"
-        except Exception as e:
-            return f"Trim failed: {e}"
+        cmd = ["ffmpeg", "-i", str(path), "-ss", str(start)]
+        if end:
+            cmd += ["-to", str(end)]
+        cmd += ["-c", "copy", str(out), "-y"]
+        err = _run_ffmpeg(cmd, out, timeout=600)
+        if err:
+            return f"Trim failed: {err}"
+        return f"Trimmed video saved: {out}"
 
     if action == "extract_frame":
         timestamp = params.get("timestamp", "00:00:01")
         if not _ffmpeg_available():
             return "ffmpeg not found."
         out = _output_path(path, f"frame_{timestamp.replace(':', '')}", ".jpg")
-        try:
-            subprocess.run(
-                ["ffmpeg", "-i", str(path), "-ss", timestamp,
-                 "-vframes", "1", str(out), "-y"],
-                capture_output=True, timeout=30
-            )
-            return f"Frame extracted at {timestamp}. Saved: {out.name}"
-        except Exception as e:
-            return f"Extract frame failed: {e}"
+        err = _run_ffmpeg(
+            ["ffmpeg", "-i", str(path), "-ss", timestamp,
+             "-vframes", "1", str(out), "-y"], out, timeout=30)
+        if err:
+            return f"Extract frame failed: {err}"
+        return f"Frame extracted at {timestamp}. Saved: {out}"
 
     if action == "compress":
         crf = int(params.get("quality", 28))  
         if not _ffmpeg_available():
             return "ffmpeg not found."
         out = _output_path(path, f"compressed_crf{crf}", ".mp4")
-        try:
-            subprocess.run(
-                ["ffmpeg", "-i", str(path),
-                 "-c:v", "libx264", "-crf", str(crf),
-                 "-preset", "medium", "-c:a", "copy",
-                 str(out), "-y"],
-                capture_output=True, timeout=1800
-            )
-            before = _file_size_str(path)
-            after  = _file_size_str(out)
-            return f"Compressed: {before} → {after}. Saved: {out.name}"
-        except Exception as e:
-            return f"Compress failed: {e}"
+        err = _run_ffmpeg(
+            ["ffmpeg", "-i", str(path),
+             "-c:v", "libx264", "-crf", str(crf),
+             "-preset", "medium", "-c:a", "copy",
+             str(out), "-y"], out, timeout=1800)
+        if err:
+            return f"Compress failed: {err}"
+        before = _file_size_str(path)
+        after  = _file_size_str(out)
+        return f"Compressed: {before} → {after}. Saved: {out}"
 
     if action == "transcribe":
         if not _ffmpeg_available():
             return "ffmpeg not found. Needed for video transcription."
         tmp_audio = Path(tempfile.mktemp(suffix=".mp3"))
         try:
-            subprocess.run(
+            err = _run_ffmpeg(
                 ["ffmpeg", "-i", str(path), "-q:a", "0", "-map", "a",
-                 str(tmp_audio), "-y"],
-                capture_output=True, timeout=300
-            )
+                 str(tmp_audio), "-y"], tmp_audio, timeout=300)
+            if err:
+                return f"Video transcription failed: {err}"
             result = _process_audio(tmp_audio, "transcribe", params, speak)
             return result
         except Exception as e:
@@ -704,14 +712,11 @@ def _process_video(path: Path, action: str, params: dict, speak=None) -> str:
         if not _ffmpeg_available():
             return "ffmpeg not found."
         out = _output_path(path, "converted", f".{fmt}")
-        try:
-            subprocess.run(
-                ["ffmpeg", "-i", str(path), str(out), "-y"],
-                capture_output=True, timeout=1800
-            )
-            return f"Converted to {fmt.upper()}. Saved: {out.name}"
-        except Exception as e:
-            return f"Convert failed: {e}"
+        err = _run_ffmpeg(
+            ["ffmpeg", "-i", str(path), str(out), "-y"], out, timeout=1800)
+        if err:
+            return f"Convert failed: {err}"
+        return f"Converted to {fmt.upper()}. Saved: {out}"
 
     return f"Unknown video action: '{action}'. Try: info, trim, extract_audio, extract_frame, compress, transcribe, convert"
 
