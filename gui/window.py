@@ -114,6 +114,7 @@ class MainWindow(QMainWindow):
     _globe_open_sig  = pyqtSignal(str)       # show the Earth view (Himawari-9)
     _globe_close_sig = pyqtSignal()          # hide the Earth view
     _globe_refresh_sig = pyqtSignal()        # pull a fresh satellite image
+    _perm_banner_sig = pyqtSignal(str, str)  # permission-denied banner (title, detail)
     _video_mute_sig  = pyqtSignal(bool)
     _video_seek_sig  = pyqtSignal(float, bool)          # seconds, relative
     _video_pause_sig = pyqtSignal(bool)
@@ -476,6 +477,8 @@ class MainWindow(QMainWindow):
         self._globe_open_sig.connect(self._on_globe_open)
         self._globe_close_sig.connect(self._on_globe_close)
         self._globe_refresh_sig.connect(self._on_globe_refresh)
+        self._perm_banner = None
+        self._perm_banner_sig.connect(self._show_permission_banner)
 
         # Mark 58: the start-up build, and the lines from the panels to the core.
         self._appearance_overlay = None
@@ -2892,6 +2895,69 @@ class MainWindow(QMainWindow):
         """Qt thread: pull the newest satellite image now."""
         if self._globe is not None and self._globe_on:
             self._globe.refresh()
+
+    def _show_permission_banner(self, title: str, detail: str) -> None:
+        """Qt thread: a permission denial, on screen, with the one fix that
+        works for the whole class — relaunch elevated. The model cannot
+        press the button; only the person at the keyboard can."""
+        try:
+            if getattr(self, "_perm_banner", None) is None:
+                bar = QFrame(self.centralWidget())
+                bar.setStyleSheet(
+                    "background:#2a1408; border:1px solid #e8a33d; border-radius:8px;")
+                lay = QVBoxLayout(bar)
+                lay.setContentsMargins(12, 8, 12, 8)
+                self._perm_title = QLabel(bar)
+                self._perm_title.setStyleSheet("font:bold 12px Consolas; color:#ffd9a0;")
+                self._perm_detail = QLabel(bar)
+                self._perm_detail.setWordWrap(True)
+                self._perm_detail.setStyleSheet("font:11px Consolas; color:#e8c9a0;")
+                row = QHBoxLayout()
+                btn = QPushButton("🔑 REINICIAR COMO ADMINISTRADOR")
+                btn.clicked.connect(self._on_permission_elevate)
+                try:
+                    from core import permissions as _perm
+                    if not _perm.can_elevate():
+                        btn.setEnabled(False)
+                        btn.setText("ELEVAÇÃO NÃO DISPONÍVEL NESTE SISTEMA")
+                except Exception:
+                    pass
+                row.addWidget(btn)
+                dismiss = QPushButton("Dispensar")
+                dismiss.clicked.connect(self._hide_permission_banner)
+                row.addWidget(dismiss)
+                lay.addWidget(self._perm_title)
+                lay.addWidget(self._perm_detail)
+                lay.addLayout(row)
+                bar.resize(560, 132)
+                self._perm_banner = bar
+            self._perm_title.setText(str(title or "Permission denied"))
+            self._perm_detail.setText(str(detail or "")[:300])
+            cw = self.centralWidget()
+            self._perm_banner.move(max(0, (cw.width() - 560) // 2), 46)
+            self._perm_banner.setVisible(True)
+            self._perm_banner.raise_()
+        except Exception as exc:
+            self._log.append_log(f"ERR: could not show the permission banner — {exc}")
+
+    def _hide_permission_banner(self) -> None:
+        bar = getattr(self, "_perm_banner", None)
+        if bar is not None:
+            bar.setVisible(False)
+
+    def _on_permission_elevate(self) -> None:
+        """Qt thread, human click only: relaunch elevated via UAC, then let
+        this session close gracefully so the elevated copy takes over."""
+        self._hide_permission_banner()
+        try:
+            from core import permissions as _perm
+            msg = _perm.relaunch_elevated()
+            _perm.reset()
+            self._log.append_log(f"SYS: {msg}")
+            if str(msg).startswith("Relaunching"):
+                QTimer.singleShot(800, self.close)
+        except Exception as exc:
+            self._log.append_log(f"ERR: elevation failed — {exc}")
 
     def _toggle_ptt(self):
         from memory.config_manager import (get_push_to_talk_enabled,

@@ -62,7 +62,7 @@ from memory.memory_manager import (
 # Only tools that are tied to live-session state stay inline in this file
 # (screen_process, close_camera, save_memory, manage_monitor, shutdown_jarvis,
 # system_status).
-from core import inputlock, outcome, permissions
+from core import inputlock, outcome, permissions, stop_all
 from core.action_loader import strip_meta
 from actions.screen_processor  import _capture_camera, _capture_screen
 from actions.system_monitor    import SystemMonitor, get_system_status
@@ -752,11 +752,35 @@ class JarvisLive:
         inputlock.on_release(self._after_unlock)
 
         # Permission denials reach the activity log, not just the model's
-        # paraphrase (core/permissions): a denial is the user's to fix.
+        # paraphrase (core/permissions): a denial is the user's to fix, with
+        # an on-screen banner offering an elevated relaunch.
         try:
-            permissions.bind(log=self.ui.write_log)
+            permissions.bind(show=self.ui.show_permission_banner,
+                             log=self.ui.write_log)
         except Exception as e:
             print(f"[Permissions] unavailable: {e}")
+
+        # Emergency stop ("para tudo"): pending confirmations, camera
+        # watchers, the gesture camera and background tasks.
+        try:
+            stop_all.register_builtins()
+        except Exception as e:
+            print(f"[StopAll] unavailable: {e}")
+
+        # Hot-reload: a new/changed action or plugin file is picked up
+        # without restarting (rediscovery + a voluntary reconnect so the
+        # Live session receives the new tool declarations).
+        self._hotreload = None
+        self._hotreload_at = 0.0
+        try:
+            from core.hotreload import FileWatcher
+            self._hotreload = FileWatcher(
+                [_base_dir / "actions", _base_dir / "plugins"],
+                self._on_tools_changed, interval=2.0)
+            self._hotreload.start()
+            print("[HotReload] watching actions/ and plugins/")
+        except Exception as e:
+            print(f"[HotReload] unavailable: {e}")
 
         # ── Wake word ────────────────────────────────────────────────────────
         # _awake gates the mic (see _listen_audio) and the background speakers.
@@ -780,6 +804,48 @@ class JarvisLive:
         self.ui.on_wake_toggle   = self._ui_wake_toggle   # (enable: bool) -> str
         self.ui.on_wake_manual   = self._ui_wake_manual   # () -> toggle awake/asleep
         self.ui.on_wake_install  = self._ui_wake_install  # () -> (ok, msg)
+
+    # ── Hot-reload (actions/ + plugins/ changed on disk) ─────────────────────
+
+    def _on_tools_changed(self) -> None:
+        """Rediscover tools after a file change (watcher thread).
+
+        Runs discovery on this thread, swaps both registries, rebinds the UI
+        listing to the new plugin registry, then asks for a voluntary
+        reconnect (context kept) so the Live session is rebuilt with the new
+        tool declarations. A failed rediscovery keeps the previous
+        registries — a half-saved file must never take the tools down.
+        Debounced: one reload per burst of saves."""
+        now = time.monotonic()
+        if now - getattr(self, "_hotreload_at", 0.0) < 3.0:
+            return
+        self._hotreload_at = now
+        try:
+            _base_dir = Path(__file__).resolve().parent
+            _inline_names = {t["name"] for t in TOOL_DECLARATIONS}
+            actions = discover_actions(
+                actions_dir=_base_dir / "actions",
+                reserved_names=_inline_names,
+                logger=lambda msg: print(f"[Actions] {msg}"),
+            )
+            _core_names = _inline_names | actions.names()
+            plugins = discover_plugins(
+                plugins_dir=_base_dir / "plugins",
+                core_tool_names=_core_names,
+                logger=lambda msg: print(f"[Plugins] {msg}"),
+                notify=lambda msg: self.ui.write_log(f"SYS: {msg}"),
+            )
+            self._action_registry = actions
+            self._plugin_registry = plugins
+            self.ui.get_plugins = plugins.list_for_ui
+            self.ui.get_plugin_settings = plugins.settings_schemas
+            print(f"[HotReload] tools reloaded: {len(actions.names())} actions, "
+                  f"{len(plugins.get_tool_declarations())} plugins.")
+            self.ui.write_log("SYS: Ferramentas recarregadas (hot-reload).")
+            if getattr(self, "session", None) is not None:
+                self.request_reconnect(keep_context=True, reason="hot-reload")
+        except Exception as e:
+            print(f"[HotReload] reload failed (keeping previous tools): {e}")
 
     # ── Wake word: state machine ─────────────────────────────────────────────
 

@@ -317,6 +317,10 @@ class JarvisUI:
     def globe_is_showing(self) -> bool:
         return bool(getattr(self._win, "_globe_on", False))
 
+    def show_permission_banner(self, title: str, detail: str) -> None:
+        """Thread-safe: permission-denied banner with an elevate button."""
+        self._win._perm_banner_sig.emit(str(title or ""), str(detail or ""))
+
     def show_camera_frame(self, img_bytes: bytes):
         """Thread-safe: show a webcam frame in the small overlay (screen captures)."""
         self._win._camera_sig.emit(img_bytes)
