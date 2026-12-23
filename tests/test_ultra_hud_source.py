@@ -160,6 +160,17 @@ def test_toggle_does_not_drop_overlay_when_camera_close_is_deferred():
     assert "destroyed.connect(self._on_ultra_hud_destroyed)" in body
 
 
+def test_canvas_contains_render_exceptions_instead_of_propagating_to_qt():
+    source = MODULE.read_text(encoding="utf-8")
+    start = source.index("    def paintEvent(self, event):")
+    end = source.index("\n\n\nclass _HandWorker", start)
+    body = source[start:end]
+    assert "try:" in body
+    assert "except Exception as exc:" in body
+    assert "ULTRA HUD RENDER ERROR" in body
+    assert "self._paint_callback(event)" in body
+
+
 def test_cinematic_hud_limits_software_render_rate():
     source = MODULE.read_text(encoding="utf-8")
     assert "self._timer.start(66)" in source
