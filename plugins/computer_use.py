@@ -289,8 +289,8 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
 
     try:
         import pyautogui  # noqa: F401
-    except ImportError:
-        return outcome.failed("computer_use", "pyautogui not installed")
+    except Exception:
+        return outcome.failed("computer_use", "pyautogui not available")
 
     before_bytes, mime = _capture() if action != "screenview" else (None, None)
     res = _resolve(target, element_id, before_bytes, mime)

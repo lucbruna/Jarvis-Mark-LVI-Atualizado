@@ -88,6 +88,7 @@ def test_computer_use_click_always_uses_forced_human_gate(monkeypatch):
         captured.update(key=key, title=title, detail=detail, force=force)
         return "[CONFIRMATION_PENDING] aguardando"
 
+    monkeypatch.setitem(sys.modules, "pyautogui", type("P", (), {"FAILSAFE": True})())
     monkeypatch.setattr(confirm, "request", fake_request)
     monkeypatch.setattr(computer_use, "_capture", lambda: (b"PNGDATA", "image/png"))
     monkeypatch.setattr(computer_use, "_resolve",
@@ -108,6 +109,7 @@ def test_computer_use_never_echoes_typed_text(monkeypatch):
         captured["detail"] = detail
         return run()
 
+    monkeypatch.setitem(sys.modules, "pyautogui", type("P", (), {"FAILSAFE": True})())
     monkeypatch.setattr(confirm, "request", fake_request)
     monkeypatch.setattr(computer_use, "_capture", lambda: (b"PNGDATA", "image/png"))
     monkeypatch.setattr(computer_use, "_resolve",
