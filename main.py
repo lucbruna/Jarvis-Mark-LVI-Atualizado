@@ -62,6 +62,7 @@ from memory.memory_manager import (
 # Only tools that are tied to live-session state stay inline in this file
 # (screen_process, close_camera, save_memory, manage_monitor, shutdown_jarvis,
 # system_status).
+from core.ssl_support import build_genai_http_options
 from core import outcome
 from core.action_loader import strip_meta, sanitize_declarations
 from actions.screen_processor  import _capture_camera, _capture_screen
@@ -2484,8 +2485,9 @@ class JarvisLive:
         if self._engine_caps is None:
             client = genai.Client(
                 api_key=_get_api_key(),
-                http_options={"api_version":
-                              "v1alpha" if self._enhanced_live else "v1beta"},
+                http_options=build_genai_http_options(
+                    api_version="v1alpha" if self._enhanced_live else "v1beta"
+                ),
             )
             async with client.aio.live.connect(model=live_model,
                                                config=config) as session:
