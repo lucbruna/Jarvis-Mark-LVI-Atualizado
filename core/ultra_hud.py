@@ -748,6 +748,37 @@ class UltraHudOverlay(QWidget):
             p.drawArc(int(-rr), int(-rr*.72), int(rr*2), int(rr*1.44), start_angle, int((105+idx*18)*16))
         p.restore()
 
+        # Cinematic targeting reticle: four separated corner brackets and a
+        # rotating sweep arc make the reactor feel suspended in a real HUD.
+        reticle_r = radius * 1.72
+        p.save()
+        p.translate(cx, cy)
+        p.rotate(math.degrees(self._pulse * .22))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(63, 210, 245, 72), 1))
+        p.drawArc(int(-reticle_r), int(-reticle_r*.78),
+                  int(reticle_r*2), int(reticle_r*1.56),
+                  int((self._pulse*95) % 360 * 16), 92*16)
+        p.setPen(QPen(QColor(112, 238, 255, 115), 1))
+        for angle in (0, 90, 180, 270):
+            p.save()
+            p.rotate(angle)
+            p.drawLine(int(reticle_r*.92), 0, int(reticle_r*1.02), 0)
+            p.drawLine(int(reticle_r*1.02), 0, int(reticle_r*1.02), int(reticle_r*.07))
+            p.restore()
+        p.restore()
+        # Small floating telemetry labels are deliberately descriptive, not
+        # fabricated sensor readings; live values belong to System Status.
+        p.setFont(QFont("Consolas", max(7, int(h*.010)), QFont.Weight.Bold))
+        p.setPen(QColor(91, 198, 224, 175))
+        p.drawText(int(cx-radius*2.05), int(cy-radius*.78), "CORE / FIELD")
+        p.drawText(int(cx+radius*1.53), int(cy-radius*.78), "LINK / ACTIVE")
+        p.setPen(QPen(QColor(47, 181, 220, 72), 1))
+        p.drawLine(int(cx-radius*2.02), int(cy-radius*.70),
+                   int(cx-radius*1.62), int(cy-radius*.70))
+        p.drawLine(int(cx+radius*1.62), int(cy-radius*.70),
+                   int(cx+radius*2.02), int(cy-radius*.70))
+
         # Main spherical shell: layered radial gradients, specular highlight and core.
         shell = QRadialGradient(cx-radius*.30, cy-radius*.36, radius*1.35)
         shell.setColorAt(0, QColor(160, 255, 255, 230))
