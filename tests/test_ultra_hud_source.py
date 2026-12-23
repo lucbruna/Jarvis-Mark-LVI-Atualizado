@@ -252,3 +252,9 @@ def test_ultra_hud_has_animated_depth_layers_and_extruded_glass_cards():
     assert "Floating luminous emblem" in source
     assert "live activity rail" in source
 
+def test_ultra_hud_has_cinematic_targeting_reticle_and_honest_telemetry_labels():
+    source = MODULE.read_text(encoding="utf-8")
+    assert "Cinematic targeting reticle" in source
+    assert "reticle_r = radius * 1.72" in source
+    assert '"CORE / FIELD"' in source
+    assert '"LINK / ACTIVE"' in source
