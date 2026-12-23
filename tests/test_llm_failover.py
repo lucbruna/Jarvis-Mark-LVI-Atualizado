@@ -50,6 +50,16 @@ class FailoverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.collect(llm), [{"text": "safe"}])
         self.assertEqual(incompatible.calls, 0)
 
+    async def test_failure_messages_do_not_expose_provider_exception_details(self):
+        secret = "sk-sensitive-provider-key"
+        primary = FakeProvider(error=ConnectionError(secret))
+        backup = FakeProvider(error=TimeoutError("endpoint-with-private-token"))
+        llm = FailoverLLM(primary, [backup])
+        with self.assertRaises(RuntimeError) as caught:
+            await self.collect(llm)
+        self.assertNotIn(secret, str(caught.exception))
+        self.assertNotIn("private-token", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
     async def test_all_failures_are_reported(self):
         primary = FakeProvider(error=ConnectionError("one"))
         backup = FakeProvider(error=TimeoutError("two"))

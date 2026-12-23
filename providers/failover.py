@@ -55,11 +55,11 @@ class FailoverLLM:
             except Exception as exc:
                 if emitted:
                     raise
-                errors.append(f"{type(exc).__name__}: {exc}")
+                errors.append(type(exc).__name__)
                 if index + 1 < len(self.providers):
                     self.log(f"[LLM] provider {index + 1} failed before output; trying fallback")
                     continue
                 raise RuntimeError(
-                    "All configured language-model providers failed: "
-                    + " | ".join(errors)
-                ) from exc
+                    "All configured language-model providers failed "
+                    f"({', '.join(errors)})."
+                ) from None
