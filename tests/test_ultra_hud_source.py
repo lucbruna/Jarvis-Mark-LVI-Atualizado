@@ -241,3 +241,14 @@ def test_ultra_hud_uses_layered_holographic_3d_visual_language():
     assert "Glassmorphism information panels" in source
     assert "self._tile_rects" in source
 
+
+def test_ultra_hud_has_animated_depth_layers_and_extruded_glass_cards():
+    source = MODULE.read_text(encoding="utf-8")
+    assert "grid_phase = (self._pulse * 13.0)" in source
+    assert "Moving data particles" in source
+    assert "Fine energy meridians" in source
+    assert "Bright specular sweep" in source
+    assert "Multi-layer extrusion" in source
+    assert "Floating luminous emblem" in source
+    assert "live activity rail" in source
+
