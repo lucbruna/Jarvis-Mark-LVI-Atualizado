@@ -69,7 +69,7 @@ def _enable_ultra_crash_diagnostics() -> None:
 _enable_ultra_crash_diagnostics()
 
 from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPen, QRadialGradient, QDesktopServices
+from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPen, QRadialGradient, QLinearGradient, QDesktopServices
 from PyQt6.QtCore import QUrl
 from PyQt6.QtWidgets import (QWidget, QLineEdit, QPushButton, QLabel, QHBoxLayout, QVBoxLayout, QDialog, QGridLayout, QProgressBar)
 
@@ -542,11 +542,11 @@ class UltraHudOverlay(QWidget):
     def _on_canvas_click(self, event):
         point = event.position().toPoint()
         w, h = self._canvas.width(), self._canvas.height()
-        tile_y, tile_h = int(h * .70), int(h * .20)
-        tile_w = max(150, int(w * .25))
-        for x, module in ((20, "system"), (int(w * .39), "reactor"), (int(w * .72), "browser")):
-            rect = (x, tile_y, tile_w, tile_h)
-            if rect[0] <= point.x() <= rect[0] + rect[2] and rect[1] <= point.y() <= rect[1] + rect[3]:
+        rects = getattr(self, "_tile_rects", ())
+        modules = ("system", "reactor", "browser")
+        for rect, module in zip(rects, modules):
+            x, y, rw, rh = rect
+            if x <= point.x() <= x + rw and y <= point.y() <= y + rh:
                 self._open_module(module)
                 return
 
@@ -647,76 +647,230 @@ class UltraHudOverlay(QWidget):
         self._canvas.update()
 
     def _paint_canvas(self, event):
+        """Render a layered holographic command bridge with lightweight QPainter 3D illusions."""
         p = QPainter(self._canvas)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         w, h = self._canvas.width(), self._canvas.height()
-        p.fillRect(0, 0, w, h, QColor("#020a12"))
-        # Cinematic radial ambience and fine grid.
-        grad = QRadialGradient(w * .5, h * .47, max(w, h) * .62)
-        grad.setColorAt(0, QColor(0, 65, 83, 105))
-        grad.setColorAt(1, QColor(0, 4, 10, 0))
-        p.fillRect(0, 0, w, h, grad)
-        p.setPen(QPen(QColor(18, 91, 116, 45), 1))
-        for x in range(0, w, 34):
-            p.drawLine(x, 0, x, h)
-        for y in range(0, h, 34):
-            p.drawLine(0, y, w, y)
+        if w < 2 or h < 2:
+            p.end()
+            return
 
-        cx, cy = w * .5, h * .46
-        radius = min(w, h) * .205
-        p.setPen(QPen(QColor(0, 205, 245, 35), 1))
-        for i in range(8):
-            r = radius * (1.25 + i * .12 + .015 * math.sin(self._pulse + i))
-            p.drawEllipse(int(cx-r), int(cy-r), int(2*r), int(2*r))
+        # Deep-space base: subtle blue-violet atmosphere and edge falloff.
+        bg = QLinearGradient(0, 0, w, h)
+        bg.setColorAt(0.0, QColor("#020713"))
+        bg.setColorAt(0.48, QColor("#07182a"))
+        bg.setColorAt(1.0, QColor("#030611"))
+        p.fillRect(0, 0, w, h, bg)
+        for x, y, radius, color in (
+            (w*.50, h*.39, max(w,h)*.55, QColor(0, 160, 220, 36)),
+            (w*.18, h*.68, max(w,h)*.28, QColor(65, 35, 180, 22)),
+            (w*.84, h*.34, max(w,h)*.30, QColor(0, 220, 255, 18)),
+        ):
+            glow = QRadialGradient(x, y, radius)
+            glow.setColorAt(0, color)
+            glow.setColorAt(1, QColor(color.red(), color.green(), color.blue(), 0))
+            p.fillRect(0, 0, w, h, glow)
+
+        # Sparse star field; deterministic positions avoid random flicker.
+        p.setPen(Qt.PenStyle.NoPen)
+        for i in range(72):
+            sx = (i * 137 + 29) % max(1, w)
+            sy = (i * 83 + 17) % max(1, int(h * .76))
+            alpha = 35 + (i * 19) % 95
+            p.setBrush(QColor(112, 224, 255, alpha))
+            size = 1 + (i % 3 == 0)
+            p.drawEllipse(sx, sy, size, size)
+
+        # Perspective floor grid converging at the reactor horizon.
+        horizon = h * .60
+        p.save()
+        p.setClipRect(0, int(horizon), w, h)
+        floor_fade = QLinearGradient(0, horizon, 0, h)
+        floor_fade.setColorAt(0, QColor(0, 190, 230, 5))
+        floor_fade.setColorAt(1, QColor(0, 190, 230, 45))
+        p.fillRect(0, int(horizon), w, int(h-horizon), floor_fade)
+        p.setPen(QPen(QColor(31, 178, 220, 32), 1))
+        for i in range(-12, 13):
+            bottom_x = w*.5 + i*w*.105
+            p.drawLine(int(w*.5), int(horizon), int(bottom_x), h)
+        for j in range(1, 10):
+            t = (j / 9) ** 1.8
+            yy = horizon + (h-horizon)*t
+            p.setPen(QPen(QColor(31, 178, 220, int(12 + t*32)), 1))
+            p.drawLine(0, int(yy), w, int(yy))
+        p.restore()
+
+        # Header and status chips.
+        p.setPen(QColor("#80efff"))
+        p.setFont(QFont("Consolas", max(10, int(h*.018)), QFont.Weight.Bold))
+        p.drawText(24, 30, "J.A.R.V.I.S  /  ULTRA")
+        p.setPen(QColor("#5c91a8"))
+        p.setFont(QFont("Consolas", max(7, int(h*.011))))
+        p.drawText(25, 49, "HOLOGRAPHIC COMMAND INTERFACE     •     MARK LVI")
+        p.setPen(QPen(QColor(52, 210, 240, 100), 1))
+        p.setBrush(QColor(4, 28, 44, 185))
+        p.drawRoundedRect(w-250, 16, 224, 42, 12, 12)
+        p.setPen(QColor("#7df4d4" if self._worker else "#74cce0"))
+        p.setFont(QFont("Consolas", max(8, int(h*.013)), QFont.Weight.Bold))
+        p.drawText(w-232, 42, "●  " + ("VISION LINK ACTIVE" if self._worker else "SYSTEM STANDBY"))
+
+        # Reactor pedestal and volumetric glow.
+        cx, cy = w*.50, h*.405
+        radius = min(w*.19, h*.265)
+        pedestal = QRadialGradient(cx, cy+radius*.82, radius*1.9)
+        pedestal.setColorAt(0, QColor(0, 205, 255, 65))
+        pedestal.setColorAt(.45, QColor(0, 115, 210, 28))
+        pedestal.setColorAt(1, QColor(0, 20, 55, 0))
+        p.fillRect(int(cx-radius*2), int(cy-radius), int(radius*4), int(radius*2.5), pedestal)
+
+        # Floating concentric rings with independent motion and depth cues.
         p.save()
         p.translate(cx, cy)
-        p.rotate(math.degrees(self._rotation))
-        for i in range(5):
-            rr = radius * (0.62 + i * .12)
-            p.setPen(QPen(QColor(28, 205, 242, 180-i*22), 2 if i == 0 else 1))
-            p.drawEllipse(int(-rr), int(-rr), int(2*rr), int(2*rr))
-            p.drawArc(int(-rr), int(-rr), int(2*rr), int(2*rr), int((self._pulse*300+i*170)*16), int(225*16))
+        p.rotate(math.degrees(self._rotation * .55))
+        for idx, scale in enumerate((1.52, 1.34, 1.16, .98)):
+            rr = radius * scale
+            alpha = 42 + idx*23
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(20, 205, 250, alpha), 1 if idx < 2 else 2))
+            p.drawEllipse(int(-rr), int(-rr*.72), int(rr*2), int(rr*1.44))
+            p.setPen(QPen(QColor(110, 245, 255, min(220, alpha+55)), 2))
+            start_angle = int((self._pulse*230 + idx*91) * 16)
+            p.drawArc(int(-rr), int(-rr*.72), int(rr*2), int(rr*1.44), start_angle, int((105+idx*18)*16))
         p.restore()
-        core = QRadialGradient(cx, cy, radius * .72)
-        core.setColorAt(0, QColor(151, 250, 255, 210))
-        core.setColorAt(.18, QColor(0, 184, 226, 170))
-        core.setColorAt(1, QColor(0, 32, 52, 0))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(core)
-        p.drawEllipse(int(cx-radius*.72), int(cy-radius*.72), int(radius*1.44), int(radius*1.44))
 
-        p.setFont(QFont("Consolas", 10, QFont.Weight.Bold))
-        p.setPen(QColor("#9af4ff"))
-        p.drawText(20, 28, "NEURAL CORE  /  ONLINE")
-        p.drawText(20, 48, f"VISION: {'ACTIVE' if self._worker else 'STANDBY'}")
-        p.drawText(w-205, 28, "MOTION TRACKING")
-        p.drawText(w-205, 48, self._gesture[:24])
-        # Three interactive tiles.
-        tile_y = int(h * .70)
-        for x, title, sub in ((20, "SYSTEM STATUS", "PINCH TO INSPECT"), (int(w*.39), "NEURAL REACTOR", "HAND MOTION CONTROL"), (int(w*.72), "WEB / BROWSER", "PINCH TO OPEN")):
-            tw = max(150, int(w*.25))
-            p.setPen(QPen(QColor(31, 160, 190, 150), 1))
-            p.setBrush(QColor(2, 25, 38, 210))
-            p.drawRoundedRect(x, tile_y, tw, int(h*.20), 8, 8)
-            p.setPen(QColor("#7cecff"))
-            p.drawText(x+14, tile_y+28, title)
-            p.setPen(QColor("#397f91"))
-            p.setFont(QFont("Consolas", 8))
-            p.drawText(x+14, tile_y+50, sub)
-            p.setFont(QFont("Consolas", 10, QFont.Weight.Bold))
-        # Webcam preview in a small, privacy-visible inset.
+        # Main spherical shell: layered radial gradients, specular highlight and core.
+        shell = QRadialGradient(cx-radius*.30, cy-radius*.36, radius*1.35)
+        shell.setColorAt(0, QColor(160, 255, 255, 230))
+        shell.setColorAt(.16, QColor(36, 218, 255, 205))
+        shell.setColorAt(.43, QColor(8, 105, 190, 155))
+        shell.setColorAt(.78, QColor(5, 37, 93, 105))
+        shell.setColorAt(1, QColor(0, 8, 30, 0))
+        p.setPen(QPen(QColor(105, 245, 255, 190), 1.5))
+        p.setBrush(shell)
+        p.drawEllipse(int(cx-radius*.79), int(cy-radius*.79), int(radius*1.58), int(radius*1.58))
+        inner = QRadialGradient(cx-radius*.12, cy-radius*.16, radius*.62)
+        inner.setColorAt(0, QColor(235, 255, 255, 235))
+        inner.setColorAt(.22, QColor(50, 232, 255, 210))
+        inner.setColorAt(.68, QColor(0, 126, 220, 95))
+        inner.setColorAt(1, QColor(0, 30, 75, 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(inner)
+        p.drawEllipse(int(cx-radius*.48), int(cy-radius*.48), int(radius*.96), int(radius*.96))
+
+        # Rotating segmented orbital ring and luminous nodes.
+        p.save()
+        p.translate(cx, cy)
+        p.rotate(math.degrees(self._pulse*.42 + self._rotation))
+        for i in range(12):
+            angle = i * 30
+            rr = radius * 1.02
+            p.save()
+            p.rotate(angle)
+            p.setPen(QPen(QColor(103, 244, 255, 180 if i % 3 == 0 else 75), 2 if i % 3 == 0 else 1))
+            p.drawLine(int(rr*.88), 0, int(rr*1.06), 0)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(137, 250, 255, 210 if i % 3 == 0 else 80))
+            p.drawEllipse(int(rr*1.08)-3, -3, 6, 6)
+            p.restore()
+        p.restore()
+
+        # Reactor labels and slim telemetry rails.
+        p.setPen(QColor("#bafaff"))
+        p.setFont(QFont("Consolas", max(9, int(h*.016)), QFont.Weight.Bold))
+        p.drawText(int(cx-radius*.58), int(cy+radius*1.20), "NEURAL CORE")
+        p.setPen(QColor("#55b9d3"))
+        p.setFont(QFont("Consolas", max(7, int(h*.011))))
+        p.drawText(int(cx-radius*.58), int(cy+radius*1.20+18), "QUANTUM INTERFACE  /  LIVE")
+        for side in (-1, 1):
+            bx = int(cx + side*radius*1.82)
+            p.setPen(QPen(QColor(45, 185, 220, 75), 1))
+            p.drawLine(bx, int(cy-radius*.72), bx, int(cy+radius*.58))
+            for j in range(7):
+                yy = int(cy-radius*.65 + j*radius*.19)
+                width = int(radius*(.18 + ((j*7)%4)*.045))
+                p.setPen(QPen(QColor(66, 216, 239, 95 if j % 2 else 170), 2))
+                p.drawLine(bx, yy, bx + side*width, yy)
+
+        # Glassmorphism information panels with inset highlights and depth shadows.
+        panel_y = int(h*.665)
+        panel_h = int(h*.235)
+        panel_w = min(int(w*.275), 390)
+        gap = int(w*.025)
+        total = panel_w*3 + gap*2
+        left = max(18, (w-total)//2)
+        tiles = (
+            ("SYSTEM STATUS", "HARDWARE  /  LIVE TELEMETRY", "OPEN SYSTEM MONITOR", "01", QColor(25, 205, 245, 210)),
+            ("NEURAL REACTOR", "CORE  /  ASSISTANT BRIDGE", "OPEN REACTOR CONSOLE", "02", QColor(147, 103, 255, 220)),
+            ("WEB BROWSER", "NETWORK  /  WEB ACCESS", "OPEN HOLOGRAPHIC BROWSER", "03", QColor(39, 230, 196, 210)),
+        )
+        self._tile_rects = []
+        for i, (title, subtitle, action, number, accent) in enumerate(tiles):
+            x = left + i*(panel_w+gap)
+            self._tile_rects.append((x, panel_y, panel_w, panel_h))
+            # Drop shadow, glass body, upper bevel and luminous edge.
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(0, 0, 0, 105))
+            p.drawRoundedRect(x+5, panel_y+8, panel_w, panel_h, 18, 18)
+            glass = QLinearGradient(x, panel_y, x+panel_w, panel_y+panel_h)
+            glass.setColorAt(0, QColor(14, 42, 69, 238))
+            glass.setColorAt(.48, QColor(7, 26, 48, 224))
+            glass.setColorAt(1, QColor(12, 17, 45, 238))
+            p.setBrush(glass)
+            p.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 135), 1.3))
+            p.drawRoundedRect(x, panel_y, panel_w, panel_h, 18, 18)
+            p.setPen(QPen(QColor(180, 250, 255, 55), 1))
+            p.drawLine(x+18, panel_y+2, x+panel_w-18, panel_y+2)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 22))
+            p.drawEllipse(x+panel_w-76, panel_y+12, 58, 58)
+            p.setPen(QColor(accent.red(), accent.green(), accent.blue(), 230))
+            p.setFont(QFont("Consolas", max(9, int(h*.018)), QFont.Weight.Bold))
+            p.drawText(x+20, panel_y+37, title)
+            p.setPen(QColor("#8cb9cb"))
+            p.setFont(QFont("Consolas", max(7, int(h*.010))))
+            p.drawText(x+20, panel_y+59, subtitle)
+            p.setPen(QColor("#e2fbff"))
+            p.setFont(QFont("Consolas", max(8, int(h*.012)), QFont.Weight.Bold))
+            p.drawText(x+20, panel_y+panel_h-24, "↗  " + action)
+            p.setPen(QColor(accent.red(), accent.green(), accent.blue(), 120))
+            p.setFont(QFont("Consolas", max(14, int(h*.026)), QFont.Weight.Bold))
+            p.drawText(x+panel_w-52, panel_y+panel_h-18, number)
+
+        # Visible camera inset only after explicit user activation.
         if self._camera_image is not None:
-            target = self._camera_image.scaled(190, 132, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            p.drawImage(w-210, h-154, target)
-            p.setPen(QPen(QColor("#34d9f4"), 1))
-            p.drawRect(w-211, h-155, target.width()+2, target.height()+2)
-        # Hand cursor; the pinching point is mirrored to the visible canvas.
+            target = self._camera_image.scaled(170, 112, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            ix, iy = w-198, 70
+            p.setPen(QPen(QColor(78, 224, 250, 170), 1))
+            p.setBrush(QColor(2, 15, 29, 225))
+            p.drawRoundedRect(ix-5, iy-5, target.width()+10, target.height()+28, 10, 10)
+            p.drawImage(ix, iy, target)
+            p.setPen(QColor("#8befff"))
+            p.setFont(QFont("Consolas", 7, QFont.Weight.Bold))
+            p.drawText(ix, iy+target.height()+17, "LOCAL VISION FEED")
+
+        # Hand cursor with a soft halo and crosshair.
         if self._worker is not None and not self._paused:
-            px, py = int(self._cursor[0] * w), int(self._cursor[1] * h)
-            p.setPen(QPen(QColor("#8df7ff"), 2))
-            p.setBrush(QColor(0, 220, 255, 55))
-            p.drawEllipse(px-14, py-14, 28, 28)
-            p.drawEllipse(px-4, py-4, 8, 8)
+            px, py = int(self._cursor[0]*w), int(self._cursor[1]*h)
+            p.setBrush(QColor(0, 210, 255, 24))
+            p.setPen(QPen(QColor(130, 247, 255, 205), 1.5))
+            p.drawEllipse(px-24, py-24, 48, 48)
+            p.setPen(QPen(QColor(130, 247, 255, 120), 1))
+            p.drawLine(px-34, py, px+34, py)
+            p.drawLine(px, py-34, px, py+34)
+            p.setBrush(QColor("#d9ffff"))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawEllipse(px-3, py-3, 6, 6)
+
+        # Footer instrumentation and animated scan line.
+        scan_y = int(56 + ((self._pulse*24) % max(1, int(h*.54))))
+        p.setPen(QPen(QColor(47, 209, 245, 25), 1))
+        p.drawLine(20, scan_y, w-20, scan_y)
+        p.setPen(QColor("#477f95"))
+        p.setFont(QFont("Consolas", max(7, int(h*.010))))
+        p.drawText(24, h-12, "MARK LVI  •  LOCAL RENDER  •  " + ("VISION TRACKING" if self._worker else "READY FOR COMMAND"))
+        p.drawText(w-190, h-12, "ESC  /  EXIT ULTRA")
         p.end()
 
     def keyPressEvent(self, event):
