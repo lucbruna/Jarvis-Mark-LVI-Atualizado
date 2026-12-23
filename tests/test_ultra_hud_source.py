@@ -147,3 +147,14 @@ def test_main_window_waits_for_ultra_hud_destruction_before_closing():
     assert "overlay.close()" in close_body
     assert "event.ignore()" in close_body
     assert "super().closeEvent(event)" in close_body
+
+
+def test_toggle_does_not_drop_overlay_when_camera_close_is_deferred():
+    source = UI.read_text(encoding="utf-8")
+    start = source.index("    def _toggle_ultra_hud", source.index("class MainWindow"))
+    end = source.index("    def _show_camera_frame", start)
+    body = source[start:end]
+    close_branch = body[body.index("if self._ultra_hud is not None and self._ultra_hud.isVisible():"):body.index("from core.ultra_hud import UltraHudOverlay")]
+    assert "self._ultra_hud.close()" in close_branch
+    assert "self._ultra_hud = None" not in close_branch
+    assert "destroyed.connect(self._on_ultra_hud_destroyed)" in body
