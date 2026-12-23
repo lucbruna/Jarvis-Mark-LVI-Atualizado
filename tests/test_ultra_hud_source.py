@@ -47,6 +47,36 @@ def test_destroyed_overlay_reference_is_cleared_before_next_toggle():
     assert "self._ultra_hud = None" in source
 
 
+def test_overlay_close_keeps_parent_window_alive():
+    # Exercise real Qt window ownership without starting the optional webcam worker.
+    from PyQt6.QtWidgets import QApplication, QMainWindow
+    from core.ultra_hud import UltraHudOverlay
+
+    app = QApplication.instance() or QApplication([])
+    parent = QMainWindow()
+    overlay = None
+    try:
+        parent.show()
+        overlay = UltraHudOverlay(parent=parent)
+        overlay.show()
+        app.processEvents()
+        assert parent.isVisible()
+        assert overlay.isVisible()
+
+        overlay.close()
+        app.processEvents()
+        assert parent.isVisible()
+        assert not app.closingDown()
+    finally:
+        if overlay is not None:
+            try:
+                overlay.close()
+            except RuntimeError:
+                pass
+        parent.close()
+        app.processEvents()
+
+
 def test_hand_tracking_uses_worker_signals_and_explicit_camera_start():
     tree = _tree(MODULE)
     source = MODULE.read_text(encoding="utf-8")
