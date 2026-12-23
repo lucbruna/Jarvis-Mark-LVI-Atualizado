@@ -149,7 +149,7 @@ class Ultra3DStage:
         self._yaw = 0.0
         self._pitch = 0.12
 
-        self._sphere_v, self._sphere_f = _uv_sphere(lat=18, lon=30)
+        self._sphere_v, self._sphere_f = _uv_sphere(lat=22, lon=36)
         # Gyro rings are rendered as depth-cued polylines: crisp, glowing, and
         # 10x cheaper than shading 600 tiny torus facets per frame.
         self._rings = [
@@ -279,18 +279,32 @@ class Ultra3DStage:
         view = cam_z - face_dir
         view /= (np.linalg.norm(view, axis=1, keepdims=True) + 1e-8)
         facing = np.einsum('ij,ij->i', n, view)
-        vis = facing > -0.12
+        # Front hemisphere only: with a semi-transparent shell, back faces
+        # drawn underneath read as big dark patches showing through the
+        # front — the main visual defect of the original shading.
+        vis = facing > 0.02
         idx = np.nonzero(vis)[0]
         if idx.size == 0:
             return
 
-        key = np.clip(np.einsum('ij,j->i', n, self._light_key), 0.0, 1.0)
-        rim = np.clip(np.einsum('ij,j->i', n, self._light_rim), 0.0, 1.0)
+        # Smooth lighting normals: average the (unit) vertex directions of
+        # each face. The displaced sphere is centred on the origin, so a
+        # vertex's own direction is its normal — averaging kills the hard
+        # flat-facet patches the per-face geometric normal produced (the
+        # big black polygons in the middle of the core). Geometric normals
+        # still decide visibility culling above.
+        vn = rot / (np.linalg.norm(rot, axis=1, keepdims=True) + 1e-8)
+        ns = vn[a] + vn[b] + vn[c]
+        ns /= (np.linalg.norm(ns, axis=1, keepdims=True) + 1e-8)
+        facing_s = np.einsum('ij,ij->i', ns, view)
+
+        key = np.clip(np.einsum('ij,j->i', ns, self._light_key), 0.0, 1.0)
+        rim = np.clip(np.einsum('ij,j->i', ns, self._light_rim), 0.0, 1.0)
         half = self._light_key + view
         half /= (np.linalg.norm(half, axis=1, keepdims=True) + 1e-8)
-        spec = np.clip(np.einsum('ij,ij->i', n, half), 0.0, 1.0) ** 28
+        spec = np.clip(np.einsum('ij,ij->i', ns, half), 0.0, 1.0) ** 18
 
-        fresnel = (1.0 - np.clip(facing, 0.0, 1.0)) ** 2.6
+        fresnel = (1.0 - np.clip(facing_s, 0.0, 1.0)) ** 2.6
         # Holographic scan band travelling vertically through the object.
         yy = face_dir[:, 1]
         scan = np.exp(-((yy - math.sin(self._t * 1.1) * 0.9) ** 2) / 0.018)
@@ -298,38 +312,59 @@ class Ultra3DStage:
         bands = 0.88 + 0.12 * np.sin(yy * 34.0 - self._t * 4.5)
 
         depth_mean = (depth[a] + depth[b] + depth[c]) / 3.0
-        fog = np.clip((4.8 - depth_mean) / 2.6, 0.22, 1.0)
+        fog = np.clip((4.8 - depth_mean) / 2.6, 0.35, 1.0)
         glow = 0.35 + 0.65 * self._energy
 
         p_col = _rgb(primary)
         a_col = _rgb(accent)
         b_col = _rgb(bg)
 
-        # Base body: dark glass tinted by primary, lit by key + rim + accent glow.
-        diffuse = 0.20 + 0.55 * key + 0.18 * rim
-        base = (b_col[None, :] * 0.48
-                + p_col[None, :] * (diffuse * bands * fog)[:, None] * 0.85
+        # Base body: lit glass tinted by primary. The ambient floor and the
+        # bg lift are what stand between "hologram" and "black holes": faces
+        # turned from the key light still get a third of the primary colour.
+        diffuse = 0.36 + 0.58 * key + 0.26 * rim
+        base = (b_col[None, :] * 0.62
+                + p_col[None, :] * (diffuse * bands * fog)[:, None] * 0.90
                 + a_col[None, :] * (fresnel * fresnel_mul * glow + scan * 0.55)[:, None] * 0.95
                 + np.array([255, 255, 255], dtype=np.float32)[None, :]
                 * (spec * spec_strength * fog)[:, None] * 0.75)
 
-        alpha = np.clip((0.42 + 0.45 * fresnel + 0.20 * key + 0.35 * scan)
+        alpha = np.clip((0.66 + 0.38 * fresnel + 0.20 * key + 0.35 * scan)
                         * fog * alpha_mul, 0.0, 1.0)
 
-        # Painter's algorithm: far triangles first.
+        # Painter's algorithm: far triangles first. Brushes are cached on a
+        # quantised colour so a frame builds a few hundred QBrushes, not one
+        # per triangle; the pen is set once, not per triangle. Screen points
+        # and colours go through .tolist() once — numpy scalar indexing in
+        # the loop cost more than the drawing did.
         order = idx[np.argsort(-depth_mean[idx])]
-        for i in order:
-            poly = QPolygonF([QPointF(float(scr[a[i], 0]), float(scr[a[i], 1])),
-                              QPointF(float(scr[b[i], 0]), float(scr[b[i], 1])),
-                              QPointF(float(scr[c[i], 0]), float(scr[c[i], 1]))])
-            col = _qcol(base[i], int(alpha[i] * 220))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QBrush(col))
-            p.drawPolygon(poly)
+        p.setPen(Qt.PenStyle.NoPen)
+        brush_cache: dict = {}
+        pts = scr.tolist()
+        cols = base.tolist()
+        als = (alpha * 220).astype(int).tolist()
+        al_ = a.tolist()
+        bl_ = b.tolist()
+        cl_ = c.tolist()
+        for i in order.tolist():
+            bi = cols[i]
+            ai = als[i]
+            ckey = (int(bi[0]) >> 3, int(bi[1]) >> 3, int(bi[2]) >> 3, ai >> 4)
+            br = brush_cache.get(ckey)
+            if br is None:
+                br = QBrush(_qcol(bi, ai))
+                brush_cache[ckey] = br
+            p.setBrush(br)
+            pa, pb, pc = pts[al_[i]], pts[bl_[i]], pts[cl_[i]]
+            p.drawPolygon(QPolygonF([QPointF(pa[0], pa[1]), QPointF(pb[0], pb[1]),
+                                     QPointF(pc[0], pc[1])]))
 
         # Crisp holographic wireframe over the lit shell, depth-cued in 4
-        # batched drawLines() calls instead of one pen/line per edge.
-        edges = np.stack((a, b, b, c, c, a), axis=1).reshape(-1, 2)[::3]
+        # batched drawLines() calls instead of one pen/line per edge. Edges
+        # come from visible faces only — back-side lines showing through the
+        # shell read as clutter, the same defect as the dark patches.
+        av, bv, cv = a[idx], b[idx], c[idx]
+        edges = np.stack((av, bv, bv, cv, cv, av), axis=1).reshape(-1, 2)[::2]
         buckets: dict[int, list] = {}
         for i in edges:
             d = (depth[i[0]] + depth[i[1]]) / 2.0

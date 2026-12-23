@@ -377,7 +377,8 @@ class HudCanvas(QWidget):
             pass
 
         if self._ultra is not None and self.hud_style == "ultra3d":
-            self._ultra.step(dt, amp, speaking=self.speaking, state=self.state)
+            from gui.look import LOOK as _LOOK
+            self._ultra.step(dt * _LOOK.motion, amp, speaking=self.speaking, state=self.state)
         elif self._avatar is not None and self.hud_style == "face":
             self._avatar.step(dt, amp, speaking=self.speaking,
                               muted=self.muted, state=self.state,
