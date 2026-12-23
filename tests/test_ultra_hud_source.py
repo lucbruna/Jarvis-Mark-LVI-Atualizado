@@ -22,6 +22,24 @@ def test_ultra_hud_module_parses_and_exposes_expected_components():
     assert {"toggle_vision", "_on_hand", "_activate_at", "_send_command", "closeEvent"} <= overlay_methods
 
 
+def test_canvas_uses_a_real_qt_paint_event_override():
+    tree = _tree(MODULE)
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    assert "_HudCanvas" in classes
+    methods = {n.name for n in classes["_HudCanvas"].body if isinstance(n, ast.FunctionDef)}
+    assert {"__init__", "paintEvent"} <= methods
+    source = MODULE.read_text(encoding="utf-8")
+    assert "_HudCanvas(self._paint_canvas, self)" in source
+    assert "self._canvas.paintEvent = self._paint_canvas" not in source
+
+
+def test_overlay_is_owned_by_the_main_window():
+    source = UI.read_text(encoding="utf-8")
+    start = source.index("self._ultra_hud = UltraHudOverlay(")
+    end = source.index("self._ultra_hud.showFullScreen()", start)
+    assert "parent=self" in source[start:end]
+
+
 def test_hand_tracking_uses_worker_signals_and_explicit_camera_start():
     tree = _tree(MODULE)
     source = MODULE.read_text(encoding="utf-8")
