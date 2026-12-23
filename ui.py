@@ -4792,6 +4792,44 @@ class MainWindow(QMainWindow):
         sc_intr = QShortcut(QKeySequence("Escape"), self)
         sc_intr.activated.connect(self._do_interrupt)
 
+        # Immersive gesture HUD is opt-in: webcam access starts only when the
+        # user opens it. Ctrl+Shift+J toggles the full-screen command centre.
+        self._ultra_hud = None
+        sc_ultra = QShortcut(QKeySequence("Ctrl+Shift+J"), self)
+        sc_ultra.activated.connect(self._toggle_ultra_hud)
+
+    def _dispatch_ultra_command(self, command: str) -> None:
+        """Send HUD requests through the existing, thread-safe assistant bridge.
+
+        The callback schedules work on the assistant's asyncio loop itself.
+        Keep this invocation on the Qt thread because its sleep/error paths may
+        update widgets such as the activity log.
+        """
+        callback = self.on_text_command
+        if callback:
+            try:
+                callback(str(command))
+            except Exception as exc:
+                self.write_log(f"ERR: JARVIS ULTRA command failed — {exc}")
+        else:
+            self.write_log("SYS: Assistant command channel is not ready.")
+
+    def _toggle_ultra_hud(self) -> None:
+        """Open/close the cinematic HUD without replacing the existing UI."""
+        try:
+            if self._ultra_hud is not None and self._ultra_hud.isVisible():
+                self._ultra_hud.close()
+                self._ultra_hud = None
+                return
+            from core.ultra_hud import UltraHudOverlay
+            self._ultra_hud = UltraHudOverlay(
+                command_callback=self._dispatch_ultra_command
+            )
+            self._ultra_hud.showFullScreen()
+            self.write_log("SYS: JARVIS ULTRA command centre online. Ctrl+Shift+J to toggle.")
+        except Exception as exc:
+            self.write_log(f"ERR: JARVIS ULTRA could not start — {exc}")
+
     def _show_camera_frame(self, img_bytes: bytes):
         """Slot — display camera preview overlay (main thread)."""
         self._cam_preview.show_frame(img_bytes)
@@ -5547,6 +5585,21 @@ class MainWindow(QMainWindow):
         self._ctrl_btn.clicked.connect(self._toggle_controls)
         lay.addSpacing(4)
         lay.addWidget(self._ctrl_btn)
+        self._ultra_btn = QPushButton("◈")
+        self._ultra_btn.setFixedSize(30, 26)
+        self._ultra_btn.setFont(QFont("Courier New", 12, QFont.Weight.Bold))
+        self._ultra_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._ultra_btn.setToolTip("JARVIS ULTRA — cinematic gesture command center (Ctrl+Shift+J)")
+        self._ultra_btn.setStyleSheet(f"""
+            QPushButton {{
+                color: {C.PRI}; background: {C.PRI_GHO};
+                border: 1px solid {C.PRI_DIM}; border-radius: 4px;
+            }}
+            QPushButton:hover {{ color: {C.WHITE}; border-color: {C.PRI}; }}
+        """)
+        self._ultra_btn.clicked.connect(self._toggle_ultra_hud)
+        lay.addSpacing(4)
+        lay.addWidget(self._ultra_btn)
         lay.addStretch()
 
         mid = QVBoxLayout(); mid.setSpacing(1)
@@ -6473,7 +6526,7 @@ class MainWindow(QMainWindow):
             l.setStyleSheet(f"color: {color}; background: transparent;")
             return l
 
-        lay.addWidget(_fl("[F4] Mute  ·  [F11] Fullscreen"))
+        lay.addWidget(_fl("[F4] Mute  ·  [F11] Fullscreen  ·  [Ctrl+Shift+J] ULTRA HUD"))
         lay.addStretch()
         lay.addWidget(_fl("By FatihMakes", C.PRI_DIM))
         return w
