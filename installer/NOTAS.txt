@@ -1,0 +1,30 @@
+﻿JARVIS Mark-LVIII Atualizado — notas da versão 58.1
+====================================================
+
+O QUE É
+O assistente de voz completo: conversa por voz em tempo real, executa
+programas, busca na web, pesquisa em profundidade (agentes em segundo
+plano com citações), 151 plugins, JARVIS ULTRA (Ctrl+Shift+J) com gestos
+de mão, centro 3D ultra, globo terrestre ao vivo e wake word "Hey Jarvis".
+
+PRIMEIRA ABERTURA
+O instalador já deixa tudo configurado (ambiente Python + dependências +
+Chromium, majoritariamente offline). Na primeira abertura, a tela de
+setup pede sua chave Gemini gratuita (aistudio.google.com) — ou, se você
+já usa o OpenCode CLI nesta máquina, o ladder de IAs gratuitas
+(Zen + OpenRouter) usa a autenticação do CLI automaticamente.
+
+ATALHOS ÚTEIS
+  "Hey Jarvis" ........ acorda o assistente por voz
+  Ctrl+Shift+J ........ JARVIS ULTRA (centro de comando com gestos)
+  F4 .................. mute do microfone
+  F11 ................. tela cheia
+  ESC ................. interrompe a fala
+
+DESINSTALAR
+O desinstalador remove o programa e o ambiente virtual, mas PRESERVA
+sua configuração (config/api_keys.json) e sua memória (memory/) —
+reinstalar depois retoma de onde parou.
+
+Se este JARVIS te ajudou, deixa uma estrela no GitHub:
+https://github.com/lucbruna/JARVIS-Mark-LVIII-ATUALIZADO
