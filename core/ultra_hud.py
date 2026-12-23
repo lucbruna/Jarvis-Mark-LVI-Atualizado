@@ -6,10 +6,67 @@ Gestures operate this overlay and never execute destructive desktop actions.
 """
 from __future__ import annotations
 
+import faulthandler
 import json
 import math
+import os
+import sys
+import threading
 import time
+import traceback
+from datetime import datetime
 from pathlib import Path
+
+# Keep a persistent diagnostic file outside the install directory. This survives
+# restarts and is writable for standard (non-admin) Windows installations.
+_DIAG_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData/Local"))) / "Mark LVI" / "logs"
+_DIAG_PATH = _DIAG_DIR / "ultra_diagnostics.log"
+_DIAG_HANDLE = None
+
+
+def write_ultra_diagnostic(message: str, exc: BaseException | None = None) -> None:
+    """Append flushed ULTRA lifecycle/errors to a user-writable log."""
+    global _DIAG_HANDLE
+    try:
+        _DIAG_DIR.mkdir(parents=True, exist_ok=True)
+        if _DIAG_HANDLE is None or _DIAG_HANDLE.closed:
+            _DIAG_HANDLE = _DIAG_PATH.open("a", encoding="utf-8", buffering=1)
+        stamp = datetime.now().astimezone().isoformat(timespec="milliseconds")
+        _DIAG_HANDLE.write(f"\\n[{stamp}] {message}\\n")
+        if exc is not None:
+            _DIAG_HANDLE.write("".join(traceback.format_exception(type(exc), exc, exc.__traceback__)))
+        _DIAG_HANDLE.flush()
+        os.fsync(_DIAG_HANDLE.fileno())
+    except Exception:
+        # Diagnostics must never become a new reason for the assistant to exit.
+        pass
+
+
+def _enable_ultra_crash_diagnostics() -> None:
+    """Ask Windows/Python to persist fatal native and unhandled thread traces."""
+    try:
+        _DIAG_DIR.mkdir(parents=True, exist_ok=True)
+        if _DIAG_HANDLE is None or _DIAG_HANDLE.closed:
+            write_ultra_diagnostic("ULTRA diagnostic logger initialized")
+        if _DIAG_HANDLE is not None:
+            try:
+                faulthandler.enable(file=_DIAG_HANDLE, all_threads=True)
+            except Exception as exc:
+                write_ultra_diagnostic("faulthandler could not be enabled", exc)
+        if hasattr(threading, "excepthook"):
+            previous_hook = threading.excepthook
+            def _thread_hook(args):
+                write_ultra_diagnostic(
+                    f"UNHANDLED THREAD EXCEPTION: {args.thread.name if args.thread else 'unknown'}",
+                    args.exc_value,
+                )
+                previous_hook(args)
+            threading.excepthook = _thread_hook
+    except Exception as exc:
+        write_ultra_diagnostic("Failed to initialize crash diagnostics", exc)
+
+
+_enable_ultra_crash_diagnostics()
 
 from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPen, QRadialGradient
@@ -22,6 +79,7 @@ class _HudCanvas(QWidget):
     def __init__(self, paint_callback, parent=None):
         super().__init__(parent)
         self._paint_callback = paint_callback
+        write_ultra_diagnostic("HUD canvas constructed")
         self.setMinimumHeight(300)
 
     def paintEvent(self, event):
@@ -32,7 +90,7 @@ class _HudCanvas(QWidget):
         try:
             self._paint_callback(event)
         except Exception as exc:
-            import traceback
+            write_ultra_diagnostic("EXCEPTION in _HudCanvas.paintEvent", exc)
             traceback.print_exc()
             try:
                 painter = QPainter(self)
@@ -170,6 +228,7 @@ class UltraHudOverlay(QWidget):
         self._gesture_since = 0.0
         self._last_action = 0.0
         self._paused = False
+        write_ultra_diagnostic("UltraHudOverlay.__init__ started")
 
         root = QVBoxLayout(self)
         root.setContentsMargins(34, 24, 34, 24)
@@ -220,6 +279,7 @@ class UltraHudOverlay(QWidget):
         # especially at 1440p/4K. 15 FPS keeps motion visible without starving
         # the assistant's audio/UI event loop.
         self._timer.start(66)
+        write_ultra_diagnostic("UltraHudOverlay.__init__ completed; animation timer started")
 
     def toggle_vision(self):
         if self._worker is not None:
@@ -396,6 +456,7 @@ class UltraHudOverlay(QWidget):
         super().keyPressEvent(event)
 
     def closeEvent(self, event):
+        write_ultra_diagnostic("UltraHudOverlay.closeEvent entered")
         # A camera backend can block inside cap.read(). If the worker has not
         # exited yet, keep this widget (and its QThread wrapper) alive and retry
         # closing only after Qt reports that the worker has finished.
@@ -409,6 +470,7 @@ class UltraHudOverlay(QWidget):
                 except (TypeError, RuntimeError):
                     pass
                 worker.finished.connect(self.close)
+                write_ultra_diagnostic("Overlay close deferred: camera worker still running")
                 event.ignore()
                 # Close may race with the signal connection: if the worker
                 # exited just before connect(), finished has already fired.
@@ -419,4 +481,5 @@ class UltraHudOverlay(QWidget):
                 return
             self._worker = None
         self._timer.stop()
+        write_ultra_diagnostic("Overlay close accepted; timer stopped")
         event.accept()
