@@ -16,6 +16,18 @@ from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPen, QRadialGradient
 from PyQt6.QtWidgets import QWidget, QLineEdit, QPushButton, QLabel, QHBoxLayout, QVBoxLayout
 
 
+class _HudCanvas(QWidget):
+    """Canvas with a real Qt virtual paintEvent override."""
+
+    def __init__(self, paint_callback, parent=None):
+        super().__init__(parent)
+        self._paint_callback = paint_callback
+        self.setMinimumHeight(300)
+
+    def paintEvent(self, event):
+        self._paint_callback(event)
+
+
 class _HandWorker(QThread):
     frame_ready = pyqtSignal(QImage)
     hand_update = pyqtSignal(str, float, float)
@@ -151,9 +163,7 @@ class UltraHudOverlay(QWidget):
         top.addWidget(close)
         root.addLayout(top)
 
-        self._canvas = QWidget()
-        self._canvas.setMinimumHeight(300)
-        self._canvas.paintEvent = self._paint_canvas
+        self._canvas = _HudCanvas(self._paint_canvas, self)
         root.addWidget(self._canvas, 1)
 
         controls = QHBoxLayout()
