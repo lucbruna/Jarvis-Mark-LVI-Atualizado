@@ -42,6 +42,15 @@ python -m pip install -r requirements-optional.txt
 python -m playwright install chromium
 ```
 
+> **Nota sobre extras em Python 3.15+:** `faster-whisper` depende de `av` (PyAV),
+> que ainda não publica wheels para Python 3.15 e exige compilação local. Use
+> **Python 3.11** (recomendado e validado na CI) se quiser ditado local com
+> Whisper. `mediapipe` pode puxar `opencv-contrib-python` e substituir o módulo
+> `cv2` de `opencv-python`; ao instalar, verifique com
+> `python -c "import cv2; print(cv2.__version__)"` e, se houver conflito,
+> reinstale `opencv-python` por último. Sem esses extras o app continua
+> funcionando com gestos OpenCV, voz do sistema/nuvem e visão por provedor.
+
 ### Build e instalador Windows
 
 Os scripts de build e o instalador usam o **mesmo** caminho de saída:
