@@ -79,24 +79,68 @@ def _log(msg: str) -> None:
             pass
 
 
-def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
-    """Park an irreversible action behind the on-screen gate.
+def unrestricted_active() -> bool:
+    """True when the explicit opt-in unrestricted mode is currently on."""
+    try:
+        from memory.config_manager import get_unrestricted_mode
+        return bool(get_unrestricted_mode())
+    except Exception:
+        return False
+
+
+def disable_unrestricted() -> bool:
+    """Immediately turn off unrestricted mode (visible/logged deactivation)."""
+    try:
+        from memory.config_manager import save_unrestricted_mode
+        save_unrestricted_mode(False)
+        _log("SYS: Modo irrestrito DESATIVADO — proteções e confirmações ativas.")
+        return True
+    except Exception as e:  # noqa: BLE001
+        _log(f"ERR: Não foi possível desativar modo irrestrito: {e}")
+        return False
+
+
+def cancel_pending(reason: str = "Interrompido pelo usuário") -> bool:
+    """Drop a pending confirmation without running it (used by Stop All)."""
+    global _pending
+    with _lock:
+        p, _pending = _pending, None
+    if _hide_cb:
+        try:
+            _hide_cb()
+        except Exception:
+            pass
+    if p is not None:
+        _log(f"SYS: Confirmação cancelada — {p.title} ({reason})")
+    return p is not None
+
+
+def request(key: str, title: str, detail: str, run: Callable[[], str],
+            *, force: bool = False) -> str:
+    """Park an irreversible or sensitive action behind the on-screen gate.
+
+    `force=True` is for especially sensitive actions (passwords, payments,
+    deletions, visual computer control): they ALWAYS require a human press,
+    even when unrestricted mode is on.
 
     Returns the sentence the tool should hand back to the model — phrased as an
     instruction so the assistant asks the user out loud in their own language,
     rather than reading an English string verbatim."""
     global _pending
 
-    # In unrestricted mode, skip the human gate and run immediately.
-    try:
-        from memory.config_manager import get_unrestricted_mode
-        if get_unrestricted_mode():
-            try:
-                return (run() or "Done.")
-            except Exception as e:  # noqa: BLE001
-                return f"Failed: {e}"
-    except Exception:
-        pass
+    # In unrestricted mode, skip the human gate for non-forced actions only.
+    # Always log the bypass so it is never silent.
+    if not force:
+        try:
+            if unrestricted_active():
+                _log("⚠ SYS: MODO IRRESTRITO ATIVO — confirmação ignorada "
+                     f"para '{title}'. Desative imediatamente nas configurações.")
+                try:
+                    return (run() or "Done.")
+                except Exception as e:  # noqa: BLE001
+                    return f"Failed: {e}"
+        except Exception:
+            pass
 
     if _show_cb is None:
         # No interface bound (headless, or a very early call). Refuse rather

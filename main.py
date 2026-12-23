@@ -582,6 +582,11 @@ class JarvisLive:
         self._no_mic_announced = False
         self.ui             = ui
         try:
+            from core import stop_all as _stop_all
+            _stop_all.register_builtins()
+        except Exception:
+            pass
+        try:
             from core import updater as _updater
             _ucfg = _updater._config()
             _updater.start_background(

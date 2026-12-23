@@ -40,7 +40,7 @@ Persistência: `memory/config_manager.py` → `save_hud_style("ultra3d")`
 
 ---
 
-## 2. Acesso Facial e Desbloqueio (`core/face_engine.py`, `plugins/face_auth.py`)
+## 2. Identidade Facial e Bloqueio (`core/face_engine.py`, `plugins/face_auth.py`)
 
 Cadastro e reconhecimento **100% offline** via OpenCV LBPH. Dados salvos em:
 
@@ -58,18 +58,21 @@ Comandos de voz / chamadas do plugin `face_auth`:
 | `enroll` | Captura `samples` (10–40, padrão 20) frames da webcam e cadastra `name` |
 | `identify` | Diz quem está à frente da câmera |
 | `list` | Lista pessoas cadastradas |
-| `set_pin` | Define PIN de 4–12 dígitos como fallback |
+| `set_pin` | Define PIN de 4–12 dígitos como fallback local de identidade |
+| `verify_pin` | Verifica o PIN local sem desbloquear o Windows |
 | `lock` | Bloqueia a estação de trabalho (Windows `LockWorkStation`) |
-| `unlock` | Desbloqueia com reconhecimento facial ou `pin` |
-| `watch` | Monitora a câmera e desbloqueia automaticamente quando o dono volta |
+| `unlock` | **Não suportado**: recusa e explica que desbloqueio do Windows exige Windows Hello / Credential Provider |
+| `watch` | Monitoramento passivo de presença (apenas registra identidade; nunca desbloqueia nem bloqueia) |
 | `stop_watch` | Encerra o monitoramento |
 
 Exemplos: *"cadastre meu rosto como Tom"*, *"quem está na câmera"*,
-*"desbloquear com o rosto"*, *"bloquear o computador"*, *"monitorar meu rosto"*.
+*"bloquear o computador"*, *"monitorar meu rosto"*.
 
-> Nota de segurança: LBPH é um reconhecedor local simples, não biometria
-> criptográfica. Use o PIN como contingência e não o trate como controle de
-> acesso de alta segurança.
+> **Importante (segurança):** o JARVIS **não desbloqueia o Windows** por
+> reconhecimento facial. LBPH é um reconhecedor local simples, **sem detecção de
+> vivacidade** — uma foto ou vídeo apresentado à câmera pode enganá-lo. Não é
+> autenticação forte nem controle de acesso. Para desbloqueio real do Windows,
+> use **Windows Hello** ou um **Credential Provider** suportado pelo sistema.
 
 ---
 
@@ -194,7 +197,7 @@ core/holo3d.py                    # palco 3D software
 core/face_engine.py               # LBPH local
 core/gesture_engine.py            # MediaPipe / OpenCV + debounce
 core/dictation.py                 # Whisper + pontuação falada
-plugins/face_auth.py              # comandos de rosto / lock / unlock
+plugins/face_auth.py              # identidade facial / lock (sem unlock do Windows)
 plugins/hand_gesture_control.py   # comandos de gesto / cursor
 plugins/voice_dictation.py        # comandos de ditado
 plugins/webcam_vision.py          # comandos de câmera / vigilância

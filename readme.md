@@ -29,8 +29,9 @@
 
 ### 👁️ Face, hands, voice & webcam (100% local)
 - **`face_auth`**: enroll faces from the webcam (offline OpenCV LBPH), identify
-  who is present, set a fallback PIN, lock/unlock the computer by face, and
-  auto-unlock when the owner returns.
+  who is present, set a local identity PIN, and lock the workstation on request.
+  **Does not unlock Windows** (LBPH has no liveness protection; use Windows
+  Hello / a Credential Provider for real session unlock).
 - **`hand_gesture_control`**: MediaPipe Hands (with OpenCV motion fallback) —
   open palm, fist, point, pinch-click, peace screenshot, thumbs up/down, OK,
   wave, swipes and hands-free cursor movement. Events are debounced.
