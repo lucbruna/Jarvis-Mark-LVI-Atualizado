@@ -33,18 +33,28 @@ câmera do portão"*, *"descobrir câmeras ONVIF"*, *"eventos das câmeras"*,
 
 ## Segurança
 
-- **Somente LAN:** hosts são resolvidos e validados contra intervalos privados,
-  loopback/link-local ou uma lista explícita de CIDRs (`allowed_subnets`).
-  Endereços públicos e de metadados de nuvem são bloqueados antes de qualquer
-  conexão (proteção contra SSRF).
-- **Senhas cifradas em repouso** com Fernet (`cryptography`, já incluído em
-  `requirements.txt`) ou DPAPI no Windows. A chave local fica em
-  `config/.residential_key` com permissões restritas; arquivos, chave e
+- **Somente LAN, IP pinado:** o hostname é resolvido uma única vez, IPv4-mapped
+  IPv6 é normalizado e o IP validado é gravado na URL usada pelo OpenCV,
+  impedindo DNS rebinding entre a validação e a abertura do stream. Endereços
+  não especificados (`0.0.0.0`, `::`), multicast, broadcast, link-local
+  (`169.254.0.0/16`, incluindo metadados `169.254.169.254`), NAT64 e intervalos
+  reservados são bloqueados mesmo com CIDR customizado (`allowed_subnets`).
+  Essa política é aplicada em teste, snapshot, prévia, monitor e abertura.
+- **Credenciais separadas e cifradas:** `usuário` e `senha` ficam em campos
+  próprios, e a senha é cifrada com Fernet (`cryptography`, em
+  `requirements.txt`) ou DPAPI no Windows. Se uma URL antiga continha
+  `user:pass@` ou token na query, a configuração é migrada automaticamente na
+  primeira leitura: a URL salva fica sem credenciais, a senha vai para
+  `password_enc` e a query sensível para `url_enc` cifrado. A chave local fica
+  em `config/.residential_key` com permissões restritas; arquivos, chave e
   snapshots estão no `.gitignore`.
-- **Nunca expostas:** senhas e credenciais de URL são removidas de logs,
-  mensagens de erro, lista de câmeras da UI e respostas ao modelo.
+- **Nunca expostas:** senhas, tokens e URLs com credenciais são removidos de
+  logs (inclusive argumentos de ferramentas em `main.py`), mensagens de erro,
+  lista de câmeras da UI e respostas ao modelo.
 - **Desligado por padrão:** nenhuma câmera é aberta e nenhum pacote ONVIF é
-  enviado até o usuário agir explicitamente.
+  enviado até o usuário agir explicitamente. HUD e plugin compartilham uma
+  única instância de `ResidentialMonitor`; câmeras offline entram em backoff
+  exponencial e aparecem como `offline` no painel.
 
 ## Desempenho
 

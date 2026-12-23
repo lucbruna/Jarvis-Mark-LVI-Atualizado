@@ -183,7 +183,7 @@ Dependências opcionais por recurso:
 | Recurso | Pacote |
 | --- | --- |
 | HUD 3D | `numpy`, `PyQt6` (base) |
-| Reconhecimento facial, visão, gestos (fallback) | `opencv-python` |
+| Reconhecimento facial, visão, gestos (fallback) | `opencv-contrib-python` (inclui `cv2.face`/LBPH; não instalar `opencv-python` junto) |
 | Gestos completos (21 landmarks) | `mediapipe` |
 | Ditado local | `faster-whisper` |
 

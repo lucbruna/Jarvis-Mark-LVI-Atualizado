@@ -2661,6 +2661,8 @@ class ResidentialVisionOverlay(_HudOverlay):
         self._selected_id = ""
         self._cap = None
         self._cap_id = ""
+        self._cap_url = ""
+        self._cap_lock = threading.Lock()
         self._preview_on = False
 
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -2751,9 +2753,14 @@ class ResidentialVisionOverlay(_HudOverlay):
 
         row2 = QHBoxLayout()
         row2.addWidget(_btn("DESCOBRIR ONVIF", self._discover))
-        self._watch_btn = _btn("INICIAR VIGILÂNCIA", self._toggle_watch)
-        row2.addWidget(self._watch_btn)
+        self._cam_watch_btn = _btn("MONITORAR CÂMERA", self._toggle_camera_watch)
+        row2.addWidget(self._cam_watch_btn)
         left.addLayout(row2)
+
+        row3 = QHBoxLayout()
+        self._watch_btn = _btn("INICIAR VIGILÂNCIA", self._toggle_watch)
+        row3.addWidget(self._watch_btn)
+        left.addLayout(row3)
         cols.addLayout(left, 3)
 
         cap_lbl = QLabel("PRÉVIA AO VIVO")
@@ -2790,6 +2797,9 @@ class ResidentialVisionOverlay(_HudOverlay):
         self._timer = QTimer(self)
         self._timer.setInterval(700)
         self._timer.timeout.connect(self._grab_preview)
+        self._events_timer = QTimer(self)
+        self._events_timer.setInterval(2000)
+        self._events_timer.timeout.connect(self._refresh)
         self._refresh()
 
     def _set_status(self, text: str) -> None:
@@ -2798,19 +2808,37 @@ class ResidentialVisionOverlay(_HudOverlay):
     def _refresh(self) -> None:
         from core import residential_vision as rv
         cams = rv.public_cameras()
+        mon = rv.ResidentialMonitor.shared()
+        status = mon.camera_status()
+        current = self._list.currentItem()
+        keep_id = (current.data(Qt.ItemDataRole.UserRole)
+                   if current is not None else self._selected_id)
+        self._list.blockSignals(True)
         self._list.clear()
         for c in cams:
+            st = status.get(c["id"], {}).get("state", "")
+            flag = "  ●" if c.get("enabled") else ""
+            if st == "offline":
+                flag += "  ⚠ offline"
+            elif st == "online":
+                flag += "  ✓"
             item = QListWidgetItem(
-                f"{c.get('name', '?')}  [{c['id']}]  {c['kind']} {c['host']}"
-                f"{'  ●' if c.get('enabled') else ''}")
+                f"{c.get('name', '?')}  [{c['id']}]  {c['kind']} {c['host']}{flag}")
             item.setData(Qt.ItemDataRole.UserRole, c["id"])
             self._list.addItem(item)
-        mon = getattr(rv.ResidentialMonitor, "_ui_instance", None)
-        watch = bool(mon and mon.running)
+            if str(c["id"]) == str(keep_id):
+                self._list.setCurrentItem(item)
+        self._list.blockSignals(False)
+        watch = mon.running
         self._watch_btn.setText("PARAR VIGILÂNCIA" if watch else "INICIAR VIGILÂNCIA")
+        selected = next((c for c in cams if str(c["id"]) == str(self._selected_id)), None)
+        self._cam_watch_btn.setText(
+            "DESATIVAR CÂMERA" if selected and selected.get("enabled")
+            else "MONITORAR CÂMERA")
+        self._cam_watch_btn.setEnabled(bool(selected))
         self._status_lbl.setText(
             f"{len(cams)} câmera(s) · vigilância "
-            f"{'ATIVA' if watch else 'DESLIGADA'} · {rv.hardware_info()['backend']} · LAN apenas"
+            f"{'ATIVA' if watch else 'DESLIGADA'} · {rv.hardware_info()['backend']} · LAN pinada"
         )
         events = rv.load_events(limit=12)
         self._events.setPlainText("\n".join(
@@ -2911,24 +2939,45 @@ class ResidentialVisionOverlay(_HudOverlay):
 
     def _toggle_watch(self):
         from core import residential_vision as rv
-        mon = getattr(rv.ResidentialMonitor, "_ui_instance", None)
-        if mon and mon.running:
+        mon = rv.ResidentialMonitor.shared(on_event=self._on_event)
+        if mon.running:
+            rv.set_monitoring(None, False)
             mon.stop()
-            self._set_status("Vigilância desligada.")
+            self._set_status("Vigilância desligada; câmeras desativadas.")
         else:
             cams = rv.public_cameras()
             if not cams:
                 self._set_status("Cadastre uma câmera antes de iniciar.")
                 return
-            full = rv.load_cameras(include_secrets=True)
-            for cam in full:
-                cam["enabled"] = True
-            rv.save_cameras(full)
-            if mon is None:
-                mon = rv.ResidentialMonitor(on_event=self._on_event, interval=1.5)
-                rv.ResidentialMonitor._ui_instance = mon
+            # Se uma câmera está selecionada, liga somente ela; caso contrário,
+            # liga todas as cadastradas.
+            target = self._selected_id or None
+            changed = rv.set_monitoring(target, True)
+            if not changed:
+                self._set_status("Nenhuma câmera disponível para monitorar.")
+                return
             mon.start()
-            self._set_status("Vigilância residencial ativa (detecção em CPU).")
+            self._set_status(
+                f"Vigilância residencial ativa em {changed} câmera(s) (detecção em CPU).")
+        self._refresh()
+
+    def _toggle_camera_watch(self):
+        from core import residential_vision as rv
+        cam = self._selected_camera()
+        if not cam:
+            self._set_status("Selecione uma câmera.")
+            return
+        enabled = not bool(cam.get("enabled"))
+        rv.set_monitoring(cam["id"], enabled)
+        mon = rv.ResidentialMonitor.shared(on_event=self._on_event)
+        if enabled:
+            mon.start()
+            self._set_status(f"Câmera '{cam['name']}' monitorada.")
+        else:
+            remaining = [c for c in rv.public_cameras() if c.get("enabled")]
+            if not remaining:
+                mon.stop()
+            self._set_status(f"Câmera '{cam['name']}' desativada.")
         self._refresh()
 
     def _on_event(self, event: dict):
@@ -2947,13 +2996,16 @@ class ResidentialVisionOverlay(_HudOverlay):
             self._preview_lbl.setText("Sem imagem")
 
     def _release_cap(self):
-        if self._cap is not None:
+        with self._cap_lock:
+            cap = self._cap
+            self._cap = None
+            self._cap_id = ""
+            self._cap_url = ""
+        if cap is not None:
             try:
-                self._cap.release()
+                cap.release()
             except Exception:
                 pass
-        self._cap = None
-        self._cap_id = ""
 
     def _grab_preview(self):
         # Run the network read off the Qt thread: an unreachable RTSP stream must
@@ -2964,20 +3016,42 @@ class ResidentialVisionOverlay(_HudOverlay):
         if not cam:
             return
         self._busy = True
-        import threading
 
         def _work():
             import cv2
+            cap = None
             try:
-                if self._cap_id != cam["id"]:
-                    self._release_cap()
-                    self._cap = self._rv._open_capture(
-                        self._rv.camera_url(cam), 1200, 1200)
-                    self._cap_id = cam["id"]
-                if self._cap is None or not self._cap.isOpened():
+                url = self._rv.camera_url(cam)
+                allowed = cam.get("allowed_subnets")
+                # Mesma política de validação/pinagem usada por teste e snapshot.
+                pinned = self._rv.validate_target(url, allowed)
+                url = self._rv._replace_host(url, pinned)
+                old = None
+                with self._cap_lock:
+                    reuse = (self._cap is not None and self._cap_id == cam["id"]
+                             and self._cap_url == url)
+                    if not reuse:
+                        old = self._cap
+                        self._cap = None
+                        self._cap_id = ""
+                        self._cap_url = ""
+                    else:
+                        cap = self._cap
+                if old is not None and not reuse:
+                    try:
+                        old.release()
+                    except Exception:
+                        pass
+                if not reuse:
+                    cap = self._rv._open_capture(url, 1200, 1200, allowed)
+                    with self._cap_lock:
+                        self._cap = cap
+                        self._cap_id = cam["id"]
+                        self._cap_url = url
+                if cap is None or not cap.isOpened():
                     self._preview.emit(None, "Câmera offline")
                     return
-                ok, frame = self._cap.read()
+                ok, frame = cap.read()
                 if not ok or frame is None:
                     self._preview.emit(None, "Sem imagem")
                     return
@@ -3001,7 +3075,13 @@ class ResidentialVisionOverlay(_HudOverlay):
         elif err:
             self._preview_lbl.setText(err[:40])
 
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._events_timer.start()
+        self._refresh()
+
     def hideEvent(self, e):
+        self._events_timer.stop()
         self._timer.stop()
         self._preview_on = False
         self._release_cap()

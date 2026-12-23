@@ -43,7 +43,9 @@ pyperclip
 
 # ── Vision & media ────────────────────────────────────────────────────────────
 pillow>=10,<13
-opencv-python>=4.8,<5
+# opencv-contrib-python inclui cv2.face (LBPH usado em core/face_engine.py).
+# Nunca instale opencv-python junto: as duas distribuições conflitam no módulo cv2.
+opencv-contrib-python>=4.8,<5
 mss>=9,<11
 
 # ── System, files & documents ─────────────────────────────────────────────────
