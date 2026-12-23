@@ -5688,6 +5688,10 @@ class MainWindow(QMainWindow):
         else:
             self.write_log("SYS: Assistant command channel is not ready.")
 
+    def _on_ultra_hud_destroyed(self, *_args) -> None:
+        """Drop the Python reference after Qt destroys the overlay object."""
+        self._ultra_hud = None
+
     def _toggle_ultra_hud(self) -> None:
         """Open/close the cinematic HUD without replacing the existing UI."""
         try:
@@ -5701,6 +5705,10 @@ class MainWindow(QMainWindow):
                 command_callback=self._dispatch_ultra_command,
                 parent=self,
             )
+            # ESC and the HUD close button may destroy the Qt window directly.
+            # Clear the Python reference as soon as Qt destroys its C++ object;
+            # otherwise the next click can call isVisible() on a deleted wrapper.
+            self._ultra_hud.destroyed.connect(self._on_ultra_hud_destroyed)
             self._ultra_hud.showFullScreen()
             self.write_log("SYS: JARVIS ULTRA command centre online. Ctrl+Shift+J to toggle.")
         except Exception as exc:
