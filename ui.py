@@ -457,7 +457,7 @@ class HudCanvas(QWidget):
             self.hud_style = get_hud_style()
             self.compact = get_hud_compact()
         except Exception:
-            self.hud_style = "face"
+            self.hud_style = "ultra3d"
             self.compact = False
         self._status_line = ""
         self._status_refresh = 0.0
