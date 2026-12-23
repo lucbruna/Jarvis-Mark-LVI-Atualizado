@@ -1819,8 +1819,19 @@ class CustomizeOverlay(QWidget):
         self._unlocked_toggle.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
         self._unlocked_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
         self._style_unlocked(self._unlocked_toggle)
-        self._unlocked_toggle.toggled.connect(
-            lambda _: self._style_unlocked(self._unlocked_toggle))
+        def _on_unrestricted_toggled(checked: bool):
+            self._style_unlocked(self._unlocked_toggle)
+            try:
+                from core import confirm
+                if checked:
+                    from memory.config_manager import save_unrestricted_mode
+                    save_unrestricted_mode(True)
+                    confirm._log("⚠ SYS: MODO IRRESTRITO ATIVADO — proteções desligadas; desative no aviso vermelho do HUD.")
+                else:
+                    confirm.disable_unrestricted()
+            except Exception:
+                pass
+        self._unlocked_toggle.toggled.connect(_on_unrestricted_toggled)
         lay.addWidget(_lbl("UNRESTRICTED MODE  (disable safety guards)", 8,
                            color=C.TEXT_DIM, align=Qt.AlignmentFlag.AlignLeft))
         lay.addWidget(self._unlocked_toggle)
@@ -1934,7 +1945,8 @@ class CustomizeOverlay(QWidget):
 
     def _style_unlocked(self, btn: QPushButton):
         on = btn.isChecked()
-        btn.setText("ON  (unrestricted)" if on else "OFF  (safe)")
+        btn.setText("⚠ ON — MODO IRRESTRITO (clique para desativar)" if on
+                    else "OFF — proteções ativas")
         if on:
             btn.setStyleSheet(f"QPushButton {{ background: rgba(255,60,60,40); color: {C.RED}; "
                               f"border: 1px solid {C.RED}; border-radius: 3px; }}")
@@ -6411,7 +6423,28 @@ class MainWindow(QMainWindow):
             return l
 
         lay.addWidget(_badge(APP_VERSION, C.PRI_DIM))
-        lay.addSpacing(8)
+        lay.addSpacing(6)
+        self._unrestricted_badge = QPushButton("⚠ MODO IRRESTRITO — DESATIVAR")
+        self._unrestricted_badge.setFixedHeight(22)
+        self._unrestricted_badge.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        self._unrestricted_badge.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._unrestricted_badge.setStyleSheet(
+            f"QPushButton {{ background: rgba(255,60,60,45); color: {C.RED}; "
+            f"border: 1px solid {C.RED}; border-radius: 3px; padding: 0 6px; }}")
+        self._unrestricted_badge.clicked.connect(self._disable_unrestricted_now)
+        self._unrestricted_badge.setVisible(False)
+        lay.addWidget(self._unrestricted_badge)
+        self._stop_all_btn = QPushButton("■ STOP ALL")
+        self._stop_all_btn.setFixedHeight(22)
+        self._stop_all_btn.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        self._stop_all_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._stop_all_btn.setToolTip("Interrompe tarefas, agentes, confirmações e sensores")
+        self._stop_all_btn.setStyleSheet(
+            f"QPushButton {{ background: transparent; color: {C.RED}; "
+            f"border: 1px solid {C.TEXT_DIM}; border-radius: 3px; padding: 0 6px; }}")
+        self._stop_all_btn.clicked.connect(self._stop_all_now)
+        lay.addWidget(self._stop_all_btn)
+        lay.addSpacing(6)
         self._drawer_btn = QPushButton("⚙")
         self._drawer_btn.setFixedSize(26, 26)
         self._drawer_btn.setFont(QFont("Courier New", 11))
@@ -6493,7 +6526,40 @@ class MainWindow(QMainWindow):
         self._date_lbl.setAlignment(Qt.AlignmentFlag.AlignRight)
         right_col.addWidget(self._date_lbl)
         lay.addLayout(right_col)
+        self._refresh_unrestricted_badge()
         return w
+
+    def _refresh_unrestricted_badge(self, announce: bool = False):
+        try:
+            from core import confirm
+            active = confirm.unrestricted_active()
+        except Exception:
+            active = False
+        self._unrestricted_badge.setVisible(active)
+        if announce and active:
+            try:
+                self._log.append_log("⚠ SYS: MODO IRRESTRITO ATIVO — proteções e confirmações desligadas. Clique no aviso vermelho para desativar.")
+            except Exception:
+                pass
+
+    def _disable_unrestricted_now(self):
+        try:
+            from core import confirm
+            confirm.disable_unrestricted()
+        finally:
+            self._refresh_unrestricted_badge()
+            try:
+                self._log.append_log("SYS: Modo irrestrito desativado; proteções restabelecidas.")
+            except Exception:
+                pass
+
+    def _stop_all_now(self):
+        try:
+            from core import stop_all
+            res = stop_all.request_stop("HUD Stop All")
+            self._log.append_log(f"SYS: Stop All — interrompidos: {', '.join(res['stopped']) or 'nenhum'}.")
+        except Exception as e:
+            self._log.append_log(f"ERR: Stop All falhou: {e}")
 
     def _tick_clock(self):
         self._clock_lbl.setText(time.strftime("%H:%M:%S"))

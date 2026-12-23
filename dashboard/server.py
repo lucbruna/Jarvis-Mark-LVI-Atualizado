@@ -1,9 +1,9 @@
-"""
-dashboard/server.py — JARVIS Local HTTP Dashboard
+﻿"""
+dashboard/server.py â€” JARVIS Local HTTP Dashboard
 
 HTTPS on port 8000 with a self-signed certificate generated on first run, plus
 a second layer inside it: commands are encrypted with AES-256-GCM under a key
-derived from the pairing code with PBKDF2. Both layers are required — the
+derived from the pairing code with PBKDF2. Both layers are required â€” the
 server refuses to start without TLS rather than quietly serving in clear.
 
 Install deps:  pip install fastapi "uvicorn[standard]" cryptography
@@ -29,7 +29,7 @@ try:
 except ImportError:
     pass
 
-# python-multipart is required for file uploads — optional dependency
+# python-multipart is required for file uploads â€” optional dependency
 _UPLOAD_OK = False
 try:
     from fastapi import UploadFile, File as FastAPIFile
@@ -44,7 +44,7 @@ STATIC_DIR  = Path(__file__).parent / "static"
 # They are not the same, and that is the fix for the most confusing failure
 # this dashboard had. A bare `192.168.1.108:8000` typed into a phone browser is
 # tried over HTTP; against a TLS listener that means the connection is accepted,
-# found to carry no handshake, and closed — which Chrome reports as "refused to
+# found to carry no handshake, and closed â€” which Chrome reports as "refused to
 # connect". The server is running perfectly and the user is told it is off.
 #
 # So the port people reach for answers in the protocol they reach for it with,
@@ -82,7 +82,7 @@ def _get_gemini_key() -> str | None:
 _KEY_CHARS = [c for c in (string.ascii_uppercase + string.digits)
               if c not in ('O', 'I', 'L', '0', '1')]
 
-# ── AES-256-CBC ───────────────────────────────────────────────────────────────
+# â”€â”€ AES-256-CBC â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 _AES_SALT = b'JARVIS-DASHBOARD-v1'
 
 
@@ -91,7 +91,7 @@ _AES_SALT = b'JARVIS-DASHBOARD-v1'
 # WHY THIS IS NOT ONE ROUND OF SHA-256, WHICH IS WHAT IT WAS
 #     The pairing key is short because a person has to read it off a screen and
 #     type it into a phone. Eight characters from a 31-letter alphabet is about
-#     forty bits — fine against someone guessing at the login endpoint, which
+#     forty bits â€” fine against someone guessing at the login endpoint, which
 #     is rate limited below, and NOT fine against someone who captured one
 #     encrypted command and can guess offline as fast as their GPU allows.
 #
@@ -103,14 +103,14 @@ _KDF_ROUNDS = 200_000
 
 
 def _derive_key(session_key: str) -> bytes:
-    """Pairing key → 32-byte AES-256 key, deliberately slowly. See _KDF_ROUNDS."""
+    """Pairing key â†’ 32-byte AES-256 key, deliberately slowly. See _KDF_ROUNDS."""
     return hashlib.pbkdf2_hmac(
         "sha256", session_key.encode("utf-8"), _AES_SALT, _KDF_ROUNDS, dklen=32
     )
 
 
 def _decrypt(aes_key: bytes, enc_b64: str) -> str:
-    """Decrypt base64(nonce[12] ‖ ciphertext‖tag) with AES-256-GCM.
+    """Decrypt base64(nonce[12] â€– ciphertextâ€–tag) with AES-256-GCM.
 
     GCM RATHER THAN THE CBC THIS REPLACES
         CBC has no authentication. It hides a message and does nothing to stop
@@ -118,7 +118,7 @@ def _decrypt(aes_key: bytes, enc_b64: str) -> str:
         ciphertext and the server decrypts whatever falls out, with no way to
         tell. For a channel whose whole purpose is carrying commands to an
         assistant that opens applications and sends messages, "the text was
-        secret" is the smaller half of what matters — "the text is the one that
+        secret" is the smaller half of what matters â€” "the text is the one that
         was sent" is the other half, and CBC never provided it.
 
         GCM authenticates as it decrypts. A single altered byte raises
@@ -156,7 +156,7 @@ def blocking_firewall_rules() -> list:
 
     # Cached for the process. Reading every inbound rule costs about a second,
     # and this is called from the Qt thread when the Remote Control panel
-    # opens — a second of frozen interface every time, for an answer that only
+    # opens â€” a second of frozen interface every time, for an answer that only
     # changes when somebody edits their firewall.
     global _BLOCK_CACHE
     if _BLOCK_CACHE is not None:
@@ -201,21 +201,21 @@ def blocking_firewall_rules() -> list:
 def _ensure_network_access(*ports: int) -> None:
     """Cross-platform, best-effort: open port in the OS firewall for LAN access.
 
-    Runs in a background thread — never blocks uvicorn startup.
+    Runs in a background thread â€” never blocks uvicorn startup.
 
     Windows : writes a .bat file, runs it elevated via Windows ShellExecuteW
               (native UAC dialog, guaranteed to appear). One-time setup.
     macOS   : osascript admin dialog if the Application Firewall is on.
-    Linux   : pkexec GUI → sudo -n → prints manual command as fallback.
+    Linux   : pkexec GUI â†’ sudo -n â†’ prints manual command as fallback.
     """
     import sys, subprocess, os, tempfile, threading
 
-    # ── Windows ──────────────────────────────────────────────────────────────
+    # â”€â”€ Windows â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     if sys.platform == "win32":
         import ctypes, time
 
         # Every port in one pass. Called once per port, this asked for
-        # elevation once per port — two UAC dialogs for one dashboard, and two
+        # elevation once per port â€” two UAC dialogs for one dashboard, and two
         # racing .bat files whose output interleaved into contradictory
         # messages on the console.
         port_rules = {pt: f"JARVIS Dashboard Port {pt}" for pt in ports}
@@ -226,7 +226,7 @@ def _ensure_network_access(*ports: int) -> None:
         # THIS IS THE BUG THAT MADE THE PHONE UNREACHABLE FROM THE SHORTCUT.
         #     Started from an editor the app runs under `python.exe`. The
         #     desktop shortcut targets `pythonw.exe`, so that there is no
-        #     console window — a different executable, and Windows Firewall
+        #     console window â€” a different executable, and Windows Firewall
         #     rules are per-executable. Allowing one said nothing about the
         #     other, and the symptom was a dashboard that worked when launched
         #     one way and "refused to connect" when launched the other, on the
@@ -260,7 +260,7 @@ def _ensure_network_access(*ports: int) -> None:
             except Exception:
                 return False
 
-        # One implementation, at module scope — see blocking_firewall_rules().
+        # One implementation, at module scope â€” see blocking_firewall_rules().
         # There were briefly two, and they disagreed about their return type,
         # which surfaced as 'too many values to unpack' in the error path.
         blocked      = blocking_firewall_rules()
@@ -273,13 +273,13 @@ def _ensure_network_access(*ports: int) -> None:
             print(f"[Dashboard] Windows is BLOCKING inbound connections to "
                   f"{', '.join(sorted(set(os.path.basename(e) for e in py_exes)))} "
                   f"({len(blocked)} block rule(s)). Your phone cannot reach the "
-                  f"dashboard until those are removed — asking for permission "
+                  f"dashboard until those are removed â€” asking for permission "
                   f"to do that now.")
 
         if not missing_ports and not need_prog and not need_private and not blocked:
             return  # already fully configured
 
-        # Build a .bat file — netsh + powershell, runs fast when elevated
+        # Build a .bat file â€” netsh + powershell, runs fast when elevated
         bat_lines = ["@echo off"]
         if need_private:
             bat_lines.append(
@@ -295,8 +295,8 @@ def _ensure_network_access(*ports: int) -> None:
                 f'localport={pt} action=allow'
             )
         # Remove the blocks FIRST. Adding an allow rule beside a block rule
-        # changes nothing at all — Windows resolves the conflict in the block's
-        # favour — so this is the line that actually fixes the connection.
+        # changes nothing at all â€” Windows resolves the conflict in the block's
+        # favour â€” so this is the line that actually fixes the connection.
         for rule_name in blocked:
             bat_lines.append(
                 f'netsh advfirewall firewall delete rule '
@@ -336,7 +336,7 @@ def _ensure_network_access(*ports: int) -> None:
                 pass
             return
 
-        # ── Try running directly (succeeds when already admin) ────────────────
+        # â”€â”€ Try running directly (succeeds when already admin) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         try:
             r = subprocess.run(
                 [bat_path], capture_output=True, timeout=8, shell=True
@@ -351,11 +351,11 @@ def _ensure_network_access(*ports: int) -> None:
         except Exception:
             pass
 
-        # ── ShellExecuteW: native UAC elevation (most reliable on Windows) ────
+        # â”€â”€ ShellExecuteW: native UAC elevation (most reliable on Windows) â”€â”€â”€â”€
         # ShellExecuteW with verb "runas" always shows the UAC dialog regardless
-        # of UAC level settings. Non-blocking — uvicorn is already running.
+        # of UAC level settings. Non-blocking â€” uvicorn is already running.
         print("[Dashboard] One-time network setup required.")
-        print("[Dashboard] >>> A Windows security dialog will appear — click 'Yes' <<<")
+        print("[Dashboard] >>> A Windows security dialog will appear â€” click 'Yes' <<<")
         try:
             ret = ctypes.windll.shell32.ShellExecuteW(
                 None,       # hwnd  (no parent window)
@@ -370,18 +370,18 @@ def _ensure_network_access(*ports: int) -> None:
                 # Sleep briefly so the rules are in place before the first retry.
                 time.sleep(2)
                 # CHECK, DO NOT ASSUME. ShellExecuteW succeeding means the
-                # dialog was accepted, not that netsh did what was asked — and
+                # dialog was accepted, not that netsh did what was asked â€” and
                 # the whole point of this release is not to report an outcome
                 # nobody looked at.
                 still = blocking_firewall_rules()
                 if still:
-                    print("[Dashboard] ⚠️  Windows is STILL blocking inbound "
+                    print("[Dashboard] âš ï¸  Windows is STILL blocking inbound "
                           "connections to this interpreter.")
-                    print("[Dashboard] ⚠️  Remove these by hand in Windows "
+                    print("[Dashboard] âš ï¸  Remove these by hand in Windows "
                           "Defender Firewall > Inbound Rules: "
                           + ", ".join(sorted({n for n, _ in still})))
                 else:
-                    print(f"[Dashboard] Network setup complete — "
+                    print(f"[Dashboard] Network setup complete â€” "
                           f"{', '.join(str(pt) for pt in ports)} open.")
                     print("[Dashboard] Refresh your phone browser to connect.")
             else:
@@ -410,7 +410,7 @@ def _ensure_network_access(*ports: int) -> None:
             threading.Thread(target=_cleanup, args=(bat_path,), daemon=True).start()
         return
 
-    # ── macOS ─────────────────────────────────────────────────────────────────
+    # â”€â”€ macOS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     if sys.platform == "darwin":
         fw_ctl = "/usr/libexec/ApplicationFirewall/socketfilterfw"
         try:
@@ -418,7 +418,7 @@ def _ensure_network_access(*ports: int) -> None:
                 [fw_ctl, "--getglobalstate"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
             )
             if "disabled" in r.stdout.lower():
-                return  # firewall off — nothing to do
+                return  # firewall off â€” nothing to do
 
             py = sys.executable
             listed = subprocess.run(
@@ -427,7 +427,7 @@ def _ensure_network_access(*ports: int) -> None:
             if py in listed.stdout:
                 return  # already allowed
 
-            print("[Dashboard] One-time network setup — enter your password in the macOS dialog.")
+            print("[Dashboard] One-time network setup â€” enter your password in the macOS dialog.")
             subprocess.run(
                 ["osascript", "-e",
                  f'do shell script "{fw_ctl} --add {py} && {fw_ctl} --unblockapp {py}"'
@@ -435,10 +435,10 @@ def _ensure_network_access(*ports: int) -> None:
                 timeout=60,
             )
         except Exception:
-            pass  # macOS firewall is off by default — silent failure is fine
+            pass  # macOS firewall is off by default â€” silent failure is fine
         return
 
-    # ── Linux ─────────────────────────────────────────────────────────────────
+    # â”€â”€ Linux â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     def _privileged(cmd: list[str]) -> bool:
         for prefix in (["pkexec"], ["sudo", "-n"]):
             try:
@@ -483,12 +483,12 @@ def _ensure_network_access(*ports: int) -> None:
             else:
                 print(f"[Dashboard] Run manually:  sudo iptables -A INPUT -p tcp --dport {port} -j ACCEPT")
     except FileNotFoundError:
-        pass  # no iptables means firewall is probably off — nothing to do
+        pass  # no iptables means firewall is probably off â€” nothing to do
 
 
 
 
-# ── helpers ───────────────────────────────────────────────────────────────────
+# â”€â”€ helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def _local_ip() -> str:
     """Return the best LAN-facing IPv4 address, no internet required."""
@@ -536,7 +536,7 @@ def _ensure_certs() -> bool:
     its own key, costs about a second, and happens exactly once.
 
     Returns True when a usable pair exists afterwards; False leaves the caller on
-    plain HTTP, which still works — the QR code simply encodes http:// instead.
+    plain HTTP, which still works â€” the QR code simply encodes http:// instead.
     """
     certs = BASE_DIR / "config" / "certs"
     key_p = certs / "jarvis.key"
@@ -552,7 +552,7 @@ def _ensure_certs() -> bool:
         from cryptography.hazmat.primitives.asymmetric import rsa
         from cryptography.x509.oid import NameOID
     except ImportError:
-        print("[Dashboard] cryptography not installed — serving over plain HTTP.")
+        print("[Dashboard] cryptography not installed â€” serving over plain HTTP.")
         print("[Dashboard] For HTTPS run:  pip install cryptography")
         return False
 
@@ -574,7 +574,7 @@ def _ensure_certs() -> bool:
             if not lan.startswith("127."):
                 alt.append(x509.IPAddress(ipaddress.IPv4Address(lan)))
         except Exception:
-            pass          # no LAN address resolvable — localhost entries still work
+            pass          # no LAN address resolvable â€” localhost entries still work
 
         # Timezone-aware UTC: datetime.utcnow() is deprecated from Python 3.12 on,
         # and the builder normalises aware values to UTC itself.
@@ -601,14 +601,14 @@ def _ensure_certs() -> bool:
 
         try:
             import os as _os
-            _os.chmod(key_p, 0o600)   # best effort — largely a no-op on Windows
+            _os.chmod(key_p, 0o600)   # best effort â€” largely a no-op on Windows
         except Exception:
             pass
 
         print(f"[Dashboard] Generated a self-signed certificate for this machine: {certs}")
         return True
     except Exception as e:
-        print(f"[Dashboard] Certificate generation failed ({e}) — serving over plain HTTP.")
+        print(f"[Dashboard] Certificate generation failed ({e}) â€” serving over plain HTTP.")
         return False
 
 
@@ -616,13 +616,13 @@ def _read(name: str) -> str:
     return (STATIC_DIR / name).read_text(encoding="utf-8")
 
 
-# ── DashboardServer ───────────────────────────────────────────────────────────
+# â”€â”€ DashboardServer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 # How long an auth token stays valid, and how many failed logins an address
 # gets before it has to wait.
 #
 # The old code had neither. A token, once issued, worked until the process
-# ended — no expiry, no logout — and /login accepted unlimited guesses at the
+# ended â€” no expiry, no logout â€” and /login accepted unlimited guesses at the
 # pairing key as fast as a script could send them. Eight characters is a large
 # space, but "large" is not the same as "let them try forever": the point of a
 # limit is that an attacker's cost grows while a person who mistypes their key
@@ -672,8 +672,8 @@ class DashboardServer:
         # token -> issued-at. A set had no way to expire anything; this does,
         # and `_auth` sweeps as it reads so nothing has to run a timer.
         self._tokens: dict[str, float]    = {}
-        self._token_keys: dict[str, str]  = {}   # auth_token → session_key
-        self._aes_cache:  dict[str, bytes]= {}   # session_key → AES bytes
+        self._token_keys: dict[str, str]  = {}   # auth_token â†’ session_key
+        self._aes_cache:  dict[str, bytes]= {}   # session_key â†’ AES bytes
         self._clients: set[WebSocket]     = set()
         self._history: list[dict]         = []
         self._command_queue               = asyncio.Queue()
@@ -681,7 +681,7 @@ class DashboardServer:
         self._connect_callback            = None
         self._pending_keys: dict[str, float] = {}
         self._throttle                    = _Throttle()
-        self._device_sessions: dict[str, dict] = {}  # device_token → {session_key}
+        self._device_sessions: dict[str, dict] = {}  # device_token â†’ {session_key}
         self._phone_audio_queue: asyncio.Queue    = asyncio.Queue(maxsize=200)
         self._uploads_dir                 = UPLOADS_DIR
         # Set by serve() when the port could not be taken, so the UI can say
@@ -689,9 +689,14 @@ class DashboardServer:
         self._bind_error: str = ""
         self._login_html                  = _read("login.html")
         self._app_html                    = _read("app.html")
+        try:
+            from core import stop_all
+            stop_all.register_builtins()
+        except Exception:
+            pass
         self.app                          = self._build_app()
 
-    # ── one-time key management ───────────────────────────────────────────
+    # â”€â”€ one-time key management â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     def new_key(self, expiry_secs: int = 600) -> str:
         now = time.time()
@@ -705,8 +710,8 @@ class DashboardServer:
         """Is HTTPS switched on? Off unless the user asked for it.
 
         WHY THE DEFAULT IS PLAIN HTTP, AFTER A RELEASE THAT MADE TLS MANDATORY
-            The certificate has to be self-signed — there is no certificate
-            authority on earth that will vouch for 192.168.1.108 — and a phone
+            The certificate has to be self-signed â€” there is no certificate
+            authority on earth that will vouch for 192.168.1.108 â€” and a phone
             treats a self-signed certificate as an attack. Chrome shows a
             full-page interstitial; a QR scanner that opens links in its own
             in-app browser often shows nothing at all and offers no way to
@@ -720,7 +725,7 @@ class DashboardServer:
             What IS lost over plain HTTP is the AES-GCM layer, because
             `crypto.subtle` does not exist outside a secure context. The page
             says so on its own badge rather than pretending, and commands then
-            travel the local network in clear — which is what this dashboard
+            travel the local network in clear â€” which is what this dashboard
             did for every release before this one.
 
             Turn it on with "dashboard_https": true in config/api_keys.json if
@@ -737,7 +742,7 @@ class DashboardServer:
         return (certs / "jarvis.key").exists() and (certs / "jarvis.crt").exists()
 
     def get_url(self) -> str:
-        """The full URL the QR code carries — always with its scheme, so a
+        """The full URL the QR code carries â€” always with its scheme, so a
         scanner never has to guess."""
         if self._ssl_enabled():
             return f"https://{self._ip}:{SECURE_PORT}"
@@ -747,7 +752,7 @@ class DashboardServer:
         """What to type into a phone browser by hand.
 
         Points at the redirect port when TLS is on, because a bare `ip:port`
-        typed into a browser is tried over HTTP — and HTTP against the TLS port
+        typed into a browser is tried over HTTP â€” and HTTP against the TLS port
         looks exactly like the server being switched off. The redirector speaks
         HTTP, so it answers, and sends the browser on to the secure page.
         """
@@ -767,7 +772,7 @@ class DashboardServer:
         except Exception:
             return None
 
-    # ── callbacks ────────────────────────────────────────────────────────
+    # â”€â”€ callbacks â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     def set_wake_callback(self, fn) -> None:
         self._wake_callback = fn
@@ -775,7 +780,7 @@ class DashboardServer:
     def set_connect_callback(self, fn) -> None:
         self._connect_callback = fn
 
-    # ── broadcast ────────────────────────────────────────────────────────
+    # â”€â”€ broadcast â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     async def broadcast(self, msg: dict) -> None:
         self._history.append(msg)
@@ -789,7 +794,7 @@ class DashboardServer:
                 dead.add(ws)
         self._clients -= dead
 
-    # ── FastAPI app ───────────────────────────────────────────────────────
+    # â”€â”€ FastAPI app â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     def _build_app(self) -> "FastAPI":
         app = FastAPI(docs_url=None, redoc_url=None)
@@ -808,13 +813,45 @@ class DashboardServer:
                 return False
             return True
 
+        def _csrf_ok(req) -> bool:
+            """Reject cross-site requests that try to drive the dashboard.
+
+            Checks Origin/Referer against the request host when present, and
+            refuses browser-labelled cross-site fetches. Same-origin phone/
+            desktop traffic is unaffected; bearer tokens are not cookies, so a
+            third-party page cannot obtain one, but a confused-deposit POST
+            still has no business reaching these endpoints.
+            """
+            site = (req.headers.get("sec-fetch-site", "") or "").casefold()
+            if site == "cross-site":
+                return False
+            host = (getattr(req.url, "hostname", "") or "").casefold()
+            for header in ("origin", "referer"):
+                val = req.headers.get(header, "")
+                if not val:
+                    continue
+                try:
+                    from urllib.parse import urlparse
+                    origin_host = (urlparse(val).hostname or "").casefold()
+                except Exception:
+                    return False
+                if not host or origin_host != host:
+                    return False
+            return True
+
         def _auth(req: Request) -> bool:
-            return _valid(req.headers.get("authorization", "")
-                          .removeprefix("Bearer ").strip())
+            return _csrf_ok(req) and _valid(
+                req.headers.get("authorization", "").removeprefix("Bearer ").strip())
 
         def _who(req: Request) -> str:
             """The client address a throttle counts against."""
             return (getattr(getattr(req, "client", None), "host", "") or "unknown")
+
+        def _audit(event: str, req, **facts) -> None:
+            """Record who asked for what. Never log keys, tokens or text."""
+            safe = " ".join(f"{k}={v}" for k, v in facts.items()
+                            if k not in ("text", "pin", "key", "token", "enc", "command"))
+            print(f"[Dashboard] AUDIT event={event} client={_who(req)} {safe}".strip())
 
         @app.get("/login", response_class=HTMLResponse)
         async def login_page():
@@ -832,6 +869,9 @@ class DashboardServer:
 
         @app.post("/login")
         async def login(req: Request):
+            if not _csrf_ok(req):
+                return JSONResponse({"ok": False, "error": "Cross-origin request blocked"},
+                                    status_code=403)
             who  = _who(req)
             wait = self._throttle.blocked_for(who)
             if wait > 0:
@@ -854,20 +894,24 @@ class DashboardServer:
                 self._tokens[tok] = time.time()
                 self._token_keys[tok] = entered
                 self._aes_key(entered)                   # pre-derive & cache
+                _audit("pair_login_ok", req)
                 if self._connect_callback:
                     self._connect_callback()
                 asyncio.create_task(self.broadcast(
                     {"type": "sys", "text": "Remote connection established."}
                 ))
-                # Bearer token in response body — no cookies needed (works on any browser/HTTP)
+                # Bearer token in response body â€” no cookies needed (works on any browser/HTTP)
                 return JSONResponse({"ok": True, "token": tok})
             self._throttle.record_failure(who)
+            _audit("pair_login_failed", req)
             return JSONResponse({"ok": False, "error": "Invalid or expired key"},
                                 status_code=401)
 
         @app.get("/auto-login")
-        async def auto_login(key: str = ""):
-            """QR code target — validates one-time key, creates session, redirects phone."""
+        async def auto_login(req: Request, key: str = ""):
+            """QR code target â€” validates one-time key, creates session, redirects phone."""
+            if not _csrf_ok(req):
+                return HTMLResponse("Cross-origin request blocked", status_code=403)
             now = time.time()
             if not key or key not in self._pending_keys or self._pending_keys[key] <= now:
                 return HTMLResponse("""<!DOCTYPE html>
@@ -888,6 +932,7 @@ class DashboardServer:
             self._token_keys[tok] = key
             self._aes_key(key)
             self._device_sessions[dev_tok] = {"session_key": key}
+            _audit("pair_qr_ok", req, device_registered="true")
 
             if self._connect_callback:
                 self._connect_callback()
@@ -909,24 +954,28 @@ class DashboardServer:
   localStorage.setItem('jarvis_device_token','{dev_tok}');
   setTimeout(function(){{location.replace('/')}},400);
 </script>
-<p>Connecting to JARVIS…</p>
+<p>Connecting to JARVISâ€¦</p>
 </body></html>""")
 
         @app.post("/api/device-login")
         async def device_login_ep(req: Request):
             """Return a fresh auth token for a previously paired device token."""
+            if not _csrf_ok(req):
+                return JSONResponse({"ok": False}, status_code=403)
             try:
                 body = await req.json()
             except Exception:
                 return JSONResponse({"ok": False}, status_code=400)
             dev_tok = (body.get("device_token") or "").strip()
             if not dev_tok or dev_tok not in self._device_sessions:
+                _audit("device_login_failed", req)
                 return JSONResponse({"ok": False}, status_code=401)
             session_key = self._device_sessions[dev_tok]["session_key"]
             tok = secrets.token_urlsafe(32)
             self._tokens[tok] = time.time()
             self._token_keys[tok] = session_key
             self._aes_key(session_key)
+            _audit("device_login_ok", req)
             if self._connect_callback:
                 self._connect_callback()
             asyncio.create_task(self.broadcast(
@@ -937,18 +986,21 @@ class DashboardServer:
         @app.post("/api/revoke-devices")
         async def revoke_devices(req: Request):
             """Invalidate all persistent device tokens (admin action)."""
+            if not _csrf_ok(req):
+                return JSONResponse({"error": "Cross-origin request blocked"}, status_code=403)
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             # ALSO drop the live tokens, which this did not do.
             #
             # It cleared the remembered devices and left every session those
-            # devices had already opened working until the app restarted — so
+            # devices had already opened working until the app restarted â€” so
             # "revoke all devices" revoked nothing anybody was currently using,
             # which is the one case somebody presses it for.
             #
             # The caller's own token is kept, or pressing the button would log
             # out the person who pressed it.
             mine  = req.headers.get("authorization", "").removeprefix("Bearer ").strip()
+            _audit("revoke_devices", req)
             count = len(self._device_sessions)
             live  = len(self._tokens) - (1 if mine in self._tokens else 0)
             self._device_sessions.clear()
@@ -961,6 +1013,8 @@ class DashboardServer:
 
         @app.post("/api/command")
         async def command(req: Request):
+            if not _csrf_ok(req):
+                return JSONResponse({"error": "Cross-origin request blocked"}, status_code=403)
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             body  = await req.json()
@@ -973,27 +1027,65 @@ class DashboardServer:
             else:
                 text = (body.get("text") or "").strip()
             if text:
+                _audit("remote_command", req, source="http")
                 await self._command_queue.put(text)
                 if self._wake_callback:
                     self._wake_callback()
             return JSONResponse({"ok": True})
 
-        @app.post("/api/wake")
-        async def wake_ep(req: Request):
+        @app.post("/api/stop-all")
+        async def stop_all_ep(req: Request):
+            """Global Stop All from an authenticated dashboard session."""
+            if not _csrf_ok(req):
+                return JSONResponse({"error": "Cross-origin request blocked"}, status_code=403)
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import stop_all
+            _audit("stop_all", req)
+            while not self._command_queue.empty():
+                try:
+                    self._command_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+            result = stop_all.request_stop("dashboard remote")
+            await self.broadcast({"type": "sys", "text": "Stop All executado; tarefas e sensores interrompidos."})
+            return JSONResponse(result)
+
+        @app.post("/api/wake")
+        async def wake_ep(req: Request):
+            if not _csrf_ok(req):
+                return JSONResponse({"error": "Cross-origin request blocked"}, status_code=403)
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            _audit("wake", req)
             if self._wake_callback:
                 self._wake_callback()
             return JSONResponse({"ok": True})
 
-        # ── Phone mic real-time audio → Gemini Live ──────────────────────────
+        def _ws_ok(websocket: WebSocket) -> bool:
+            site = (websocket.headers.get("sec-fetch-site", "") or "").casefold()
+            if site == "cross-site":
+                return False
+            origin = websocket.headers.get("origin", "")
+            if origin:
+                try:
+                    from urllib.parse import urlparse
+                    host = (getattr(websocket.url, "hostname", "") or "").casefold()
+                    if (urlparse(origin).hostname or "").casefold() != host:
+                        return False
+                except Exception:
+                    return False
+            return True
+
+        # â”€â”€ Phone mic real-time audio â†’ Gemini Live â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
         @app.websocket("/ws/phone-audio")
         async def phone_audio_ws(websocket: WebSocket, token: str = ""):
             tok = token.strip()
-            if not _valid(tok):
+            if not _ws_ok(websocket) or not _valid(tok):
                 await websocket.close(code=4001)
                 return
+            _audit("ws_phone_audio_open", websocket)
             await websocket.accept()
             asyncio.create_task(self.broadcast(
                 {"type": "sys", "text": "Phone microphone live."}
@@ -1014,7 +1106,7 @@ class DashboardServer:
                     {"type": "sys", "text": "Phone microphone stopped."}
                 ))
 
-        # ── File sharing ──────────────────────────────────────────────────────
+        # â”€â”€ File sharing â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
         def _safe_filename(raw: str) -> str:
             name = Path(raw).name                          # strip path components
@@ -1091,10 +1183,10 @@ class DashboardServer:
             return JSONResponse({"files": files})
 
         @app.get("/uploads/{filename}")
-        async def download_file(filename: str, token: str = ""):
-            # Auth via query param — browser <a download> can't send custom headers
+        async def download_file(req: Request, filename: str, token: str = ""):
+            # Auth via query param â€” browser <a download> can't send custom headers
             tok = token.strip()
-            if not _valid(tok):
+            if not _csrf_ok(req) or not _valid(tok):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             safe = re.sub(r'[/\\]', '', filename)
             path = self._uploads_dir / safe
@@ -1105,9 +1197,10 @@ class DashboardServer:
         @app.websocket("/ws")
         async def ws_ep(websocket: WebSocket, token: str = ""):
             tok = token.strip()
-            if not _valid(tok):
+            if not _ws_ok(websocket) or not _valid(tok):
                 await websocket.close(code=4001)
                 return
+            _audit("ws_open", websocket)
             await websocket.accept()
             self._clients.add(websocket)
             for entry in self._history[-50:]:
@@ -1122,6 +1215,7 @@ class DashboardServer:
                         enc = data.get("enc", "")
                         t   = self._decrypt(tok, enc) if enc else (data.get("text") or "").strip()
                         if t:
+                            _audit("remote_command", websocket, source="ws")
                             await self._command_queue.put(t)
                             if self._wake_callback:
                                 self._wake_callback()
@@ -1132,7 +1226,7 @@ class DashboardServer:
 
         return app
 
-    # ── serve ─────────────────────────────────────────────────────────────
+    # â”€â”€ serve â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     async def _serve_redirector(self) -> None:
         """A plain-HTTP listener whose only job is to send people to HTTPS.
@@ -1140,7 +1234,7 @@ class DashboardServer:
         THE PROBLEM THIS SOLVES, WHICH LOOKED LIKE THE SERVER BEING DOWN
             Type `192.168.1.108:8000` into a phone browser and it tries HTTP.
             The TLS server accepts the connection, finds no handshake and
-            closes it — which Chrome reports as "This site can't be reached,
+            closes it â€” which Chrome reports as "This site can't be reached,
             192.168.1.108 refused to connect". The server is running perfectly
             and the user is told it is off.
 
@@ -1172,11 +1266,11 @@ class DashboardServer:
 
     async def serve(self) -> None:
         if not _DEPS_OK:
-            print("[Dashboard] fastapi/uvicorn not installed — dashboard disabled.")
+            print("[Dashboard] fastapi/uvicorn not installed â€” dashboard disabled.")
             print("[Dashboard] Run:  pip install fastapi 'uvicorn[standard]' cryptography")
             return
 
-        # Firewall setup runs in a thread — uvicorn starts immediately,
+        # Firewall setup runs in a thread â€” uvicorn starts immediately,
         # no waiting for UAC dialogs or subprocess timeouts.
         # Both ports, one pass, one prompt.
         asyncio.get_event_loop().run_in_executor(
@@ -1203,8 +1297,8 @@ class DashboardServer:
         # a dashboard that does not start is not more secure, it is absent, and
         # the user is left with "refused to connect" and nothing to act on.
         #
-        # So: HTTPS whenever it can be had — which is almost always, since the
-        # certificate is generated locally on first run — and plain HTTP with a
+        # So: HTTPS whenever it can be had â€” which is almost always, since the
+        # certificate is generated locally on first run â€” and plain HTTP with a
         # loud, repeated warning when it cannot. The page keeps working either
         # way; without a secure context it simply cannot encrypt, and it says
         # so on screen rather than pretending.
@@ -1227,7 +1321,7 @@ class DashboardServer:
         # CAN THIS PORT ACTUALLY BE TAKEN?
         #
         # uvicorn raises when the port is busy, and under pythonw.exe there is
-        # no console for that to be seen in — so a second JARVIS, or anything
+        # no console for that to be seen in â€” so a second JARVIS, or anything
         # else already on 8000, produced a dashboard that was silently dead
         # while the HUD went on showing a QR code pointing at it. The phone
         # then reports ERR_CONNECTION_REFUSED, which is true and impossible to
@@ -1236,7 +1330,7 @@ class DashboardServer:
         # Asking first costs a millisecond and turns that into a sentence.
         import socket as _socket
         # No SO_REUSEADDR. On Windows that option lets a second socket bind a
-        # port another socket already holds — which is exactly the condition
+        # port another socket already holds â€” which is exactly the condition
         # being tested for, so setting it made the probe always succeed.
         _probe = _socket.socket()
         try:
@@ -1244,7 +1338,7 @@ class DashboardServer:
         except OSError as exc:
             _probe.close()
             self._bind_error = (
-                f"port {SECURE_PORT if use_ssl else PORT} is already in use — "
+                f"port {SECURE_PORT if use_ssl else PORT} is already in use â€” "
                 f"another copy of JARVIS is probably running. Close it and "
                 f"restart, or the phone dashboard will stay unreachable "
                 f"({exc.__class__.__name__})")
@@ -1255,3 +1349,4 @@ class DashboardServer:
         print(f"[Dashboard] {self.get_url()}")
         print("[Dashboard] Press 'Remote Control' in JARVIS UI to get the QR code.")
         await uvicorn.Server(cfg).serve()
+
