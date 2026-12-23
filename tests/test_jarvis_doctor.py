@@ -57,5 +57,41 @@ class DoctorTest(unittest.TestCase):
         self.assertIn("Câmera", text)
 
 
+class DoctorFixTest(unittest.TestCase):
+    def test_plan_fixes_mapping(self):
+        plan = doc._plan_fixes(["cv2", "PyQt6"], {"x": 1}, wake_installed=False)
+        self.assertIn(("pip", "opencv-contrib-python"), plan)   # contrib: cv2.face lives there
+        self.assertIn(("pip", "PyQt6"), plan)
+        self.assertIn(("pip", "openwakeword"), plan)
+        self.assertTrue(any(k == "os_system" for k, _v in plan))
+        self.assertEqual(doc._plan_fixes([], {"os_system": "windows"}, wake_installed=True), [])
+
+    def test_pip_install_empty_is_noop(self):
+        self.assertTrue(doc._pip_install([]))
+
+    def test_fix_completes_missing_os_system(self):
+        import tempfile
+        from pathlib import Path
+
+        import memory.config_manager as cm
+
+        stub = _StubPlayer()
+        with tempfile.TemporaryDirectory() as td:
+            orig = cm.CONFIG_FILE
+            cm.CONFIG_FILE = Path(td) / "api_keys.json"
+            try:
+                cm.save_api_keys("test-key-0123456789")
+                self.assertNotIn("os_system", cm.load_api_keys())
+                out = doc.run({"action": "fix"}, player=stub)
+                self.assertIn("started", out)
+                deadline = time.time() + 60
+                while time.time() < deadline and not any(
+                        "Correções" in t for t, _x in stub.panels):
+                    time.sleep(0.5)
+                self.assertTrue(cm.load_api_keys().get("os_system"))
+            finally:
+                cm.CONFIG_FILE = orig
+
+
 if __name__ == "__main__":
     unittest.main()

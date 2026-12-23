@@ -39,7 +39,9 @@ PLUGIN = {
         "what needs attention. Use for: 'Jarvis, tá tudo bem?', 'faz um "
         "diagnóstico', 'checa se está tudo funcionando', 'auto-teste', "
         "'por que você não está ouvindo/vendo?', 'jarvis doctor', 'health "
-        "check'. Action 'diagnose' (default) is the complete check including "
+        "check'. Action 'fix' applies the safe repairs the diagnosis finds "
+        "(installs a missing core dependency, completes a missing os_system) "
+        "and re-checks. Action 'diagnose' (default) is the complete check including "
         "a live Gemini probe and a real camera frame, announced when done; "
         "'quick' is local-only and instant (no network, no camera). This is "
         "about the assistant itself — for CPU/RAM numbers use system_status."
@@ -52,8 +54,8 @@ PLUGIN = {
         "properties": {
             "action": {
                 "type": "STRING",
-                "description": "'diagnose' = completo com probe Gemini + câmera (default), 'quick' = só checks locais sem rede nem câmera.",
-                "enum": ["diagnose", "quick", "status"],
+                "description": "'diagnose' = completo com probe Gemini + câmera (default), 'quick' = só checks locais sem rede nem câmera, 'fix' = aplica correções seguras e re-diagnostica.",
+                "enum": ["diagnose", "quick", "status", "fix"],
             },
         },
         "required": ["action"],
@@ -250,13 +252,133 @@ def _run_checks(player, full: bool) -> tuple[list[tuple[str, str, str]], dict]:
     return checks, counts
 
 
+def _render(checks, counts, header: str) -> str:
+    icon = {OK: "✓", WARN: "⚠", FAIL: "✗"}
+    lines = [f"{header} ({counts['ok']} ok · {counts['warn']} avisos · {counts['fail']} problemas)"]
+    lines += [f"{icon.get(st, '?')} {name}: {detail}" for st, name, detail in checks]
+    return "\n".join(lines)
+
+
+# ── Auto-fix: only enumerated, safe repairs ───────────────────────────────────
+# pip installs come from this fixed map (never from model/free text), and the
+# only config write is completing a missing os_system. Everything else the
+# diagnosis finds is reported, not touched.
+
+_PIP_NAMES = {
+    "PyQt6": "PyQt6", "numpy": "numpy", "sounddevice": "sounddevice",
+    "cv2": "opencv-contrib-python",   # LBPH (cv2.face) lives in contrib
+    "playwright": "playwright", "psutil": "psutil",
+    "google.genai": "google-genai", "openwakeword": "openwakeword",
+}
+
+_CORE_MODS = ["PyQt6", "numpy", "sounddevice", "cv2", "playwright", "psutil", "google.genai"]
+
+
+def _missing_lists() -> tuple[list[str], dict, bool]:
+    missing = [m for m in _CORE_MODS if not _present(m)]
+    try:
+        from memory.config_manager import load_api_keys
+        cfg = load_api_keys() or {}
+    except Exception:
+        cfg = {}
+    try:
+        from core.wake_word import is_installed
+        wake_installed = bool(is_installed())
+    except Exception:
+        wake_installed = _present("openwakeword")
+    return missing, cfg, wake_installed
+
+
+def _plan_fixes(missing_core: list[str], cfg: dict, wake_installed: bool) -> list[tuple[str, str]]:
+    """Pure mapping from findings to the only repairs allowed to run."""
+    plan: list[tuple[str, str]] = []
+    for m in missing_core:
+        plan.append(("pip", _PIP_NAMES.get(m, m)))
+    if not wake_installed:
+        plan.append(("pip", "openwakeword"))
+    if cfg and not cfg.get("os_system"):
+        try:
+            from config import _platform_os
+            value = _platform_os()
+        except Exception:
+            import platform as _pf
+            value = {"Windows": "windows", "Darwin": "mac", "Linux": "linux"}.get(
+                _pf.system(), "linux")
+        plan.append(("os_system", value))
+    return plan
+
+
+def _pip_install(pkgs: list[str]) -> bool:
+    import subprocess
+    if not pkgs:
+        return True
+    r = subprocess.run([sys.executable, "-m", "pip", "install", *pkgs],
+                       capture_output=True, text=True, timeout=1200)
+    tail = ((r.stdout or "") + (r.stderr or ""))[-400:]
+    print(f"[doctor-fix] pip install {' '.join(pkgs)} -> rc={r.returncode}\n{tail}")
+    return r.returncode == 0
+
+
+def _apply_fix(fix: tuple[str, str], log) -> bool:
+    kind, payload = fix
+    try:
+        if kind == "pip":
+            log(f"🔧 instalando {payload} …")
+            return _pip_install([payload])
+        if kind == "os_system":
+            from memory.config_manager import update_config
+            update_config(os_system=payload)
+            log(f"🔧 os_system definido como {payload!r}")
+            return True
+    except Exception as e:
+        log(f"🔧 correção {kind}={payload} falhou: {str(e)[:160]}")
+    return False
+
+
+def _fix_worker(player) -> None:
+    def log(m: str) -> None:
+        print(m)
+        wl = getattr(player, "write_log", None) if player is not None else None
+        if callable(wl):
+            try:
+                wl(m)
+            except Exception:
+                pass
+
+    say = getattr(player, "request_say", None) if player is not None else None
+    missing, cfg, wake_installed = _missing_lists()
+    plan = _plan_fixes(missing, cfg, wake_installed)
+    applied: list[str] = []
+    for fix in plan:
+        ok = _apply_fix(fix, log)
+        applied.append(f"{'✓' if ok else '✗'} {fix[0]}: {fix[1]}")
+    checks, counts = _run_checks(player, full=False)
+    lines = ["🔧 CORREÇÕES APLICADAS PELO DOCTOR"] + (applied or ["(nada para corrigir)"])
+    text = "\n".join(lines) + "\n\n" + _render(
+        checks, counts, "🩺 DIAGNÓSTICO APÓS CORREÇÕES — rápido")
+    fn = getattr(player, "show_content", None) if player is not None else None
+    if callable(fn):
+        try:
+            fn("🔧 Correções do JARVIS", text)
+        except Exception:
+            pass
+    fixed = sum(1 for a in applied if a.startswith("✓"))
+    speak = (f"Correções aplicadas: {fixed} de {len(plan)}. "
+             f"Diagnóstico agora: {counts['ok']} ok, {counts['warn']} avisos, "
+             f"{counts['fail']} problemas.")
+    if callable(say):
+        try:
+            say(speak)
+            return
+        except Exception:
+            pass
+    log(speak)
+
+
 def _report(player, full: bool) -> str:
     checks, counts = _run_checks(player, full)
-    icon = {OK: "✓", WARN: "⚠", FAIL: "✗"}
-    lines = [f"🩺 DIAGNÓSTICO JARVIS — {'completo' if full else 'rápido'} "
-             f"({counts['ok']} ok · {counts['warn']} avisos · {counts['fail']} problemas)"]
-    lines += [f"{icon.get(st, '?')} {name}: {detail}" for st, name, detail in checks]
-    text = "\n".join(lines)
+    text = _render(checks, counts,
+                   f"🩺 DIAGNÓSTICO JARVIS — {'completo' if full else 'rápido'}")
     try:
         logpath = Path(__file__).resolve().parent.parent / "logs" / "jarvis-doctor-latest.txt"
         logpath.parent.mkdir(parents=True, exist_ok=True)
@@ -320,6 +442,10 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
             text = _report(player, full=False)
             first = text.splitlines()[0] if text else ""
             return outcome.done(_TOOL, note=first)
+        if action in ("fix", "repair", "conserta"):
+            threading.Thread(target=_fix_worker, args=(player,),
+                             name="jarvis-doctor-fix", daemon=True).start()
+            return outcome.started(_TOOL, note="aplicando correções seguras e re-diagnosticando em segundo plano")
         return outcome.failed(_TOOL, f"unknown action: {action}")
     except Exception as e:
         return outcome.failed(_TOOL, str(e)[:300])
