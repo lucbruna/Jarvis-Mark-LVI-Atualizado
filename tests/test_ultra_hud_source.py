@@ -107,3 +107,28 @@ def test_gesture_layer_does_not_add_unrestricted_shell_execution():
             if name in forbidden:
                 calls.append(name)
     assert not calls
+
+def test_camera_worker_stop_reports_timeout_instead_of_discarding_thread():
+    source = MODULE.read_text(encoding="utf-8")
+    assert "def stop(self, timeout_ms: int = 2500) -> bool:" in source
+    assert "return self.wait(max(0, int(timeout_ms)))" in source
+
+
+def test_overlay_defers_close_when_camera_worker_is_still_running():
+    source = MODULE.read_text(encoding="utf-8")
+    close_start = source.index("    def closeEvent(self, event):")
+    close_body = source[close_start:]
+    assert "if not worker.stop():" in close_body
+    assert "worker.finished.connect(self.close)" in close_body
+    assert "event.ignore()" in close_body
+    assert close_body.index("event.ignore()") < close_body.index("self._timer.stop()")
+
+
+def test_vision_toggle_keeps_worker_reference_when_stop_times_out():
+    source = MODULE.read_text(encoding="utf-8")
+    toggle_start = source.index("    def toggle_vision(self):")
+    toggle_end = source.index("    def _worker_finished", toggle_start)
+    toggle_body = source[toggle_start:toggle_end]
+    timeout_branch = toggle_body[toggle_body.index("if not self._worker.stop():"):toggle_body.index("self._worker = None")]
+    assert "return" in timeout_branch
+    assert "STOPPING CAMERA" in timeout_branch
