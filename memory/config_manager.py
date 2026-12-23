@@ -188,7 +188,24 @@ def save_push_to_talk_enabled(enabled: bool) -> None:
     _save_flag("push_to_talk_enabled", enabled)
 
 
-HUD_STYLES = ("deck", "face", "core")
+def get_unrestricted_mode() -> bool:
+    """Whether safety restrictions (safe paths, protected processes, confirmation
+    gates) are disabled. Off by default; turning it on gives a plugin full
+    access to the system and is the user's explicit responsibility.
+
+    Read by plugins ported from the Mark LVI fork (supreme_executor). The
+    environment override exists for deliberate, scriptable opt-in; nothing in
+    the app or the plugins sets either source — only the user can."""
+    if os.environ.get("MARKLVI_UNRESTRICTED", "").strip().lower() in ("1", "true", "yes", "on"):
+        return True
+    return bool(load_api_keys().get("unrestricted_mode", False))
+
+
+def save_unrestricted_mode(enabled: bool) -> None:
+    _save_flag("unrestricted_mode", bool(enabled))
+
+
+HUD_STYLES = ("deck", "face", "core", "ultra3d")
 
 
 def get_hud_style() -> str:

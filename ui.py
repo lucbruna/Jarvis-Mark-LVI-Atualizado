@@ -302,6 +302,21 @@ class JarvisUI:
         self._win._ready = False
         self._win._reconfig_sig.emit()
 
+    def show_globe(self, source: str = "") -> None:
+        """Thread-safe: show the real-time Earth view (Himawari-9) on the HUD."""
+        self._win._globe_open_sig.emit(str(source or ""))
+
+    def hide_globe(self) -> None:
+        """Thread-safe: hide the Earth view."""
+        self._win._globe_close_sig.emit()
+
+    def refresh_globe(self) -> None:
+        """Thread-safe: pull the newest satellite image now."""
+        self._win._globe_refresh_sig.emit()
+
+    def globe_is_showing(self) -> bool:
+        return bool(getattr(self._win, "_globe_on", False))
+
     def show_camera_frame(self, img_bytes: bytes):
         """Thread-safe: show a webcam frame in the small overlay (screen captures)."""
         self._win._camera_sig.emit(img_bytes)

@@ -17,6 +17,17 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Console may be a legacy code page (cp1252 on pt-BR Windows); the status
+# lines below carry emoji and would raise UnicodeEncodeError there — the
+# same guard main.py applies before its own prints.
+for _stream in ("stdout", "stderr"):
+    try:
+        _s = getattr(sys, _stream, None)
+        if _s is not None and hasattr(_s, "reconfigure"):
+            _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 HERE = Path(__file__).resolve().parent
 
@@ -96,7 +107,7 @@ def main() -> None:
         try:
             import win32com.client  # noqa: F401
         except ImportError:
-            postinstall = Path(sys.executable).parent / "Scripts" / "pywin32_postinstall.py"
+            postinstall = Path(sys.executable).parent / "pywin32_postinstall.py"
             print(
                 "\n⚠️  pywin32 did not register correctly — desktop-shortcut "
                 "creation will use a slower fallback. To fix it, run:\n"

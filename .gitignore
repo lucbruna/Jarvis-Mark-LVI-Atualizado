@@ -5,18 +5,36 @@
 # never be.
 
 # ── Secrets. Committing any of these publishes them. ──────────────────────────
-config/api_keys.json          # your Gemini API key, plus per-plugin credentials
-config/certs/                 # the dashboard's TLS private key and certificate
-config/whatsapp_web/          # a LINKED WhatsApp session — committing it hands
-                              # somebody your WhatsApp account, not just a key
-**/token*.json                # Google OAuth tokens (Gmail / Calendar plugins)
-**/client_secret*.json        # Google OAuth client secrets
+# NOTE: a comment on the SAME line as a pattern becomes part of the pattern
+# (git reads the whole line, spaces and all), so the pattern never matches.
+# Keep every comment on its own line — this bit us once already.
+# your Gemini API key, plus per-plugin credentials
+config/api_keys.json
+# the dashboard's TLS private key and certificate
+config/certs/
+# a LINKED WhatsApp session — committing it hands somebody your WhatsApp
+# account, not just a key
+config/whatsapp_web/
+# Google OAuth tokens (Gmail / Calendar plugins)
+**/token*.json
+# Google OAuth client secrets
+**/client_secret*.json
+# face enrolment (photos + LBPH model) and residential camera credentials/events
+config/faces/
+config/residential_cameras.json
+config/residential_events.json
+# the residential module's DPAPI/Fernet key material
+config/.residential_key
+# background-task runtime state (turns, fetched pages, checkpoints)
+memory/tasks/
 *credentials*.json
 .env
 .env.*
 
 # ── Personal data the assistant accumulates about you ─────────────────────────
 memory/long_term.json
+memory/routines.json
+memory/cache.json
 memory/*.db
 
 # ── Python build noise ────────────────────────────────────────────────────────

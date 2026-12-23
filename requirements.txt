@@ -43,7 +43,10 @@ pyperclip
 
 # ── Vision & media ────────────────────────────────────────────────────────────
 pillow>=10,<13
-opencv-python>=4.8,<5
+# contrib, not plain opencv-python: mediapipe (gesture tracking) depends on
+# contrib, the two cannot coexist (both provide cv2), and core/face_engine's
+# LBPH recogniser (cv2.face) only exists in contrib.
+opencv-contrib-python>=4.8,<7
 mss>=9,<11
 
 # ── System, files & documents ─────────────────────────────────────────────────
@@ -92,7 +95,8 @@ ddgs>=9,<10                  # web_search — the maintained successor to
 pdfplumber                   # file_processor — PDF text and tables
 PyPDF2                       # file_processor — PDF fallback reader
 python-docx                  # file_processor — .docx reading
-pynvml                       # system_monitor + the HUD's GPU meter (NVIDIA)
+nvidia-ml-py                 # system_monitor + the HUD's GPU meter (NVIDIA;
+                             # successor package name — the pynvml shim warns)
 
 # ── Optional: heavy extras, install only if you want the feature ──────────────
 # Left out on purpose — together they are several hundred megabytes, which is a
@@ -146,6 +150,22 @@ pynvml                       # system_monitor + the HUD's GPU meter (NVIDIA)
 sgp4              # Planet Watch: satellite and ISS positions
 babel>=2.14,<3    # Planet Watch: country and language names in the user's language (CLDR)
 av>=12            # Video summarizer: reads the sound of a video file
+
+# ── Mark LVI fork plugins (148 ported from lucbruna/Jarvis-Mark-LVI-Atualizado) ──
+# Every one of these is imported inside try/except at the point of use, so a
+# missing extra disables exactly one plugin and never the app — but a fresh
+# setup should reproduce THIS working install, so they are declared here.
+msal              # email_outlook, teams, onedrive/sharepoint plugins (MSAL OAuth)
+tweepy            # twitter_post
+spotipy           # spotify_control (reads tokens via core/secure_config shim)
+pyotp             # totp
+sqlalchemy        # database plugin
+pydrive2          # gdrive plugins (Drive API v2 client)
+obsws-python      # obs_control (OBS Studio websocket)
+reportlab         # pdf_templates / report generators
+pywhatkit         # whatsapp_auto helpers
+pydub             # audio plugins (metadata/conversion; ffmpeg still external)
+mediapipe         # core/gesture_engine hand tracking (Tasks API on 1.x)
 #
 # Not installed by default (about 50 MB): the Push-up counter's body tracking.
 #   pip install mediapipe

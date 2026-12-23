@@ -46,6 +46,11 @@ try:
 except Exception:      # pragma: no cover — the classic core still draws
     Reactor3D = None
 
+try:
+    from core.holo3d import Ultra3DStage
+except Exception:      # pragma: no cover — deck/face/core still draw
+    Ultra3DStage = None
+
 
 class HudCanvas(QWidget):
     def __init__(self, face_path: str, assistant_name: str = "J.A.R.V.I.S", parent=None):
@@ -77,6 +82,15 @@ class HudCanvas(QWidget):
                 self._reactor = Reactor3D()
             except Exception:
                 self._reactor = None
+
+        # The ultra-3D quantum core (core/holo3d.py), same kept-either-way
+        # pattern: built once, drawn only while hud_style == "ultra3d".
+        self._ultra = None
+        if Ultra3DStage is not None:
+            try:
+                self._ultra = Ultra3DStage()
+            except Exception:
+                self._ultra = None
 
         # Which centrepiece to draw. Read once here and changed live by the
         # settings toggle; the avatar object is kept either way so switching
@@ -362,7 +376,9 @@ class HudCanvas(QWidget):
         except Exception:
             pass
 
-        if self._avatar is not None and self.hud_style == "face":
+        if self._ultra is not None and self.hud_style == "ultra3d":
+            self._ultra.step(dt, amp, speaking=self.speaking, state=self.state)
+        elif self._avatar is not None and self.hud_style == "face":
             self._avatar.step(dt, amp, speaking=self.speaking,
                               muted=self.muted, state=self.state,
                               v_open=v_open, v_wide=v_wide or 0.0,
@@ -517,6 +533,9 @@ class HudCanvas(QWidget):
             r_head = min(fw * 0.355, band_h / (self._avatar.SPAN + 0.08))
             head_cy = band_t + (band_h - self._avatar.SPAN * r_head) / 2.0 + r_head
             return cx, head_cy, r_head * 1.05
+        if self.hud_style == "ultra3d" and self._ultra is not None:
+            r = min(W * 0.46, band_h / 2.0)
+            return cx, band_t + band_h / 2.0, r
         if self._reactor is not None:
             ext = Reactor3D.TOP + Reactor3D.BOTTOM
             r = min(W * 0.25, band_h / ext)
@@ -996,6 +1015,21 @@ class HudCanvas(QWidget):
                 else:
                     acc = qcol(C.PRI)
             self._avatar.paint(p, cx, head_cy, r_head, main, acc, qcol(C.BG))
+        elif self._ultra is not None and self.hud_style == "ultra3d":
+            gx, gy, r = self.core_geometry()
+            if self.muted:
+                main = acc = qcol(C.MUTED_C)
+            else:
+                main = qcol(C.PRI)
+                if self.speaking:
+                    acc = qcol(C.ACC)
+                elif self.state in ("THINKING", "PROCESSING"):
+                    acc = qcol(C.ACC2)
+                elif self.state == "LISTENING":
+                    acc = qcol(C.GREEN)
+                else:
+                    acc = qcol(C.PRI)
+            self._ultra.paint(p, gx, gy, r, main, acc, qcol(C.BG))
         elif self._reactor is not None:
             ext = Reactor3D.TOP + Reactor3D.BOTTOM
             r = min(W * 0.25, band_h / ext)

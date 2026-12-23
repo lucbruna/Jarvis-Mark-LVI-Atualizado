@@ -111,6 +111,9 @@ class MainWindow(QMainWindow):
     _image_open_sig  = pyqtSignal(str, str)   # still picture on the HUD: path, title
     _wake_btns_sig   = pyqtSignal()          # wake state resolved off-thread
     _video_close_sig = pyqtSignal()
+    _globe_open_sig  = pyqtSignal(str)       # show the Earth view (Himawari-9)
+    _globe_close_sig = pyqtSignal()          # hide the Earth view
+    _globe_refresh_sig = pyqtSignal()        # pull a fresh satellite image
     _video_mute_sig  = pyqtSignal(bool)
     _video_seek_sig  = pyqtSignal(float, bool)          # seconds, relative
     _video_pause_sig = pyqtSignal(bool)
@@ -458,6 +461,21 @@ class MainWindow(QMainWindow):
         sc_full.activated.connect(self._toggle_fullscreen)
         sc_intr = QShortcut(QKeySequence("Escape"), self)
         sc_intr.activated.connect(self._do_interrupt)
+
+        # JARVIS ULTRA command centre (core/ultra_hud.py): opt-in fullscreen
+        # overlay; its camera starts only from the overlay's own button.
+        self._ultra_hud = None
+        sc_ultra = QShortcut(QKeySequence("Ctrl+Shift+J"), self)
+        sc_ultra.activated.connect(self._toggle_ultra_hud)
+
+        # Real-time Earth view (core/globe.py), shown by the earth_globe tool
+        # through JarvisUI's thread-safe emitters.
+        self._globe = None
+        self._globe_cont = None
+        self._globe_on = False
+        self._globe_open_sig.connect(self._on_globe_open)
+        self._globe_close_sig.connect(self._on_globe_close)
+        self._globe_refresh_sig.connect(self._on_globe_refresh)
 
         # Mark 58: the start-up build, and the lines from the panels to the core.
         self._appearance_overlay = None
@@ -2788,8 +2806,92 @@ class MainWindow(QMainWindow):
             pass
         self._refresh_hud_btn()
         self._log.append_log({"face": "SYS: HUD switched to the animated face.",
-                              "core": "SYS: HUD switched to the reactor core."}.get(
+                              "core": "SYS: HUD switched to the reactor core.",
+                              "ultra3d": "SYS: HUD switched to the ultra 3D quantum core."}.get(
                                   want, "SYS: HUD switched to the deck core."))
+
+    def _dispatch_ultra_command(self, command: str) -> None:
+        """Send an ULTRA overlay request through the normal text-command path,
+        on a worker thread exactly like the in-window command box does."""
+        if self.on_text_command:
+            threading.Thread(target=self.on_text_command, args=(str(command),),
+                             daemon=True).start()
+        else:
+            self._log.append_log("SYS: Assistant command channel is not ready.")
+
+    def _toggle_ultra_hud(self) -> None:
+        """Open/close the JARVIS ULTRA command centre without replacing the
+        existing window or voice session."""
+        try:
+            hud = getattr(self, "_ultra_hud", None)
+            if hud is not None and hud.isVisible():
+                hud.close()
+                self._ultra_hud = None
+                return
+            from core.ultra_hud import UltraHudOverlay
+            self._ultra_hud = UltraHudOverlay(
+                command_callback=self._dispatch_ultra_command)
+            # The overlay can close itself (ESC/button, WA_DeleteOnClose):
+            # drop our reference then, or the next toggle would poke a
+            # deleted widget and never reopen.
+            self._ultra_hud.destroyed.connect(
+                lambda: setattr(self, "_ultra_hud", None))
+            self._ultra_hud.showFullScreen()
+            self._log.append_log(
+                "SYS: JARVIS ULTRA command centre online. Ctrl+Shift+J to toggle.")
+        except Exception as exc:
+            self._log.append_log(f"ERR: JARVIS ULTRA could not start — {exc}")
+
+    def _on_globe_open(self, source: str = "") -> None:
+        """Qt thread: show the Himawari-9 Earth view as a centred panel."""
+        try:
+            if self._globe_cont is None or self._globe is None:
+                from core.globe import GlobeWidget
+                cont = QWidget(self.centralWidget())
+                cont.setStyleSheet(f"background: {C.BG}; border: 1px solid {C.ACC};")
+                lay = QVBoxLayout(cont)
+                lay.setContentsMargins(10, 8, 10, 10)
+                top = QHBoxLayout()
+                lbl = QLabel("TERRA · TEMPO REAL — HIMAWARI-9 (JMA)")
+                lbl.setStyleSheet("font: bold 11px Consolas;")
+                top.addWidget(lbl)
+                top.addStretch()
+                refresh = QPushButton("↻ NOVA IMAGEM")
+                refresh.clicked.connect(self._globe_refresh_sig.emit)
+                top.addWidget(refresh)
+                close = QPushButton("✕ FECHAR")
+                close.clicked.connect(self._globe_close_sig.emit)
+                top.addWidget(close)
+                lay.addLayout(top)
+                self._globe = GlobeWidget()
+                lay.addWidget(self._globe, 1)
+                cont.resize(560, 620)
+                self._globe_cont = cont
+            cw = self.centralWidget()
+            self._globe_cont.move(max(0, (cw.width() - 560) // 2),
+                                  max(0, (cw.height() - 620) // 2))
+            self._globe_cont.setVisible(True)
+            self._globe_cont.raise_()
+            self._globe_on = True
+            self._globe.start()
+        except Exception as exc:
+            self._log.append_log(f"ERR: Earth view could not start — {exc}")
+
+    def _on_globe_close(self) -> None:
+        """Qt thread: hide the Earth view and stop its rendering timer."""
+        try:
+            if self._globe is not None:
+                self._globe.stop()
+        except Exception:
+            pass
+        self._globe_on = False
+        if self._globe_cont is not None:
+            self._globe_cont.setVisible(False)
+
+    def _on_globe_refresh(self) -> None:
+        """Qt thread: pull the newest satellite image now."""
+        if self._globe is not None and self._globe_on:
+            self._globe.refresh()
 
     def _toggle_ptt(self):
         from memory.config_manager import (get_push_to_talk_enabled,

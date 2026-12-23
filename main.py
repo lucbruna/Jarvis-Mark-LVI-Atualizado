@@ -62,7 +62,7 @@ from memory.memory_manager import (
 # Only tools that are tied to live-session state stay inline in this file
 # (screen_process, close_camera, save_memory, manage_monitor, shutdown_jarvis,
 # system_status).
-from core import inputlock, outcome
+from core import inputlock, outcome, permissions
 from core.action_loader import strip_meta
 from actions.screen_processor  import _capture_camera, _capture_screen
 from actions.system_monitor    import SystemMonitor, get_system_status
@@ -750,6 +750,13 @@ class JarvisLive:
         inputlock.attach(self.ui, can_speak=lambda: bool(getattr(self, "session", None)
                                                          and getattr(self, "_loop", None)))
         inputlock.on_release(self._after_unlock)
+
+        # Permission denials reach the activity log, not just the model's
+        # paraphrase (core/permissions): a denial is the user's to fix.
+        try:
+            permissions.bind(log=self.ui.write_log)
+        except Exception as e:
+            print(f"[Permissions] unavailable: {e}")
 
         # ── Wake word ────────────────────────────────────────────────────────
         # _awake gates the mic (see _listen_audio) and the background speakers.
@@ -1611,6 +1618,7 @@ class JarvisLive:
 
         loop   = asyncio.get_event_loop()
         result = "Done."
+        _tool_exc = None
 
         try:
             if name == "recall_memory":
@@ -1765,8 +1773,16 @@ class JarvisLive:
 
         except Exception as e:
             result = f"Tool '{name}' failed: {e}"
+            _tool_exc = e
             traceback.print_exc()
             self.speak_error(name, e)
+
+        # Surface permission denials on screen (activity log), rate-limited
+        # inside core/permissions; exceptions are authoritative there.
+        try:
+            permissions.note(name, result, exc=_tool_exc)
+        except Exception:
+            pass
 
         if not self.ui.muted:
             self.ui.set_state("LISTENING")

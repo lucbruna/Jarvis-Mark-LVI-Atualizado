@@ -1,3 +1,14 @@
+> # ⭐⬆️ BAIXOU O JARVIS? DEIXA UMA ESTRELA! ⬆️⭐
+> **Se este projeto te impressionou, te ajudou ou só te fez sorrir falando com o computador — deixa uma estrela no GitHub!**
+> É 1 segundo, não custa nada, e é a maior recompensa para quem constrói isso aqui. Bora empurrar esse JARVIS para as estrelas! 🚀⭐
+>
+> ## 🚀 JARVIS-Mark-LVIII-ATUALIZADO — by lucbruna
+> **148 plugins** · **JARVIS ULTRA** (Ctrl+Shift+J) · **centro ULTRA 3D** · gestos de mão · reconhecimento facial · globo terrestre **em tempo real** (Himawari-9) · câmeras residenciais · wake word "Hey Jarvis" · engine Gemini Live + provedores locais/opensource.
+> Baseado no Mark-LVIII do FatihMakes, turbinado com a tecnologia da linha Mark-LVI Atualizado.
+> **Como rodar:** `py -3.12 -m venv .venv` → `.\.venv\Scripts\python setup.py` → `.\.venv\Scripts\python -u main.py` (ou dois cliques no `iniciar.bat`).
+
+---
+
 # ⚙️ MARK LVIII (58)
 ### The Ultimate Cross-Platform Personal AI Assistant — By FatihMakes
 
