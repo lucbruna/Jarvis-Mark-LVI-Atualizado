@@ -36,3 +36,16 @@ def test_mobile_memory_persists_between_engine_instances(tmp_path):
     second = MobileEngine(tmp_path)
     recalled = second.handle("o que você lembra")
     assert "minha cor favorita é azul" in recalled.message
+
+
+def test_mobile_memory_can_search_saved_notes(tmp_path):
+    engine = MobileEngine(tmp_path)
+    engine.handle("lembre que o código do projeto é Jarvis")
+    engine.handle("lembre que preciso comprar café")
+
+    found = engine.handle("buscar na memória projeto")
+    assert "código do projeto é Jarvis" in found.message
+    assert "comprar café" not in found.message
+
+    missing = engine.handle("buscar na memória viagem")
+    assert "Não encontrei" in missing.message
