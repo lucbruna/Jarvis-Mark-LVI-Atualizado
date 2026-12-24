@@ -367,3 +367,12 @@ def test_ultra_uses_existing_holographic_face_avatar_with_safe_fallback():
 def test_nuitka_packages_canonical_face_mesh_asset():
     build = (ROOT / "scripts" / "build_nuitka.py").read_text(encoding="utf-8")
     assert "--include-data-file=core/face_model.obj=core/face_model.obj" in build
+
+
+def test_phonetic_aperture_is_only_drawn_when_face_avatar_is_unavailable():
+    source = MODULE.read_text(encoding="utf-8")
+    marker = "# Phonetic aperture follows the scheduled PCM visemes"
+    start = source.index(marker)
+    end = source.index("# Reactor labels", start)
+    block = source[start:end]
+    assert "if voice_level > 0.015 and self._avatar is None:" in block
