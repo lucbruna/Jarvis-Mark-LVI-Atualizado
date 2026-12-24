@@ -300,6 +300,21 @@ def test_reactor_activity_labels_do_not_claim_microphone_or_model_internal_data(
 
 
 
+def test_ultra_reactor_tracks_real_assistant_pcm_voice_activity():
+    hud = MODULE.read_text(encoding="utf-8")
+    ui = UI.read_text(encoding="utf-8")
+    main = (ROOT / "main.py").read_text(encoding="utf-8")
+    assert "def set_voice_activity(self, state: str, level: float = 0.0):" in hud
+    assert 'self._set_activity("VOICE", 0.22 + 0.78 * level' in hud
+    assert "_ultra_voice_sig = pyqtSignal(str, float)" in ui
+    assert "self._ultra_voice_sig.connect(self._apply_ultra_voice_state)" in ui
+    assert "overlay.set_voice_activity(state, level)" in ui
+    assert "def set_ultra_voice_state(self, state: str, level: float = 0.0):" in ui
+    assert 'self.ui.set_ultra_voice_state("SPEAKING", self._out_level)' in main
+    assert 'self.ui.set_ultra_voice_state("SPEAKING", lvl)' in main
+    assert 'self.ui.set_ultra_voice_state("LISTENING", 0.0)' in main
+
+
 def test_ultra_command_transmission_reports_missing_or_failed_bridge():
     source = MODULE.read_text(encoding="utf-8")
     start = source.index("    def _dispatch(self, command) -> bool:")
