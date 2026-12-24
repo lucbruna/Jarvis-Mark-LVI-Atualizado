@@ -252,3 +252,19 @@ def test_network_capture_fails_closed_when_timeout_properties_are_missing(monkey
     with pytest.raises(RuntimeError, match="não oferece propriedades de timeout"):
         rv._open_capture("rtsp://admin:pw@192.168.1.10/stream", 1200, 1200)
     assert calls == []
+
+
+def test_monitor_start_stop_are_serialized_and_never_restart_live_thread():
+    source = (ROOT / "core" / "residential_vision.py").read_text(
+        encoding="utf-8", errors="replace")
+    assert "self._lifecycle_lock = threading.Lock()" in source
+    start = source.index("    def start(self) -> None:")
+    stop = source.index("    def stop(self) -> None:", start)
+    start_body = source[start:stop]
+    stop_end = source.index("    @staticmethod\n    def _release_entry", stop)
+    stop_body = source[stop:stop_end]
+    assert "with self._lifecycle_lock:" in start_body
+    assert "th.join(timeout=8.0)" in start_body
+    assert "if th and th.is_alive():" in start_body
+    assert "with self._lifecycle_lock:" in stop_body
+    assert "th.join(timeout=8.0)" in stop_body
