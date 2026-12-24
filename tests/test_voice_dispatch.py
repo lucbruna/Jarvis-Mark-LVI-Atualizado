@@ -79,3 +79,17 @@ def test_custom_voice_dispatch_asks_when_phrase_is_ambiguous(monkeypatch):
     )
     assert target == "voice_commands"
     assert "status=ask" in result
+
+def test_custom_voice_dispatch_rejects_invalid_json_arguments(monkeypatch):
+    monkeypatch.setattr(
+        "core.voice_dispatch.resolve_command",
+        lambda phrase: ("abrir navegador", "open_browser"),
+    )
+    actions = FakeRegistry({"open_browser"})
+    plugins = FakeRegistry({})
+    target, result = execute_custom_voice_command(
+        "abrir navegador", "{not-json", actions, plugins,
+    )
+    assert target == "open_browser"
+    assert "status=failed" in result
+    assert not actions.calls
