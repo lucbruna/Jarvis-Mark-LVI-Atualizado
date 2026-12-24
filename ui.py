@@ -2651,6 +2651,83 @@ class AudioDeviceOverlay(_HudOverlay):
             self.picked.emit()
 
 
+class SecurityRadar(QWidget):
+    """Radar decorativo/operacional de dispositivos; posições são lógicas, não GPS."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._cameras = []
+        self._status = {}
+        self._selected_id = ""
+        self._phase = 0.0
+        self.setMinimumHeight(132)
+        self.setMaximumHeight(142)
+        self._pulse = QTimer(self)
+        self._pulse.setInterval(45)
+        self._pulse.timeout.connect(self._advance)
+        self._pulse.start()
+
+    def set_devices(self, cameras, status, selected_id=""):
+        self._cameras = list(cameras or [])
+        self._status = dict(status or {})
+        self._selected_id = str(selected_id or "")
+        self.update()
+
+    def _advance(self):
+        self._phase = (self._phase + 2.4) % 360.0
+        self.update()
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        if not p.isActive():
+            return
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.fillRect(self.rect(), QColor(2, 13, 22))
+        w, h = self.width(), self.height()
+        cx, cy = w * 0.50, h * 0.57
+        radius = max(24.0, min(w * 0.34, h * 0.43))
+        p.setPen(QPen(qcol(C.BORDER_B, 170), 1))
+        p.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 5, 5)
+        p.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        p.setPen(qcol(C.PRI))
+        p.drawText(10, 15, "RADAR DE DISPOSITIVOS")
+        p.setPen(qcol(C.TEXT_DIM))
+        p.drawText(w - 145, 15, "POSIÇÕES LÓGICAS")
+        p.setPen(QPen(qcol(C.BORDER, 210), 1))
+        for factor in (1.0, 0.66, 0.33):
+            p.drawEllipse(QPointF(cx, cy), radius * factor, radius * factor)
+        p.drawLine(QPointF(cx - radius, cy), QPointF(cx + radius, cy))
+        p.drawLine(QPointF(cx, cy - radius), QPointF(cx, cy + radius))
+        angle = math.radians(self._phase)
+        end = QPointF(cx + math.cos(angle) * radius, cy + math.sin(angle) * radius)
+        p.setPen(QPen(qcol(C.PRI, 210), 2))
+        p.drawLine(QPointF(cx, cy), end)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(qcol(C.PRI, 28))
+        p.drawEllipse(QPointF(cx, cy), radius * 0.22, radius * 0.22)
+
+        count = len(self._cameras)
+        for index, camera in enumerate(self._cameras):
+            theta = (2.0 * math.pi * index / max(1, count)) - math.pi / 2.0
+            distance = radius * (0.48 + 0.38 * ((index % 3) / 2.0))
+            point = QPointF(cx + math.cos(theta) * distance,
+                            cy + math.sin(theta) * distance)
+            cid = str(camera.get("id", ""))
+            state = self._status.get(cid, {}).get("state", "")
+            color = C.GREEN if state == "online" else (
+                C.RED if state == "offline" else C.TEXT_DIM)
+            if cid == self._selected_id:
+                color = C.ACC
+            p.setPen(QPen(qcol(color, 220), 1))
+            p.setBrush(qcol(color, 220))
+            p.drawEllipse(point, 4.5 if cid == self._selected_id else 3.5,
+                          4.5 if cid == self._selected_id else 3.5)
+        p.setPen(qcol(C.TEXT_DIM))
+        p.setFont(QFont("Courier New", 6))
+        p.drawText(10, h - 8, "● ONLINE   ● OFFLINE   ● SELECIONADA")
+        p.end()
+
+
 class ResidentialVisionOverlay(_HudOverlay):
     """Painel de Visão e Segurança Residencial (câmeras Wi-Fi/IP/ONVIF da LAN).
 
@@ -2733,6 +2810,9 @@ class ResidentialVisionOverlay(_HudOverlay):
         self._metric_alerts = _metric("EVENTOS")
         self._metric_mode = _metric("SISTEMA")
         lay.addLayout(metrics)
+
+        self._radar = SecurityRadar(self)
+        lay.addWidget(self._radar)
 
         sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
         sep.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
@@ -2855,6 +2935,7 @@ class ResidentialVisionOverlay(_HudOverlay):
         cams = rv.public_cameras()
         mon = rv.ResidentialMonitor.shared()
         status = mon.camera_status()
+        self._radar.set_devices(cams, status, self._selected_id)
         current = self._list.currentItem()
         keep_id = (current.data(Qt.ItemDataRole.UserRole)
                    if current is not None else self._selected_id)
