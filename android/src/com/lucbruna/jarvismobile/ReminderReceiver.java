@@ -55,14 +55,14 @@ public class ReminderReceiver extends BroadcastReceiver {
         return PendingIntent.getBroadcast(context, id, intent, flags);
     }
 
-    static void schedule(Context context, int id, long triggerAt, String message) {
+    public static void schedule(Context context, int id, long triggerAt, String message) {
         AlarmManager alarms = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent(context, id, message));
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(String.valueOf(id), triggerAt + "|" + message).apply();
     }
 
-    static void cancel(Context context, int id) {
+    public static void cancel(Context context, int id) {
         AlarmManager alarms = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         alarms.cancel(pendingIntent(context, id, ""));
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
