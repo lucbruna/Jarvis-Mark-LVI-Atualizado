@@ -346,3 +346,14 @@ def test_newly_enabled_camera_ids_preserves_previously_enabled_cameras():
     assert rv.newly_enabled_camera_ids(cameras) == ["garage", "yard"]
     assert rv.newly_enabled_camera_ids(cameras, "yard") == ["yard"]
     assert rv.newly_enabled_camera_ids(cameras, "front") == []
+
+
+
+def test_residential_overlay_exposes_live_security_telemetry_metrics():
+    ui_src = (ROOT / "ui.py").read_text(encoding="utf-8", errors="replace")
+    assert 'self._metric_total = _metric("DISPOSITIVOS")' in ui_src
+    assert 'self._metric_online = _metric("ONLINE")' in ui_src
+    assert 'self._metric_alerts = _metric("EVENTOS")' in ui_src
+    assert 'self._metric_mode = _metric("SISTEMA")' in ui_src
+    assert 'self._metric_online.setText(str(online_count).zfill(2))' in ui_src
+    assert 'self._metric_mode.setText("ARMADO" if watch else "STANDBY")' in ui_src
