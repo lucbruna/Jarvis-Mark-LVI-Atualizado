@@ -827,6 +827,11 @@ class DashboardServer:
                 task = self._client_tasks.pop(ws, None)
                 if task is not None:
                     task.cancel()
+                # Close outside broadcast's non-blocking fan-out section so
+                # the WebSocket receive loop also exits for this slow client.
+                asyncio.create_task(
+                    ws.close(code=1013, reason="Dashboard client cannot keep up")
+                )
 
     # â”€â”€ FastAPI app â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
