@@ -92,6 +92,6 @@ def test_mobile_keeps_a_compact_live_holographic_core_visible():
     html = _html()
     assert "Mobile core: keep the hologram present" in html
     assert re.search(r"@media\(max-width:760px\)\{[^}]*\.workspace\{[^}]*display:grid", html)
-    assert re.search(r"@media\(max-width:760px\)\{[^}]*\.side-shell\{[^}]*display:grid", html)
+    assert re.search(r"@media\(max-width:760px\)\{(?:[^{}]*\{[^{}]*\})*?\s*\.side-shell\{[^}]*display:grid", html)
     assert ".side-shell .status-card,.side-shell .side-foot{display:none}" in html
     assert "grid-template-rows:94px minmax(0,1fr)" in html
