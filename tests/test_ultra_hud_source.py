@@ -376,3 +376,10 @@ def test_phonetic_aperture_is_only_drawn_when_face_avatar_is_unavailable():
     end = source.index("# Reactor labels", start)
     block = source[start:end]
     assert "if voice_level > 0.015 and self._avatar is None:" in block
+
+
+def test_ultra_idle_avatar_keeps_eyes_open_and_alert():
+    source = MODULE.read_text(encoding="utf-8")
+    assert '"IDLE": "IDLE"' in source
+    assert '"TRANSMIT": "THINKING"' in source
+    assert '"LISTEN": "LISTENING"' in source
