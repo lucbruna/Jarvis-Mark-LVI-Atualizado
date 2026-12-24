@@ -5275,6 +5275,7 @@ class MainWindow(QMainWindow):
     _log_sig        = pyqtSignal(str)
     _state_sig      = pyqtSignal(str)
     _ultra_voice_sig = pyqtSignal(str, float)  # live assistant voice state + PCM level
+    _ultra_viseme_sig = pyqtSignal(object, float, float)  # timed mouth-shape frames
     _content_sig    = pyqtSignal(str, str)   # (title, text) — thread-safe content display
     _reconfig_sig   = pyqtSignal()           # trigger setup overlay from any thread
     _camera_sig     = pyqtSignal(bytes)      # show camera frame preview (small overlay)
@@ -5617,6 +5618,7 @@ class MainWindow(QMainWindow):
         self._log_sig.connect(self._log.append_log)
         self._state_sig.connect(self._apply_state)
         self._ultra_voice_sig.connect(self._apply_ultra_voice_state)
+        self._ultra_viseme_sig.connect(self._apply_ultra_visemes)
         self._content_sig.connect(self._show_content)
         self._reconfig_sig.connect(self._show_setup)
         self._camera_sig.connect(self._show_camera_frame)
@@ -5700,6 +5702,16 @@ class MainWindow(QMainWindow):
             overlay.set_voice_activity(state, level)
         except RuntimeError:
             # The Qt wrapper may be awaiting deferred destruction.
+            self._ultra_hud = None
+
+    def _apply_ultra_visemes(self, frames, hop: float, at: float) -> None:
+        """Forward scheduled phonetic frames to the optional ULTRA HUD."""
+        overlay = getattr(self, "_ultra_hud", None)
+        if overlay is None:
+            return
+        try:
+            overlay.set_viseme_schedule(frames, hop, at)
+        except RuntimeError:
             self._ultra_hud = None
 
     def _on_ultra_hud_destroyed(self, *_args) -> None:
@@ -8507,6 +8519,13 @@ class JarvisUI:
         """Thread-safe voice telemetry bridge for the optional cinematic HUD."""
         try:
             self._win._ultra_voice_sig.emit(str(state), max(0.0, min(1.0, float(level))))
+        except (RuntimeError, TypeError, ValueError):
+            pass
+
+    def push_ultra_visemes(self, frames, hop: float, at: float) -> None:
+        """Queue timed phonetic articulation frames for the ULTRA HUD."""
+        try:
+            self._win._ultra_viseme_sig.emit(list(frames), float(hop), float(at))
         except (RuntimeError, TypeError, ValueError):
             pass
 
