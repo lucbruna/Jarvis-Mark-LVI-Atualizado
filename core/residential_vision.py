@@ -849,6 +849,20 @@ def _open_capture(url: str, open_timeout_ms: int = 5000,
     if read_prop is not None:
         params.extend([read_prop, read_ms])
     backend = getattr(cv2, "CAP_FFMPEG", 0)
+    if is_network:
+        # Never silently fall back to an unbounded RTSP/HTTP open: some OpenCV
+        # builds lack FFmpeg timeout properties or reject the params overload.
+        # A clear failure is safer than freezing a worker indefinitely.
+        if not params:
+            raise RuntimeError(
+                "OpenCV/FFmpeg não oferece propriedades de timeout para fluxo de rede."
+            )
+        try:
+            return cv2.VideoCapture(url, backend, params)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(
+                "Backend FFmpeg não aceitou timeouts de abertura/leitura."
+            ) from exc
     if params:
         try:
             return cv2.VideoCapture(url, backend, params)
