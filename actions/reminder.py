@@ -312,9 +312,14 @@ def _cancel_windows(task_id: str) -> tuple[bool, str]:
 
 
 
-def _reconcile_windows() -> tuple[int, int, int]:
+def _reconcile_windows() -> tuple[int, int, int, int]:
     """Compare ledger entries with Task Scheduler without guessing completion."""
-    checked = present = missing = 0
+    checked = present = missing = unknown = 0
+    not_found_markers = (
+        "cannot find", "does not exist", "could not be found",
+        "não foi possível localizar", "nao foi possivel localizar",
+        "não existe", "nao existe",
+    )
     for item in task_store.list_tasks(limit=200):
         status = item.get("status")
         if status not in {"scheduled", "due_unverified", "missing"}:
@@ -333,10 +338,16 @@ def _reconcile_windows() -> tuple[int, int, int]:
         if result.returncode == 0:
             task_store.update_task(task_id, "scheduled", scheduler=f"windows:{task_name}")
             present += 1
-        else:
+            continue
+        diagnostic = f"{result.stdout or ''} {result.stderr or ''}".casefold()
+        if any(marker in diagnostic for marker in not_found_markers):
             task_store.update_task(task_id, "missing")
             missing += 1
-    return checked, present, missing
+        else:
+            # Access denied, scheduler service failures and unknown errors are
+            # not evidence that the task disappeared.
+            unknown += 1
+    return checked, present, missing, unknown
 
 
 
@@ -352,12 +363,12 @@ def reminder(
         if _get_os() != "windows":
             return "A reconciliação automática está disponível nesta versão apenas no Agendador do Windows."
         try:
-            checked, present, missing = _reconcile_windows()
+            checked, present, missing, unknown = _reconcile_windows()
         except OSError:
             return "Não foi possível consultar o Agendador do Windows."
         return (
             f"Reconciliação concluída: {checked} lembrete(s) verificado(s), "
-            f"{present} ainda registrado(s), {missing} ausente(s). "
+            f"{present} ainda registrado(s), {missing} ausente(s), {unknown} sem diagnóstico conclusivo. "
             "Ausência não significa que a notificação foi entregue."
         )
     if action == "cancel":
