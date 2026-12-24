@@ -81,3 +81,22 @@ def test_cloud_cli_reports_missing_executable(monkeypatch, module_name, binary):
     monkeypatch.setattr(plugin.shutil, "which", lambda name: None)
 
     assert "CLI not found" in plugin.run({"command": "version"})
+
+
+@pytest.mark.parametrize(
+    ("module_name", "binary"),
+    [("plugins.aws_cli", "aws"), ("plugins.azure_cli", "az")],
+)
+def test_windows_batch_launcher_rejects_shell_metacharacters(monkeypatch, module_name, binary):
+    from types import SimpleNamespace
+
+    plugin = importlib.import_module(module_name)
+    monkeypatch.setattr(plugin, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(plugin.shutil, "which", lambda name: rf"C:\\Tools\\{binary}.cmd")
+
+    def unexpected_run(*args, **kwargs):
+        raise AssertionError("batch launcher must reject shell syntax before execution")
+
+    monkeypatch.setattr(plugin.subprocess, "run", unexpected_run)
+    result = plugin.run({"command": "list && del important.txt"})
+    assert result == "Command rejected: shell metacharacters are not allowed."
