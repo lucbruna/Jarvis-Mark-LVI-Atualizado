@@ -170,12 +170,14 @@ class _HandWorker(QThread):
 
     def run(self):
         cap = None
+        terminal_status_sent = False
         try:
             try:
                 import cv2
                 import mediapipe as mp
             except Exception as exc:
                 self.status.emit(f"GESTURE ENGINE OFFLINE · install extras ({exc})")
+                terminal_status_sent = True
                 return
 
             camera_index = self.camera_index
@@ -191,6 +193,7 @@ class _HandWorker(QThread):
             cap = cv2.VideoCapture(camera_index, backend)
             if cap is None or not cap.isOpened():
                 self.status.emit("CAMERA UNAVAILABLE · check Windows camera permission")
+                terminal_status_sent = True
                 write_ultra_diagnostic(f"Camera device {camera_index} could not be opened")
                 return
 
@@ -244,6 +247,7 @@ class _HandWorker(QThread):
         except Exception as exc:
             write_ultra_diagnostic("Unhandled camera/vision worker failure", exc)
             self.status.emit(f"VISION ERROR · {type(exc).__name__}: {exc}")
+            terminal_status_sent = True
         finally:
             if cap is not None:
                 try:
@@ -251,7 +255,8 @@ class _HandWorker(QThread):
                     write_ultra_diagnostic("Camera capture released")
                 except Exception as exc:
                     write_ultra_diagnostic("Camera release failed", exc)
-            self.status.emit("VISION STANDBY")
+            if not terminal_status_sent:
+                self.status.emit("VISION STANDBY")
 
 
 
