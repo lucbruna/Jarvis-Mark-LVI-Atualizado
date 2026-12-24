@@ -477,4 +477,10 @@ def test_ultra_prefers_residential_monitor_frame_and_keeps_gesture_feed_distinct
     assert 'label = "HOME SECURITY · LIVE" if self._security_camera_image is not None else "GESTURE CAMERA · LOCAL"' in hud
     assert "security_frame_callback=self._security_frame_snapshot" in ui
     assert "monitor.latest_frame(camera_id)" in ui
+    assert "def _security_frame_snapshot(self, selected_index: int = 0)" in ui
+    assert "index = int(selected_index) % len(online)" in ui
     assert "cv2.VideoCapture" not in ui[ui.index("    def _security_frame_snapshot"):ui.index("    def _open_residential_vision")]
+    hud = (ROOT / "core" / "ultra_hud.py").read_text(encoding="utf-8")
+    assert "self._security_camera_index = 0" in hud
+    assert "Qt.Key.Key_Right, Qt.Key.Key_Left" in hud
+    assert "HOME SECURITY · CAM" in hud
