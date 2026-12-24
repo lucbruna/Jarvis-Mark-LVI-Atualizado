@@ -2737,8 +2737,8 @@ class JarvisLive:
                     # the session it belongs to.
                     _orig_send = session.send_client_content
 
-                    async def _send_and_arm(*a, **kw):
-                        result = await _orig_send(*a, **kw)
+                    async def _send_and_arm(*a, _send=_orig_send, **kw):
+                        result = await _send(*a, **kw)
                         self._arm_stall()
                         return result
 
