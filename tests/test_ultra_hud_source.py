@@ -696,3 +696,11 @@ def test_avatar_brow_highlight_tracks_expression_without_new_animation_channel()
     assert "QPen(_c(accent, (24 + 54 * brow_energy) * face)" in avatar
     assert "p.drawPolyline(brow_line)" in avatar
     assert "self._brow += (max(-0.4, min(1.2, brow_t)) - self._brow) * 0.20" in avatar
+
+
+def test_avatar_eye_socket_glint_shares_iris_activity_and_blink_envelope():
+    avatar = (ROOT / "core" / "avatar.py").read_text(encoding="utf-8")
+    assert "p.drawArc(br, 25 * 16, 130 * 16)" in avatar
+    assert "(16 + 26 * amp) * face * vis" in avatar
+    assert "max(0.7, r * 0.006)" in avatar
+    assert "gx = br.center().x() + self._gaze[0] * br.width() * 0.16" in avatar
