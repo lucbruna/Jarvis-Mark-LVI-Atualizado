@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import math
-from pathlib import Path
-
 from kivy.app import App
 from kivy.clock import Clock
-from kivy.graphics import Color, Ellipse, Line
+from kivy.graphics import Color, Ellipse, Line, Rectangle
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
@@ -84,7 +82,7 @@ class JarvisMobileApp(App):
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(9))
         with root.canvas.before:
             Color(0.012, 0.022, 0.052, 1)
-            self._bg = Ellipse(pos=root.pos, size=root.size)
+            self._bg = Rectangle(pos=root.pos, size=root.size)
         root.bind(pos=self._sync_bg, size=self._sync_bg)
 
         header = BoxLayout(size_hint_y=None, height=dp(54), orientation="vertical", spacing=0)
