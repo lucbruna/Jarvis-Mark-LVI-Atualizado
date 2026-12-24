@@ -44,7 +44,7 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                     return outcome.done("database", note="\n".join(rows) or "no tables", tables=rows)
                 if action == "schema":
                     tbl = params.get("table", "")
-                    res = conn.execute(sqlalchemy.text(f"SELECT column_name, data_type FROM information_schema.columns WHERE table_name='{tbl}'"))
+                    res = conn.execute(sqlalchemy.text("SELECT column_name, data_type FROM information_schema.columns WHERE table_name=:table_name"), {"table_name": tbl})
                     rows = [f"{r[0]}: {r[1]}" for r in res]
                     return outcome.done("database", note="\n".join(rows), columns=rows)
                 sql = params.get("sql", "")
@@ -69,7 +69,13 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
             return outcome.done("database", note="\n".join(rows) or "no tables", tables=rows)
         if action == "schema":
             tbl = params.get("table", "")
-            cur.execute(f"PRAGMA table_info({tbl})")
+            # SQLite does not bind identifiers in PRAGMA; quote as an identifier
+            # and escape embedded quotes so user input cannot alter the statement.
+            if "\\x00" in tbl:
+                conn.close()
+                return outcome.failed("database", "invalid table name")
+            safe_tbl = '"' + tbl.replace('"', '""') + '"'
+            cur.execute(f"PRAGMA table_info({safe_tbl})")
             rows = [f"{r[1]}: {r[2]}" for r in cur.fetchall()]
             conn.close()
             return outcome.done("database", note="\n".join(rows), columns=rows)
