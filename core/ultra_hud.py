@@ -483,6 +483,8 @@ class UltraHudOverlay(QWidget):
         self._activity_level = 0.0
         self._activity_target = 0.0
         self._activity_mode = "IDLE"
+        self._viseme_schedule = None
+        self._viseme_shape = (0.0, 0.0, 0.0)
         self._last_gesture = ""
         self._gesture_since = 0.0
         self._last_action = 0.0
@@ -632,6 +634,20 @@ class UltraHudOverlay(QWidget):
         else:
             self._set_activity("IDLE", 0.05)
 
+    def set_viseme_schedule(self, frames, hop: float, at: float):
+        """Schedule measured phonetic articulation against the playback clock."""
+        try:
+            clean = []
+            for frame in frames:
+                if len(frame) >= 3:
+                    clean.append(tuple(max(0.0, min(1.0, float(v))) for v in frame[:3]))
+            step = max(0.005, min(0.1, float(hop)))
+            start = float(at)
+            if clean and math.isfinite(start):
+                self._viseme_schedule = (clean, step, start)
+        except (TypeError, ValueError, OverflowError):
+            return
+
     def _on_status(self, status):
         self._status = status
         self._status_label.setText(status)
@@ -702,6 +718,16 @@ class UltraHudOverlay(QWidget):
         if not self.isVisible() or self.isMinimized():
             return
         self._pulse += 0.045
+        # Play the same timed phonetic frames used by the face avatar.
+        schedule = self._viseme_schedule
+        if schedule is not None:
+            frames, hop, start = schedule
+            index = int((time.time() - start) / hop)
+            if 0 <= index < len(frames):
+                self._viseme_shape = frames[index]
+            elif index >= len(frames):
+                self._viseme_shape = (0.0, 0.0, 0.0)
+                self._viseme_schedule = None
         # Smooth attack/release avoids abrupt flashes and keeps animation cheap.
         self._activity_level += (self._activity_target - self._activity_level) * 0.16
         if abs(self._activity_target - self._activity_level) < 0.012:
@@ -912,6 +938,21 @@ class UltraHudOverlay(QWidget):
         p.setPen(QPen(QColor(185, 255, 255, 150), 1))
         p.setBrush(QColor(72, 230, 255, 28))
         p.drawEllipse(int(cx-pulse_r), int(cy-pulse_r), int(pulse_r*2), int(pulse_r*2))
+
+        # Phonetic aperture follows the scheduled PCM visemes; it is an
+        # articulation cue, not a claim that the reactor is a face.
+        voice_level, mouth_open, mouth_width = self._viseme_shape
+        if voice_level > 0.015:
+            aperture_w = max(8, int(radius * (0.13 + mouth_width * 0.25)))
+            aperture_h = max(2, int(radius * (0.012 + mouth_open * 0.095)))
+            aperture_y = int(cy + radius * 0.20)
+            p.setPen(QPen(QColor(168, 250, 255, int(95 + voice_level * 130)), 1.2))
+            p.setBrush(QColor(0, 18, 42, int(110 + mouth_open * 90)))
+            p.drawRoundedRect(int(cx - aperture_w/2), aperture_y,
+                              aperture_w, aperture_h, aperture_h/2, aperture_h/2)
+            p.setPen(QPen(QColor(192, 255, 255, int(80 + voice_level * 150)), 1))
+            p.drawLine(int(cx - aperture_w*.28), aperture_y + aperture_h//2,
+                       int(cx + aperture_w*.28), aperture_y + aperture_h//2)
 
         # Reactor labels and slim telemetry rails.
         p.setPen(QColor("#bafaff"))
