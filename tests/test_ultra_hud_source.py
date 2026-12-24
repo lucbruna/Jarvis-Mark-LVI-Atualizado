@@ -622,3 +622,12 @@ def test_glass_modules_float_with_hit_rectangles_following_the_same_offset():
     assert "float_y = math.sin(self._pulse * 0.72 + i * 1.17) * 2.4" in hud
     assert "self._tile_rects.append((x, int(panel_y + float_y), panel_w, panel_h))" in hud
     assert "p.translate(0.0, float_y)" in hud
+
+
+def test_glass_modules_have_animated_clipped_specular_reflections():
+    hud = MODULE.read_text(encoding="utf-8")
+    assert "A narrow diagonal specular reflection travels across each glass" in hud
+    assert "p.setClipRect(x+2, panel_y+2, panel_w-4, panel_h-4)" in hud
+    assert "sheen_x = x - panel_h + ((self._pulse * 0.34 + i * 0.23) % 1.0)" in hud
+    assert "QLinearGradient(sheen_x, panel_y, sheen_x + panel_h*.62, panel_y + panel_h)" in hud
+    assert "p.fillRect(x+2, panel_y+2, panel_w-4, panel_h-4, sheen)" in hud
