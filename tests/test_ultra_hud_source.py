@@ -704,3 +704,56 @@ def test_avatar_eye_socket_glint_shares_iris_activity_and_blink_envelope():
     assert "(16 + 26 * amp) * face * vis" in avatar
     assert "max(0.7, r * 0.006)" in avatar
     assert "gx = br.center().x() + self._gaze[0] * br.width() * 0.16" in avatar
+
+
+def test_gpu_telemetry_initializes_nvml_once_across_refreshes(monkeypatch):
+    import sys
+    import threading
+    from types import SimpleNamespace
+
+    from core.ultra_hud import _SystemStatusDialog
+
+    calls = []
+    fake_nvml = SimpleNamespace(
+        nvmlInit=lambda: calls.append("init"),
+        nvmlDeviceGetHandleByIndex=lambda index: f"gpu-{index}",
+        nvmlDeviceGetName=lambda handle: b"Test GPU",
+        nvmlDeviceGetUtilizationRates=lambda handle: SimpleNamespace(gpu=37),
+        nvmlDeviceGetMemoryInfo=lambda handle: SimpleNamespace(used=50, total=100),
+    )
+    monkeypatch.setitem(sys.modules, "pynvml", fake_nvml)
+    monkeypatch.setattr(_SystemStatusDialog, "_nvml_lock", threading.Lock())
+    monkeypatch.setattr(_SystemStatusDialog, "_nvml_initialized", False)
+    monkeypatch.setattr(_SystemStatusDialog, "_nvml_handle", None)
+    monkeypatch.setattr(_SystemStatusDialog, "_nvml_module", None)
+
+    first = _SystemStatusDialog._gpu_status()
+    second = _SystemStatusDialog._gpu_status()
+
+    assert first == "Test GPU · 37% · VRAM 50%"
+    assert second == first
+    assert calls == ["init"]
+
+
+def test_gpu_telemetry_handles_zero_vram_without_division_error(monkeypatch):
+    import sys
+    import threading
+    from types import SimpleNamespace
+
+    from core.ultra_hud import _SystemStatusDialog
+
+    fake_nvml = SimpleNamespace(
+        nvmlInit=lambda: None,
+        nvmlDeviceGetHandleByIndex=lambda index: f"gpu-{index}",
+        nvmlDeviceGetName=lambda handle: "Test GPU",
+        nvmlDeviceGetUtilizationRates=lambda handle: SimpleNamespace(gpu=0),
+        nvmlDeviceGetMemoryInfo=lambda handle: SimpleNamespace(used=0, total=0),
+    )
+    monkeypatch.setitem(sys.modules, "pynvml", fake_nvml)
+    monkeypatch.setattr(_SystemStatusDialog, "_nvml_lock", threading.Lock())
+    monkeypatch.setattr(_SystemStatusDialog, "_nvml_initialized", False)
+    monkeypatch.setattr(_SystemStatusDialog, "_nvml_handle", None)
+    monkeypatch.setattr(_SystemStatusDialog, "_nvml_module", None)
+
+    assert _SystemStatusDialog._gpu_status() == "Test GPU · 0% · VRAM unavailable"
+
