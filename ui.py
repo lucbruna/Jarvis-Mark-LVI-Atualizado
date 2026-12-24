@@ -2971,11 +2971,7 @@ class ResidentialVisionOverlay(_HudOverlay):
             target = self._selected_id or None
             # Guarda apenas as câmeras que serão ativadas nesta tentativa;
             # uma falha de start não pode desligar vigilância preexistente.
-            newly_enabled = [
-                str(c["id"]) for c in cams
-                if not c.get("enabled")
-                and (target is None or str(c["id"]) == str(target))
-            ]
+            newly_enabled = rv.newly_enabled_camera_ids(cams, target)
             changed = rv.set_monitoring(target, True)
             if not changed:
                 self._set_status("Nenhuma câmera disponível para monitorar.")
