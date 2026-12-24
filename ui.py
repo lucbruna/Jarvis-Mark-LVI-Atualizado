@@ -3258,19 +3258,18 @@ class ResidentialVisionOverlay(_HudOverlay):
             self._preview_lbl.setText("Sem imagem")
 
     def _release_cap(self):
+        # Keep release under the same lock as cap.read(); FFmpeg capture objects
+        # are not safe to release while another thread is decoding a frame.
         with self._cap_lock:
             cap = self._cap
             self._cap = None
             self._cap_id = ""
             self._cap_url = ""
-        if cap is not None:
-            try:
-                # Serialize release with cap.read(); FFmpeg capture objects are
-                # not safe to release from the UI thread while another thread
-                # is decoding a frame.
-                cap.release()
-            except Exception:
-                pass
+            if cap is not None:
+                try:
+                    cap.release()
+                except Exception:
+                    pass
 
     def _grab_preview(self):
         # Run network I/O off the Qt thread. A generation token invalidates
