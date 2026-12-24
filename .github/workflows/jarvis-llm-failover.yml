@@ -7,11 +7,7 @@ concurrency:
 on:
   push:
     paths:
-      - "providers/failover.py"      - "core/task_store.py"
-      - "actions/reminder.py"
-      - "tests/test_task_store.py"
-      - "tests/test_reminder_tasks.py"
-
+      - "providers/failover.py"
       - "providers/engine_pipeline.py"
       - "main.py"
       - "ui.py"
@@ -30,14 +26,14 @@ on:
       - "plugins/package_install.py"
       - "tests/test_action_policy.py"
       - "tests/test_package_install_safety.py"
+      - "core/task_store.py"
+      - "actions/reminder.py"
+      - "tests/test_task_store.py"
+      - "tests/test_reminder_tasks.py"
       - ".github/workflows/jarvis-llm-failover.yml"
   pull_request:
     paths:
-      - "providers/failover.py"      - "core/task_store.py"
-      - "actions/reminder.py"
-      - "tests/test_task_store.py"
-      - "tests/test_reminder_tasks.py"
-
+      - "providers/failover.py"
       - "providers/engine_pipeline.py"
       - "main.py"
       - "ui.py"
@@ -56,6 +52,10 @@ on:
       - "plugins/package_install.py"
       - "tests/test_action_policy.py"
       - "tests/test_package_install_safety.py"
+      - "core/task_store.py"
+      - "actions/reminder.py"
+      - "tests/test_task_store.py"
+      - "tests/test_reminder_tasks.py"
       - ".github/workflows/jarvis-llm-failover.yml"
 
 jobs:
