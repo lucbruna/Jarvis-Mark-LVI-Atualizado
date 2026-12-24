@@ -1,11 +1,15 @@
 name: CI
 
-on: [push, pull_request]
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
 
-# Push and pull_request events for the same branch share a group.
-# Keep only the newest validation run instead of stacking stale builds.
+# Feature branches are validated by pull_request; push runs are reserved for main.
+# This avoids duplicate CI runs for the same PR commit.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
