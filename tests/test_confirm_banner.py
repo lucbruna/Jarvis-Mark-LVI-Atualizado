@@ -12,6 +12,8 @@ def test_confirm_banner_preserves_complete_plain_text():
     app = QApplication.instance() or QApplication([])
     detail = "PowerShell: " + ("x" * 3900) + "\n<b>literal, not HTML</b>"
     banner = ConfirmBanner("Review command", detail)
+    banner.show()
+    app.processEvents()
     editor = banner.findChild(QPlainTextEdit)
     assert editor is not None
     assert editor.isReadOnly()
