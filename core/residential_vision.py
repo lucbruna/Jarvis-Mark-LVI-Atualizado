@@ -665,6 +665,17 @@ def remove_camera(camera_id: str) -> bool:
         return True
 
 
+def newly_enabled_camera_ids(cameras: list[dict],
+                               camera_id: Optional[str] = None) -> list[str]:
+    """IDs que esta tentativa pode ativar, excluindo câmeras já habilitadas."""
+    return [
+        str(cam["id"]) for cam in cameras
+        if cam.get("id") is not None
+        and not cam.get("enabled")
+        and (camera_id is None or str(cam["id"]) == str(camera_id))
+    ]
+
+
 def set_monitoring(camera_id: Optional[str] = None, enabled: bool = True) -> int:
     """Ativa/desativa uma câmera específica (ou todas se camera_id=None)."""
     with _IO_LOCK:
