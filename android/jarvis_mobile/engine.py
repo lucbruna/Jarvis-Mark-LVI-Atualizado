@@ -99,7 +99,7 @@ class MobileEngine:
                     (message, due.isoformat(timespec="minutes"), datetime.now().astimezone().isoformat(timespec="seconds")),
                 )
                 reminder_id = cursor.lastrowid
-            return EngineResult(f"Lembrete {reminder_id} salvo para {due.strftime('%d/%m/%Y às %H:%M')}: {message}. Ele ainda não gera notificação automática.")
+            return EngineResult(f"Lembrete {reminder_id} salvo para {due.strftime('%d/%m/%Y às %H:%M')}: {message}. O app tentará programar uma notificação Android; valide no aparelho.")
 
         if normalized in {"listar lembretes", "meus lembretes", "mostrar lembretes"}:
             with self._connect() as db:
