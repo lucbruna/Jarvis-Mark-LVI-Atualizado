@@ -658,6 +658,8 @@ class HoloAvatar:
             (-0.02, -0.30, 0.30, 0.62),   # forehead key light
             (-0.29, 0.12, 0.24, 0.48),    # left cheek fill
             (0.29, 0.12, 0.24, 0.48),     # right cheek fill
+            (-0.43, 0.02, 0.16, 0.30),    # left temple rim
+            (0.43, 0.02, 0.16, 0.30),     # right temple rim
         ):
             light_r = r * scale
             light = QRadialGradient(face_cx + ox * r, face_cy + oy * r, light_r)
