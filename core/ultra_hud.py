@@ -169,32 +169,50 @@ class _HandWorker(QThread):
         return hand.landmark[tip].y < hand.landmark[pip].y
 
     def run(self):
+        cap = None
         try:
-            import cv2
-            import mediapipe as mp
-        except Exception as exc:
-            self.status.emit(f"GESTURE ENGINE OFFLINE · install extras ({exc})")
-            return
+            try:
+                import cv2
+                import mediapipe as mp
+            except Exception as exc:
+                self.status.emit(f"GESTURE ENGINE OFFLINE · install extras ({exc})")
+                return
 
-        camera_index = self.camera_index
-        try:
-            from core.secure_config import read_config
-            cfg = read_config()
-            camera_index = int(cfg.get("camera_index", camera_index))
-        except Exception:
-            pass
-        backend = cv2.CAP_DSHOW if hasattr(cv2, "CAP_DSHOW") else 0
-        cap = cv2.VideoCapture(camera_index, backend)
-        if not cap.isOpened():
-            self.status.emit("CAMERA UNAVAILABLE · check Windows camera permission")
-            return
+            camera_index = self.camera_index
+            try:
+                from core.secure_config import read_config
+                cfg = read_config()
+                camera_index = int(cfg.get("camera_index", camera_index))
+            except Exception as exc:
+                write_ultra_diagnostic("Camera index config unavailable; using default", exc)
 
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-        cap.set(cv2.CAP_PROP_FPS, 24)
-        self.status.emit("VISION ONLINE · tracking hands")
+            backend = cv2.CAP_DSHOW if hasattr(cv2, "CAP_DSHOW") else 0
+            write_ultra_diagnostic(f"Camera worker opening device {camera_index} with backend {backend}")
+            cap = cv2.VideoCapture(camera_index, backend)
+            if cap is None or not cap.isOpened():
+                self.status.emit("CAMERA UNAVAILABLE · check Windows camera permission")
+                write_ultra_diagnostic(f"Camera device {camera_index} could not be opened")
+                return
 
-        try:
+            # Backends that support these properties can bound blocking camera
+            # operations, allowing the QThread to respond to a close request.
+            for prop_name, timeout_ms in (
+                ("CAP_PROP_OPEN_TIMEOUT_MSEC", 3000),
+                ("CAP_PROP_READ_TIMEOUT_MSEC", 1500),
+            ):
+                prop = getattr(cv2, prop_name, None)
+                if prop is not None:
+                    try:
+                        cap.set(prop, timeout_ms)
+                    except Exception as exc:
+                        write_ultra_diagnostic(f"Camera backend ignored {prop_name}", exc)
+
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+            cap.set(cv2.CAP_PROP_FPS, 24)
+            self.status.emit("VISION ONLINE · tracking hands")
+            write_ultra_diagnostic("Camera opened; hand tracking loop started")
+
             with mp.solutions.hands.Hands(
                 static_image_mode=False,
                 max_num_hands=1,
@@ -237,9 +255,15 @@ class _HandWorker(QThread):
                     self.frame_ready.emit(image)
                     self.msleep(28)
         except Exception as exc:
-            self.status.emit(f"VISION ERROR · {exc}")
+            write_ultra_diagnostic("Unhandled camera/vision worker failure", exc)
+            self.status.emit(f"VISION ERROR · {type(exc).__name__}: {exc}")
         finally:
-            cap.release()
+            if cap is not None:
+                try:
+                    cap.release()
+                    write_ultra_diagnostic("Camera capture released")
+                except Exception as exc:
+                    write_ultra_diagnostic("Camera release failed", exc)
             self.status.emit("VISION STANDBY")
 
 
