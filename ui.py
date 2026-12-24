@@ -6016,6 +6016,7 @@ class MainWindow(QMainWindow):
             self._ultra_hud = UltraHudOverlay(
                 command_callback=self._dispatch_ultra_command,
                 security_callback=self._open_residential_vision,
+                security_status_callback=self._security_status_snapshot,
                 parent=self,
             )
             # ESC and the HUD close button may destroy the Qt window directly.
@@ -8374,6 +8375,18 @@ class MainWindow(QMainWindow):
         self._memory_overlay = ov
 
     # ── Residential vision / security cameras ────────────────────────────────
+
+    def _security_status_snapshot(self) -> dict:
+        """Return local camera telemetry for ULTRA without opening a stream."""
+        from core import residential_vision as rv
+        cameras = rv.public_cameras()
+        monitor = rv.ResidentialMonitor.shared()
+        status = monitor.camera_status()
+        online = sum(
+            1 for camera in cameras
+            if status.get(str(camera.get("id")), {}).get("state") == "online"
+        )
+        return {"total": len(cameras), "online": online, "watching": monitor.running}
 
     def _open_residential_vision(self):
         """Open the LAN-only camera panel; imported lazily on first click."""
