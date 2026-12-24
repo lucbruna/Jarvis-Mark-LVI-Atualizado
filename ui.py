@@ -6015,6 +6015,7 @@ class MainWindow(QMainWindow):
             # Parent ownership keeps this top-level overlay tied to the main window.
             self._ultra_hud = UltraHudOverlay(
                 command_callback=self._dispatch_ultra_command,
+                security_callback=self._open_residential_vision,
                 parent=self,
             )
             # ESC and the HUD close button may destroy the Qt window directly.
