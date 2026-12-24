@@ -195,23 +195,51 @@ def _process_row(pid: int) -> dict | None:
         return None
 
 
-def _kill(pid: int, name: str, player) -> str:
+def _kill(pid: int, name: str, player, expected_create_time=None) -> str:
     ps = _ps()
     try:
         proc = ps.Process(pid)
+        # PIDs can be reused while a confirmation dialog is waiting. Bind the
+        # approval to the exact process instance observed before the prompt.
+        actual_create_time = proc.create_time()
+        if expected_create_time is not None and actual_create_time != expected_create_time:
+            return outcome.failed(
+                "process_manager",
+                "the process identity changed before confirmation; nothing was terminated",
+                requested_action="kill", pid=pid, name=name,
+            )
+        actual_name = str(proc.name() or "?")
+        if name and actual_name.casefold() != str(name).casefold():
+            return outcome.failed(
+                "process_manager",
+                "the process name changed before confirmation; nothing was terminated",
+                requested_action="kill", pid=pid, name=name,
+            )
         proc.terminate()
         try:
             proc.wait(timeout=3)
         except ps.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=3)
+            # Re-check identity before escalating to a force kill.
+            current = ps.Process(pid)
+            if current.create_time() != actual_create_time:
+                return outcome.failed(
+                    "process_manager",
+                    "the process identity changed during termination; force kill was refused",
+                    requested_action="kill", pid=pid, name=name,
+                )
+            current.kill()
+            current.wait(timeout=3)
 
-        if proc.is_running() and proc.status() != ps.STATUS_ZOMBIE:
-            return outcome.failed(
-                "process_manager",
-                "the process is still running after terminate and kill",
-                requested_action="kill", pid=pid, name=name,
-            )
+        try:
+            still_running = ps.Process(pid)
+            if still_running.create_time() == actual_create_time and still_running.status() != ps.STATUS_ZOMBIE:
+                return outcome.failed(
+                    "process_manager",
+                    "the process is still running after terminate and kill",
+                    requested_action="kill", pid=pid, name=name,
+                )
+        except ps.NoSuchProcess:
+            pass
 
         if player and hasattr(player, "request_say"):
             try:
@@ -413,7 +441,14 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                 )
 
             info = _process_row(pid)
-            mem = info.get("mem_mb") if info else "?"
+            if info is None:
+                return outcome.failed(
+                    "process_manager",
+                    "the selected process exited before confirmation could be requested",
+                    requested_action="kill", pid=pid, name=target_name,
+                )
+            expected_create_time = info.get("create_time")
+            mem = info.get("mem_mb", "?")
             detail = (
                 f"PID {pid} - {target_name}\n"
                 f"Memory: {mem} MB\n\n"
@@ -424,7 +459,7 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                 "process_manager",
                 f"End {target_name}?",
                 detail,
-                lambda: _kill(pid, target_name, player),
+                lambda: _kill(pid, target_name, player, expected_create_time),
             )
 
         return outcome.failed(
