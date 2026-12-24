@@ -474,6 +474,10 @@ class _SystemStatusDialog(QDialog):
             if not worker.wait(1500):
                 worker.finished.connect(self.close)
                 event.ignore()
+                # Close immediately if the worker exited between wait() and
+                # connecting the finished signal.
+                if not worker.isRunning():
+                    QTimer.singleShot(0, self.close)
                 return
         super().closeEvent(event)
 
