@@ -40,11 +40,53 @@ class ReminderLedgerIntegrationTests(unittest.TestCase):
         schedule.assert_called_once()
         self.assertEqual(task_store.list_tasks()[0]["status"], "scheduled")
 
+
+    def test_cancel_deletes_windows_task_and_preserves_history(self):
+        task_id = "20261226_1030_abcdef123456"
+        task_store.create_task(task_id, "2026-12-26T10:30", "Cancelar teste", "windows")
+        task_store.update_task(task_id, "scheduled", scheduler="windows:task")
+        with patch.object(reminder, "_get_os", return_value="windows"), patch.object(
+            reminder.subprocess, "run"
+        ) as run, patch.object(reminder, "_scripts_dir", return_value=self.root):
+            run.return_value.returncode = 0
+            result = reminder.reminder({"action": "cancel", "task_id": task_id})
+        self.assertIn("cancelado", result)
+        self.assertEqual(task_store.find_task(task_id)["status"], "cancelled")
+        self.assertEqual(run.call_args.args[0], [
+            "schtasks", "/Delete", "/TN", f"JARVISReminder_{task_id}", "/F"
+        ])
+
+    def test_failed_os_cancellation_does_not_change_ledger(self):
+        task_id = "20261226_1030_abcdef123456"
+        task_store.create_task(task_id, "2026-12-26T10:30", "Cancelar teste", "windows")
+        task_store.update_task(task_id, "scheduled")
+        with patch.object(reminder, "_get_os", return_value="windows"), patch.object(
+            reminder.subprocess, "run"
+        ) as run:
+            run.return_value.returncode = 1
+            result = reminder.reminder({"action": "cancel", "task_id": task_id})
+        self.assertIn("não confirmou", result)
+        self.assertEqual(task_store.find_task(task_id)["status"], "scheduled")
+
+    def test_cancel_rejects_arbitrary_task_name(self):
+        with patch.object(reminder.subprocess, "run") as run:
+            ok, message = reminder._cancel_windows("anything /Delete")
+        self.assertFalse(ok)
+        self.assertIn("inválido", message)
+        run.assert_not_called()
+
+    def test_cancel_unknown_task_does_not_touch_scheduler(self):
+        with patch.object(reminder.subprocess, "run") as run:
+            result = reminder.reminder({"action": "cancel", "task_id": "20261226_1030_abcdef123456"})
+        self.assertIn("Não encontrei", result)
+        run.assert_not_called()
+
     def test_list_action_reads_local_ledger(self):
         task_store.create_task("abc", "2026-12-25T10:00", "Comprar leite", "windows")
         result = reminder.reminder({"action": "list"})
         self.assertIn("Comprar leite", result)
         self.assertIn("pending", result)
+        self.assertIn("ID: abc", result)
 
 
 if __name__ == "__main__":
