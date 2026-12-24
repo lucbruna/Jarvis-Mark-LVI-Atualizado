@@ -45,6 +45,7 @@ pyautogui
 pyperclip
 
 # ── Vision & media ────────────────────────────────────────────────────────────
+defusedxml>=0.7,<1
 pillow>=10,<13
 # opencv-contrib-python inclui cv2.face (LBPH usado em core/face_engine.py).
 # Nunca instale opencv-python junto: as duas distribuições conflitam no módulo cv2.
