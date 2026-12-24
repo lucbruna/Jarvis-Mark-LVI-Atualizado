@@ -645,7 +645,10 @@ class HoloAvatar:
             return
 
         lm = self._lm
-        vis = 1.0 - self._blink
+        # State-driven lid openness and the transient blink share one envelope.
+        # `_lids` was already animated by step(), but was not applied here, so
+        # standby/sleep states changed an unused value and the eyes stayed open.
+        vis = max(0.04, min(1.0, self._lids)) * (1.0 - self._blink)
 
         # Soft key/fill lighting across the forehead and cheek planes. These
         # translucent pools sit over the shaded mesh but beneath the features,
