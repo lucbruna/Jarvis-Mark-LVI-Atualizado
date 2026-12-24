@@ -69,7 +69,7 @@ def _enable_ultra_crash_diagnostics() -> None:
 _enable_ultra_crash_diagnostics()
 
 from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPen, QRadialGradient, QLinearGradient, QDesktopServices
+from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPen, QRadialGradient, QLinearGradient, QPainterPath, QDesktopServices
 from PyQt6.QtCore import QUrl
 from PyQt6.QtWidgets import (QWidget, QLineEdit, QPushButton, QLabel, QHBoxLayout, QVBoxLayout, QDialog, QGridLayout, QProgressBar)
 
@@ -1325,6 +1325,35 @@ class UltraHudOverlay(QWidget):
             ("WEB BROWSER", "NETWORK  /  WEB ACCESS", "OPEN HOLOGRAPHIC BROWSER", "03", QColor(39, 230, 196, 210)),
             ("HOME SECURITY", "RESIDENTIAL  /  CAMERA NETWORK", "OPEN SECURITY CENTRE", "04", QColor(255, 91, 112, 220)),
         )
+        # Four animated energy conduits visually connect the central reactor
+        # to the glass modules. They are QPainter paths (no scene engine/GPU),
+        # clipped to the canvas naturally and animated by the existing pulse.
+        p.save()
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for link_index, (title, subtitle, action, number, accent) in enumerate(tiles):
+            target_x = left + link_index*(panel_w+gap) + panel_w*0.5
+            source_x = cx + max(-radius*.68, min(radius*.68, (target_x-cx)*.45))
+            source_y = cy + radius*.70
+            target_y = panel_y + 3
+            bend = (target_y-source_y)*.46
+            conduit = QPainterPath()
+            conduit.moveTo(source_x, source_y)
+            conduit.cubicTo(source_x, source_y+bend,
+                            target_x, target_y-bend, target_x, target_y)
+            # Low-energy underglow plus a crisp filament keeps the effect subtle.
+            p.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 24), 5.0))
+            p.drawPath(conduit)
+            p.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 92), 1.15))
+            p.drawPath(conduit)
+            progress = (self._pulse * 0.19 + link_index * 0.25) % 1.0
+            node = conduit.pointAtPercent(progress)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 52))
+            p.drawEllipse(int(node.x()-5), int(node.y()-5), 10, 10)
+            p.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 220))
+            p.drawEllipse(int(node.x()-2), int(node.y()-2), 4, 4)
+        p.restore()
+
         self._tile_rects = []
         for i, (title, subtitle, action, number, accent) in enumerate(tiles):
             x = left + i*(panel_w+gap)
