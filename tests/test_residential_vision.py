@@ -396,3 +396,22 @@ def test_security_alert_banner_survives_periodic_refresh_and_expires():
     # O refresh de 2s recompõe os eventos, mas não toca no banner destacado.
     refresh = body[body.index('    def _refresh(self) -> None:'):body.index('    def _on_pick(')]
     assert '_alert_banner.hide()' not in refresh
+
+
+
+def test_residential_event_labels_only_known_detector_and_monitor_kinds():
+    ui_src = (ROOT / "ui.py").read_text(encoding="utf-8", errors="replace")
+    assert '"person": ("PESSOA DETECTADA", "CRÍTICO", C.RED)' in ui_src
+    assert '"motion": ("MOVIMENTO DETECTADO", "ATENÇÃO", C.ACC)' in ui_src
+    assert '"connection_lost": ("CÂMERA DESCONECTADA", "AVISO", C.RED)' in ui_src
+    assert '"connection_restored": ("CONEXÃO RESTABELECIDA", "INFO", C.GREEN)' in ui_src
+    assert '"persistence_error": ("FALHA NO HISTÓRICO", "AVISO", C.RED)' in ui_src
+    assert 'label, level, color = self._event_presentation(kind)' in ui_src
+    assert 'self._alert_banner.setStyleSheet(' in ui_src
+
+
+def test_residential_incident_history_is_rendered_from_persisted_events():
+    ui_src = (ROOT / "ui.py").read_text(encoding="utf-8", errors="replace")
+    assert 'events = rv.load_events(limit=12)' in ui_src
+    assert 'history.append(' in ui_src
+    assert 'self._events.setPlainText("\\n".join(history)' in ui_src
