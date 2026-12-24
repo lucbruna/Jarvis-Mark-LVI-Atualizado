@@ -690,6 +690,12 @@ class HoloAvatar:
 
             if vis > 0.35:
                 br = poly.boundingRect()
+                # A faint upper-lid glint ties the eye socket to the iris
+                # lighting, so the eye reads as one glass surface.
+                p.setPen(QPen(_c(accent, (16 + 26 * amp) * face * vis),
+                              max(0.7, r * 0.006)))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawArc(br, 25 * 16, 130 * 16)
                 gx = br.center().x() + self._gaze[0] * br.width() * 0.16
                 gy = br.center().y() + self._gaze[1] * br.height() * 0.20
                 cpt = QPointF(gx, gy)
