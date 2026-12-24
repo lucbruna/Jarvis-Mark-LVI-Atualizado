@@ -43,7 +43,7 @@ def test_sqlite_write_is_not_executed_before_approval(tmp_path, monkeypatch):
     check = sqlite3.connect(path)
     assert check.execute("SELECT COUNT(*) FROM records").fetchone()[0] == 0
     check.close()
-    assert callable(captured["kwargs"]["run"])
+    assert callable(captured["args"][3])
 
 
 def test_sqlite_approved_write_commits_transaction(tmp_path):
