@@ -6017,6 +6017,7 @@ class MainWindow(QMainWindow):
                 command_callback=self._dispatch_ultra_command,
                 security_callback=self._open_residential_vision,
                 security_status_callback=self._security_status_snapshot,
+                security_frame_callback=self._security_frame_snapshot,
                 parent=self,
             )
             # ESC and the HUD close button may destroy the Qt window directly.
@@ -8387,6 +8388,32 @@ class MainWindow(QMainWindow):
             if status.get(str(camera.get("id")), {}).get("state") == "online"
         )
         return {"total": len(cameras), "online": online, "watching": monitor.running}
+
+    def _security_frame_snapshot(self):
+        """Convert one cached residential frame; never opens a camera connection."""
+        try:
+            from core import residential_vision as rv
+            from PyQt6.QtGui import QImage
+            import cv2
+            monitor = rv.ResidentialMonitor.shared()
+            cameras = rv.public_cameras()
+            status = monitor.camera_status()
+            for camera in cameras:
+                camera_id = str(camera.get("id") or "")
+                if status.get(camera_id, {}).get("state") != "online":
+                    continue
+                frame = monitor.latest_frame(camera_id)
+                if frame is None:
+                    continue
+                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                height, width = rgb.shape[:2]
+                return QImage(
+                    rgb.data, width, height, 3 * width,
+                    QImage.Format.Format_RGB888,
+                ).copy()
+        except Exception:
+            return None
+        return None
 
     def _open_residential_vision(self):
         """Open the LAN-only camera panel; imported lazily on first click."""
