@@ -25,8 +25,8 @@ jobs:
       - name: Install Qt test dependencies
         run: python -m pip install pytest PyQt6
       - name: Compile changed Python modules
-        run: python -m compileall -q core/ultra_hud.py ui.py
+        run: python -m compileall -q core/ultra_hud.py core/recovery_store.py ui.py
       - name: Run JARVIS Ultra regression checks
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest tests/test_ultra_hud_source.py -q
+        run: python -m pytest tests/test_ultra_hud_source.py tests/test_recovery_store.py -q
