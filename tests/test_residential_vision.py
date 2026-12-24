@@ -258,7 +258,7 @@ def test_monitor_start_stop_are_serialized_and_never_restart_live_thread():
     source = (ROOT / "core" / "residential_vision.py").read_text(
         encoding="utf-8", errors="replace")
     assert "self._lifecycle_lock = threading.Lock()" in source
-    start = source.index("    def start(self) -> None:")
+    start = source.index("    def start(self) -> bool:")
     stop = source.index("    def stop(self) -> None:", start)
     start_body = source[start:stop]
     stop_end = source.index("    @staticmethod\n    def _release_entry", stop)
@@ -277,3 +277,26 @@ def test_monitor_status_writes_use_same_lock_as_status_snapshot():
     assert loop.count("with self._captures_lock:") >= 5
     assert "with self._captures_lock:\n                            self._status[cid]" in loop
     assert "with self._captures_lock:\n                        self._status[cid]" in loop
+
+
+
+def test_monitor_start_reports_failure_instead_of_silent_success():
+    source = (ROOT / "core" / "residential_vision.py").read_text(
+        encoding="utf-8", errors="replace")
+    start = source.index("    def start(self) -> bool:")
+    stop = source.index("    def stop(self) -> None:", start)
+    body = source[start:stop]
+    assert "return True" in body
+    assert "return False" in body
+    assert "return self._thread.is_alive()" in body
+
+
+def test_camera_ui_and_plugin_rollback_enabled_state_when_start_fails():
+    ui_src = (ROOT / "ui.py").read_text(encoding="utf-8", errors="replace")
+    plugin_src = (ROOT / "plugins" / "residential_vision.py").read_text(
+        encoding="utf-8", errors="replace")
+    assert "if not mon.start():" in ui_src
+    assert "rv.set_monitoring(None, False)" in ui_src
+    assert 'rv.set_monitoring(cam["id"], False)' in ui_src
+    assert "if not monitor.start():" in plugin_src
+    assert "rv.set_monitoring(target, False)" in plugin_src
