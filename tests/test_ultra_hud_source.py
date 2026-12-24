@@ -529,3 +529,16 @@ def test_hand_tracking_updates_same_hover_focus_as_mouse_and_avatar():
     assert "self._avatar.glance(dx, dy, hold=1.6)" in focus_body
     assert "if hovered == self._hover_tile:" in focus_body
     assert "self._canvas.update()" in focus_body
+
+
+
+def test_focused_ultra_module_gets_clipped_scan_beam_and_corner_brackets():
+    source = MODULE.read_text(encoding="utf-8")
+    paint_start = source.index("    def _paint_canvas(self, event):")
+    paint_body = source[paint_start:]
+    assert 'if getattr(self, "_hover_tile", -1) == i:' in paint_body
+    assert "sweep_x = x + 12 + ((self._pulse * 0.42 + i * 0.19) % 1.0)" in paint_body
+    assert "p.setClipRect(x+2, panel_y+2, panel_w-4, panel_h-4)" in paint_body
+    assert "p.fillRect(int(sweep_x-15), panel_y+3, 30, panel_h-6, beam)" in paint_body
+    assert "p.drawLine(cx, cy, cx + sx*corner, cy)" in paint_body
+    assert "p.drawLine(cx, cy, cx, cy + sy*corner)" in paint_body
