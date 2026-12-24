@@ -1,11 +1,12 @@
 name: JARVIS LLM failover checks
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 on:
   push:
+    branches: [main]
     paths:
       - "providers/failover.py"
       - "providers/engine_pipeline.py"
@@ -37,6 +38,7 @@ on:
       - "tests/test_process_manager_safety.py"
       - ".github/workflows/jarvis-llm-failover.yml"
   pull_request:
+    branches: [main]
     paths:
       - "providers/failover.py"
       - "providers/engine_pipeline.py"
