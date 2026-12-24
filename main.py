@@ -1506,7 +1506,6 @@ class JarvisLive:
                     result = "Specify action (add/remove/list) and a topic."
 
             elif name == "shutdown_jarvis":
-                self.ui.write_log("SYS: Shutdown requested.")
                 async def _do_shutdown():
                     await self._save_session_summary()
                     if self.session:
@@ -1520,7 +1519,21 @@ class JarvisLive:
                     await asyncio.sleep(1.5)
                     import os as _os
                     _os._exit(0)
-                asyncio.create_task(_do_shutdown())
+
+                def _schedule_confirmed_shutdown():
+                    # Confirmation callbacks run on a worker thread. Hand the
+                    # coroutine back to the owning asyncio loop instead of
+                    # touching asyncio.create_task from that worker.
+                    asyncio.run_coroutine_threadsafe(_do_shutdown(), loop)
+                    return "Shutdown scheduled after human confirmation."
+
+                result = confirm_gate.request(
+                    key="shutdown-jarvis",
+                    title="Encerrar o Jarvis",
+                    detail="O Jarvis salvará a sessão e encerrará o aplicativo.",
+                    run=_schedule_confirmed_shutdown,
+                    force=True,
+                )
 
             elif name == "voice_commands" and args.get("action") == "execute":
                 # A saved phrase is resolved locally, then dispatched ONLY through
