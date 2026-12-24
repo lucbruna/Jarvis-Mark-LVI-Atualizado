@@ -672,3 +672,11 @@ def test_avatar_speaking_mouth_uses_theme_tinted_depth_gradient():
     assert "mouth_light.setColorAt(0.48, _blend(bg, accent, 34 + 42 * self._mouth))" in avatar
     assert "p.setBrush(QBrush(mouth_light))" in avatar
     assert "p.drawPolygon(inner)" in avatar
+
+
+def test_avatar_has_balanced_holographic_temple_rim_lights():
+    avatar = (ROOT / "core" / "avatar.py").read_text(encoding="utf-8")
+    assert "(-0.43, 0.02, 0.16, 0.30),    # left temple rim" in avatar
+    assert "(0.43, 0.02, 0.16, 0.30),     # right temple rim" in avatar
+    assert "QRadialGradient(face_cx + ox * r, face_cy + oy * r, light_r)" in avatar
+    assert "light.setColorAt(1.0, _c(primary, 0))" in avatar
