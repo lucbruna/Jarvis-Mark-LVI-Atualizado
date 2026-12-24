@@ -2,14 +2,44 @@
 from __future__ import annotations
 
 import json
+import re
+import unicodedata
 from pathlib import Path
 
 from core import outcome
 
 
+def _normalize_phrase(value: str) -> str:
+    """Normalize spoken Portuguese phrases without fuzzy substring matches."""
+    text = unicodedata.normalize("NFKD", str(value or "").casefold())
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    return " ".join(re.findall(r"[a-z0-9_]+", text))
+
+
+def _match_command(phrase: str, commands: dict) -> tuple[str, str] | None:
+    spoken = _normalize_phrase(phrase)
+    if not spoken:
+        return None
+    matches = []
+    for saved_phrase, command in commands.items():
+        normalized = _normalize_phrase(saved_phrase)
+        if normalized and re.search(
+                rf"(?<![a-z0-9_]){re.escape(normalized)}(?![a-z0-9_])",
+                spoken):
+            matches.append((len(normalized), normalized, str(command)))
+    if not matches:
+        return None
+    longest = max(item[0] for item in matches)
+    best = [item for item in matches if item[0] == longest]
+    if len({item[2] for item in best}) > 1:
+        return ("", "")
+    chosen = best[0]
+    return chosen[1], chosen[2]
+
+
 PLUGIN = {
     "name": "voice_commands",
-    "description": "Map custom voice phrases to actions. Actions: add, list, remove, match.",
+    "description": "Map spoken phrases to registered Jarvis tool names. Match returns a suggested tool name; it does not execute it. Actions: add, list, remove, match.",
     "brief": "Custom voice command mappings.",
     "parameters": {
         "type": "OBJECT",
@@ -46,28 +76,41 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
     d = _load()
     cmds = d.setdefault("commands", {})
     if action == "add":
-        phrase = params.get("phrase", "")
-        command = params.get("command", "")
-        if not phrase or not command:
-            return outcome.failed("voice_commands", "phrase and command required")
-        cmds[phrase.lower()] = command
+        phrase = str(params.get("phrase", "")).strip()
+        command = str(params.get("command", "")).strip()
+        normalized = _normalize_phrase(phrase)
+        if not normalized or not re.fullmatch(r"[a-z0-9_]{1,64}", command):
+            return outcome.failed(
+                "voice_commands",
+                "phrase and a valid Jarvis tool identifier are required",
+            )
+        cmds[normalized] = command
         _save(d)
-        return outcome.done("voice_commands", note=f"mapped '{phrase}' -> {command}")
+        return outcome.done("voice_commands", phrase=normalized, tool=command)
     if action == "list":
         lines = [f"- '{k}': {v}" for k, v in cmds.items()]
         return outcome.done("voice_commands", note="\n".join(lines) or "no custom commands", count=len(cmds))
     if action == "remove":
-        phrase = params.get("phrase", "").lower()
+        phrase = _normalize_phrase(params.get("phrase", ""))
         if phrase in cmds:
             del cmds[phrase]
             _save(d)
-            return outcome.done("voice_commands", note=f"removed '{phrase}'")
+            return outcome.done("voice_commands", removed=phrase)
         return outcome.failed("voice_commands", f"not found: {phrase}")
     if action == "match":
-        phrase = params.get("phrase", "").lower()
-        # simple substring match
-        for k, v in cmds.items():
-            if k in phrase or phrase in k:
-                return outcome.done("voice_commands", note=f"matched: {v}", command=v)
-        return outcome.done("voice_commands", note="no match", command=None)
+        phrase = params.get("phrase", "")
+        matched = _match_command(phrase, cmds)
+        if matched is None:
+            return outcome.done("voice_commands", matched=False, command=None)
+        matched_phrase, command = matched
+        if not matched_phrase:
+            return outcome.ask(
+                "voice_commands",
+                "Two saved phrases match equally. Which command did you mean?",
+                matched=False,
+            )
+        return outcome.done(
+            "voice_commands", matched=True, phrase=matched_phrase,
+            tool=command, execute_next="Call the named Jarvis tool with its own schema.",
+        )
     return outcome.failed("voice_commands", f"unknown action: {action}")
