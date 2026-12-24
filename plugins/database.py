@@ -71,7 +71,7 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
             tbl = params.get("table", "")
             # SQLite does not bind identifiers in PRAGMA; quote as an identifier
             # and escape embedded quotes so user input cannot alter the statement.
-            if "\\x00" in tbl:
+            if "\x00" in tbl:
                 conn.close()
                 return outcome.failed("database", "invalid table name")
             safe_tbl = '"' + tbl.replace('"', '""') + '"'
