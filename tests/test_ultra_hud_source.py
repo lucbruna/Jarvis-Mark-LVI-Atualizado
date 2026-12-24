@@ -352,3 +352,18 @@ def test_ultra_status_chip_reflects_live_interaction_modes():
     assert '"TRANSMIT": ("COMMAND LINK"' in source
     assert '"GESTURE": ("GESTURE CONTROL"' in source
     assert '"ATTENTION": ("SYSTEM ATTENTION"' in source
+
+
+def test_ultra_uses_existing_holographic_face_avatar_with_safe_fallback():
+    source = MODULE.read_text(encoding="utf-8")
+    assert "from core.avatar import HoloAvatar" in source
+    assert "self._avatar = HoloAvatar()" in source
+    assert "ULTRA face avatar unavailable; reactor fallback retained" in source
+    assert "self._avatar.paint(" in source
+    assert 'if voice_level > 0.015 and self._avatar is None:' in source
+    assert "v_seq=v_seq, v_hop=v_hop" in source
+
+
+def test_nuitka_packages_canonical_face_mesh_asset():
+    build = (ROOT / "scripts" / "build_nuitka.py").read_text(encoding="utf-8")
+    assert "--include-data-file=core/face_model.obj=core/face_model.obj" in build
