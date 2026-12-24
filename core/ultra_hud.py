@@ -1216,7 +1216,9 @@ class UltraHudOverlay(QWidget):
 
         # Prefer the residential IP-camera frame from the existing monitor.
         # The gesture webcam remains a clearly separate fallback source.
-        feed = self._security_camera_image or self._camera_image
+        feed = self._security_camera_image
+        if feed is None or feed.isNull():
+            feed = self._camera_image
         if feed is not None and not feed.isNull():
             target = feed.scaled(210, 140, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
             ix, iy = w-238, 70
