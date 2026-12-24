@@ -693,6 +693,10 @@ class DashboardServer:
         self._aes_cache:  dict[str, bytes]= {}   # session_key â†’ AES bytes
         self._clients: set[WebSocket]     = set()
         self._history: list[dict]         = []
+        # One FIFO writer per client prevents replay/broadcast send races.
+        self._client_queues: dict[WebSocket, asyncio.Queue] = {}
+        self._client_tasks: dict[WebSocket, asyncio.Task] = {}
+        self._event_sequence               = 0
         self._command_queue               = asyncio.Queue()
         self._wake_callback               = None
         self._connect_callback            = None
@@ -800,16 +804,29 @@ class DashboardServer:
     # â”€â”€ broadcast â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     async def broadcast(self, msg: dict) -> None:
-        self._history.append(msg)
+        # No await in this section: sequence, history and queue fan-out form
+        # one event-loop transaction.
+        self._event_sequence += 1
+        event = dict(msg)
+        event["seq"] = self._event_sequence
+        self._history.append(event)
         if len(self._history) > 300:
             self._history = self._history[-300:]
-        dead: set[WebSocket] = set()
-        for ws in list(self._clients):
+
+        # A single FIFO writer per client preserves order. Slow clients are
+        # disconnected rather than allowed to accumulate unbounded backlog.
+        for ws in tuple(self._clients):
+            queue = self._client_queues.get(ws)
+            if queue is None:
+                continue
             try:
-                await ws.send_json(msg)
-            except Exception:
-                dead.add(ws)
-        self._clients -= dead
+                queue.put_nowait(event)
+            except asyncio.QueueFull:
+                self._clients.discard(ws)
+                self._client_queues.pop(ws, None)
+                task = self._client_tasks.pop(ws, None)
+                if task is not None:
+                    task.cancel()
 
     # â”€â”€ FastAPI app â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -1229,12 +1246,22 @@ class DashboardServer:
                 return
             _audit("ws_open", websocket)
             await websocket.accept()
-            self._clients.add(websocket)
+
+            # No await between history snapshot and registration: every event
+            # belongs either to the replay or to the live FIFO, never both.
+            outbound = asyncio.Queue(maxsize=100)
             for entry in self._history[-50:]:
-                try:
+                outbound.put_nowait(entry)
+            self._client_queues[websocket] = outbound
+            self._clients.add(websocket)
+
+            async def _writer():
+                while True:
+                    entry = await outbound.get()
                     await websocket.send_json(entry)
-                except Exception:
-                    break
+
+            writer = asyncio.create_task(_writer(), name="jarvis-dashboard-ws-writer")
+            self._client_tasks[websocket] = writer
             try:
                 while True:
                     data = await websocket.receive_json()
@@ -1250,6 +1277,13 @@ class DashboardServer:
                 pass
             finally:
                 self._clients.discard(websocket)
+                self._client_queues.pop(websocket, None)
+                self._client_tasks.pop(websocket, None)
+                writer.cancel()
+                try:
+                    await writer
+                except asyncio.CancelledError:
+                    pass
 
         return app
 
