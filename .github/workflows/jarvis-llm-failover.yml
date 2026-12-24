@@ -7,7 +7,12 @@ concurrency:
 on:
   push:
     paths:
-      - "providers/failover.py"
+      - "providers/failover.py"      - "core/action_policy.py"
+      - "core/plugin_loader.py"
+      - "plugins/package_install.py"
+      - "tests/test_action_policy.py"
+      - "tests/test_package_install_safety.py"
+
       - "providers/engine_pipeline.py"
       - "main.py"
       - "ui.py"
@@ -24,7 +29,12 @@ on:
       - ".github/workflows/jarvis-llm-failover.yml"
   pull_request:
     paths:
-      - "providers/failover.py"
+      - "providers/failover.py"      - "core/action_policy.py"
+      - "core/plugin_loader.py"
+      - "plugins/package_install.py"
+      - "tests/test_action_policy.py"
+      - "tests/test_package_install_safety.py"
+
       - "providers/engine_pipeline.py"
       - "main.py"
       - "ui.py"
@@ -51,7 +61,7 @@ jobs:
       - name: Install test dependencies
         run: python -m pip install cryptography pytest
       - name: Compile changed modules
-        run: python -m compileall -q main.py ui.py memory/config_manager.py providers/failover.py providers/engine_pipeline.py
+        run: python -m compileall -q main.py ui.py core/action_policy.py core/plugin_loader.py plugins/package_install.py memory/config_manager.py providers/failover.py providers/engine_pipeline.py
       - name: Run failover regression tests
         run: python -m unittest discover -s tests -p test_llm_failover.py -v
       - name: Run fallback configuration tests
@@ -60,3 +70,5 @@ jobs:
         run: python -m pytest tests/test_voice_commands.py tests/test_voice_dispatch.py -q
       - name: Run human confirmation gate tests
         run: python -m pytest tests/test_confirm_gate.py -q
+      - name: Run central plugin action policy tests
+        run: python -m pytest tests/test_action_policy.py tests/test_package_install_safety.py -q
