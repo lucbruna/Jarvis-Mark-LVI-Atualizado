@@ -2702,6 +2702,38 @@ class ResidentialVisionOverlay(_HudOverlay):
         self._status_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
         lay.addWidget(self._status_lbl)
 
+        # Faixa de telemetria: leitura rápida do estado sem abrir a lista.
+        metrics = QHBoxLayout()
+        metrics.setSpacing(7)
+
+        def _metric(caption: str):
+            card = QFrame()
+            card.setStyleSheet(
+                f"QFrame {{ background: rgba(0, 30, 42, 185); "
+                f"border: 1px solid {C.BORDER}; border-radius: 4px; }}"
+            )
+            box = QVBoxLayout(card)
+            box.setContentsMargins(8, 5, 8, 5)
+            box.setSpacing(1)
+            value = QLabel("—")
+            value.setFont(QFont("Courier New", 13, QFont.Weight.Bold))
+            value.setStyleSheet(
+                f"color: {C.PRI}; background: transparent; border: 0;")
+            label = QLabel(caption)
+            label.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
+            label.setStyleSheet(
+                f"color: {C.TEXT_DIM}; background: transparent; border: 0;")
+            box.addWidget(value)
+            box.addWidget(label)
+            metrics.addWidget(card, 1)
+            return value
+
+        self._metric_total = _metric("DISPOSITIVOS")
+        self._metric_online = _metric("ONLINE")
+        self._metric_alerts = _metric("EVENTOS")
+        self._metric_mode = _metric("SISTEMA")
+        lay.addLayout(metrics)
+
         sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
         sep.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
         lay.addWidget(sep)
@@ -2853,7 +2885,18 @@ class ResidentialVisionOverlay(_HudOverlay):
             f"{len(cams)} câmera(s) · vigilância "
             f"{'ATIVA' if watch else 'DESLIGADA'} · {rv.hardware_info()['backend']} · LAN pinada"
         )
+        online_count = sum(
+            1 for c in cams
+            if status.get(c["id"], {}).get("state") == "online"
+        )
+        self._metric_total.setText(str(len(cams)).zfill(2))
+        self._metric_online.setText(str(online_count).zfill(2))
+        self._metric_mode.setText("ARMADO" if watch else "STANDBY")
+        self._metric_mode.setStyleSheet(
+            f"color: {C.PRI if watch else C.TEXT_DIM}; "
+            "background: transparent; border: 0;")
         events = rv.load_events(limit=12)
+        self._metric_alerts.setText(str(len(events)).zfill(2))
         self._events.setPlainText("\n".join(
             f"{e.get('time', '?')} {e.get('camera_name', '?')}: {e.get('kind')}"
             for e in events) or "Nenhum evento registrado.")
