@@ -134,3 +134,27 @@ def update_task(task_id: str, status: str, scheduler: str | None = None) -> bool
                 _write(data)
                 return True
     return False
+
+
+def summarize_tasks() -> dict:
+    """Return a truthful status summary for the ULTRA execution dashboard."""
+    tasks = list_tasks(limit=200)
+    summary = {
+        "total": len(tasks),
+        "pending": 0,
+        "scheduled": 0,
+        "due_unverified": 0,
+        "failed": 0,
+        "cancelled": 0,
+        "missing": 0,
+        "next_due": None,
+    }
+    for item in tasks:
+        status = str(item.get("status") or "unknown")
+        if status in summary and status != "total":
+            summary[status] += 1
+        if status in {"pending", "scheduled"}:
+            due_at = str(item.get("due_at") or "")
+            if due_at and (summary["next_due"] is None or due_at < summary["next_due"]):
+                summary["next_due"] = due_at
+    return summary
