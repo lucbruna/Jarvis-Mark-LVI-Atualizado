@@ -89,7 +89,7 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
         phrase = str(params.get("phrase", "")).strip()
         command = str(params.get("command", "")).strip()
         normalized = _normalize_phrase(phrase)
-        if not normalized or not re.fullmatch(r"[a-z0-9_]{1,64}", command):
+        if not normalized or not re.fullmatch(r"[a-z_][a-z0-9_]{0,63}", command):
             return outcome.failed(
                 "voice_commands",
                 "phrase and a valid Jarvis tool identifier are required",
