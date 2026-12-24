@@ -227,17 +227,26 @@ def run(parameters, player=None, session_memory=None) -> str:
                 return "Câmera não encontrada; informe um camera_id cadastrado."
             # Preserve câmeras que já estavam ativas antes desta chamada.
             newly_enabled = rv.newly_enabled_camera_ids(cams, target)
-            changed = rv.set_monitoring(target, True)
-            if not changed:
-                return "Nenhuma câmera foi ativada."
+            # Não confundir "nenhuma alteração de configuração" com "não há
+            # câmeras para monitorar": todas podem já estar habilitadas após
+            # uma queda/encerramento do worker. Nesse caso ainda precisamos
+            # tentar reerguer o monitor.
+            rv.set_monitoring(target, True)
+            active_cameras = [
+                cam for cam in rv.public_cameras() if cam.get("enabled")
+            ]
+            if not active_cameras:
+                return "Nenhuma câmera está habilitada para vigilância."
             _ensure_listener(player)
             monitor = _monitor()
             if not monitor.start():
+                # Só desfaz as flags que esta chamada alterou; preserva as
+                # câmeras que já estavam habilitadas antes da tentativa.
                 for camera_id in newly_enabled:
                     rv.set_monitoring(camera_id, False)
                 return ("Não foi possível iniciar a vigilância: a captura anterior "
                         "ainda está encerrando. Tente novamente em alguns segundos.")
-            return f"Vigilância residencial ativa em {changed} câmera(s)."
+            return f"Vigilância residencial ativa em {len(active_cameras)} câmera(s)."
 
         if action == "stop_watch":
             target = str(p.get("camera_id") or "").strip() or None
