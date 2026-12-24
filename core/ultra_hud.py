@@ -355,9 +355,10 @@ class _SystemStatusDialog(QDialog):
 class _NeuralReactorDialog(QDialog):
     """Interactive reactor view; reports observable app/host telemetry, not invented model internals."""
 
-    def __init__(self, command_callback=None, parent=None):
+    def __init__(self, command_callback=None, security_callback=None, parent=None):
         super().__init__(parent)
         self.command_callback = command_callback
+        self.security_callback = security_callback
         self.setWindowTitle("JARVIS ULTRA · NEURAL REACTOR")
         self.resize(640, 460)
         self.setStyleSheet("QDialog{background:#030d19;color:#c9f8ff;} QLabel{color:#a9eefa;font:11px Consolas;} QPushButton{color:#aaf5ff;background:#08283a;border:1px solid #19728c;padding:10px;font:bold 10px Consolas;} QLineEdit{color:#e0fbff;background:#061a28;border:1px solid #17627b;padding:10px;}")
@@ -584,6 +585,16 @@ class UltraHudOverlay(QWidget):
             dialog = _NeuralReactorDialog(self.command_callback, self)
         elif module == "browser":
             dialog = _BrowserDialog(self)
+        elif module == "security":
+            if not callable(self.security_callback):
+                self._on_status("HOME SECURITY BRIDGE UNAVAILABLE")
+                return
+            # The camera manager is owned by MainWindow. Close the full-screen
+            # HUD first so its always-on-top window cannot cover that overlay.
+            callback = self.security_callback
+            self.close()
+            QTimer.singleShot(0, callback)
+            return
         else:
             return
         dialog.setModal(False)
@@ -606,7 +617,7 @@ class UltraHudOverlay(QWidget):
 
     def _on_canvas_click(self, event):
         point = event.position().toPoint()
-        modules = ("system", "reactor", "browser")
+        modules = ("system", "reactor", "browser", "security")
         for rect, module in zip(getattr(self, "_tile_rects", ()), modules):
             x, y, rw, rh = rect
             if x <= point.x() <= x + rw and y <= point.y() <= y + rh:
@@ -730,7 +741,7 @@ class UltraHudOverlay(QWidget):
     def _activate_at(self, x, y):
         # Gesture selection uses the same live rectangles as the rendered glass panels.
         px, py = x * self._canvas.width(), y * self._canvas.height()
-        modules = ("system", "reactor", "browser")
+        modules = ("system", "reactor", "browser", "security")
         for rect, module in zip(getattr(self, "_tile_rects", ()), modules):
             rx, ry, rw, rh = rect
             if rx <= px <= rx + rw and ry <= py <= ry + rh:
@@ -1088,14 +1099,15 @@ class UltraHudOverlay(QWidget):
         # Glassmorphism information panels with inset highlights and depth shadows.
         panel_y = int(h*.665)
         panel_h = int(h*.235)
-        panel_w = min(int(w*.275), 390)
-        gap = int(w*.025)
-        total = panel_w*3 + gap*2
+        panel_w = min(int(w*.215), 310)
+        gap = int(w*.018)
+        total = panel_w*4 + gap*3
         left = max(18, (w-total)//2)
         tiles = (
             ("SYSTEM STATUS", "HARDWARE  /  LIVE TELEMETRY", "OPEN SYSTEM MONITOR", "01", QColor(25, 205, 245, 210)),
             ("NEURAL REACTOR", "CORE  /  ASSISTANT BRIDGE", "OPEN REACTOR CONSOLE", "02", QColor(147, 103, 255, 220)),
             ("WEB BROWSER", "NETWORK  /  WEB ACCESS", "OPEN HOLOGRAPHIC BROWSER", "03", QColor(39, 230, 196, 210)),
+            ("HOME SECURITY", "RESIDENTIAL  /  CAMERA NETWORK", "OPEN SECURITY CENTRE", "04", QColor(255, 91, 112, 220)),
         )
         self._tile_rects = []
         for i, (title, subtitle, action, number, accent) in enumerate(tiles):
