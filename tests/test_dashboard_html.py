@@ -73,3 +73,16 @@ def test_installer_ships_dashboard_static_fallback():
     installer = (ROOT / "installer" / "marklvi.iss").read_text(encoding="utf-8")
     assert r'dashboard\static\*' in installer
     assert r'{app}\dashboard\static' in installer
+
+def test_dashboard_renders_live_voice_and_thinking_states():
+    html = _html()
+    for marker in (
+        "m.type === 'voice_state'",
+        "function setVoiceState(state)",
+        "core.classList.toggle('is-speaking'",
+        "core.classList.toggle('is-listening'",
+        "core.classList.toggle('is-thinking'",
+        ".core-orb.is-speaking",
+        ".core-orb.is-listening",
+    ):
+        assert marker in html
