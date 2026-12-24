@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import platform
@@ -6,6 +7,8 @@ import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
+
+from core import task_store
 
 _CNW: dict = (
     {"creationflags": subprocess.CREATE_NO_WINDOW}
@@ -291,9 +294,24 @@ def reminder(
     session_memory=None,
 ) -> str:
 
-    date_str = parameters.get("date", "").strip()
-    time_str = parameters.get("time", "").strip()
-    message  = parameters.get("message", "Reminder").strip()
+    action = str(parameters.get("action") or "set").strip().lower()
+    if action == "list":
+        tasks = task_store.list_tasks(limit=50)
+        if not tasks:
+            return "Não há lembretes registrados no histórico local do Jarvis."
+        lines = ["Lembretes registrados:"]
+        for item in tasks[-20:]:
+            due = str(item.get("due_at", "horário desconhecido"))
+            status = str(item.get("status", "unknown"))
+            message_text = str(item.get("message", ""))[:100]
+            lines.append(f"- {due} | {status} | {message_text}")
+        return "\n".join(lines)
+    if action != "set":
+        return "Ação inválida. Use 'set' para criar ou 'list' para consultar lembretes."
+
+    date_str = str(parameters.get("date") or "").strip()
+    time_str = str(parameters.get("time") or "").strip()
+    message  = str(parameters.get("message") or "Reminder").strip()
 
     if not date_str or not time_str:
         return "I need both a date and a time to set a reminder."
@@ -306,14 +324,34 @@ def reminder(
     if target_dt <= datetime.now():
         return "That time has already passed — I can't set a reminder in the past."
 
-    os_name    = _get_os()
-    safe_msg   = _sanitise(message)
-    task_name  = f"JARVISReminder_{target_dt.strftime('%Y%m%d_%H%M%S')}"
+    os_name  = _get_os()
+    safe_msg = _sanitise(message)
+    due_at = target_dt.isoformat(timespec="minutes")
+    fingerprint = hashlib.sha256(
+        f"{due_at}|{safe_msg.casefold()}".encode("utf-8")
+    ).hexdigest()[:12]
+    task_id = f"{target_dt.strftime('%Y%m%d_%H%M')}_{fingerprint}"
+    task_name = f"JARVISReminder_{task_id}"
+
+    try:
+        record, created = task_store.create_task(
+            task_id=task_id, due_at=due_at, message=safe_msg, scheduler=os_name
+        )
+    except Exception as exc:
+        return f"Não foi possível registrar o lembrete com segurança: {type(exc).__name__}."
+
+    if not created:
+        status = record.get("status", "unknown")
+        return (
+            f"Este lembrete já consta no histórico do Jarvis ({status}) para "
+            f"{target_dt.strftime('%d/%m/%Y às %H:%M')}."
+        )
 
     try:
         script_path = _write_notify_script(task_name, safe_msg, os_name)
-    except Exception as e:
-        return f"Could not prepare the reminder script: {e}"
+    except Exception as exc:
+        task_store.update_task(task_id, "failed")
+        return f"Could not prepare the reminder script: {type(exc).__name__}."
 
     try:
         if os_name == "windows":
@@ -322,28 +360,35 @@ def reminder(
             job_id = _schedule_mac(target_dt, task_name, script_path)
         else:
             job_id = _schedule_linux(target_dt, task_name, script_path)
-    except Exception as e:
+    except Exception as exc:
         script_path.unlink(missing_ok=True)
-        print(f"[Reminder] ❌ Scheduling exception: {e}")
+        task_store.update_task(task_id, "failed")
+        print(f"[Reminder] ❌ Scheduling exception: {type(exc).__name__}")
         return "Something went wrong while scheduling the reminder."
 
     if not job_id:
+        task_store.update_task(task_id, "failed")
         return "I couldn't register the reminder with the system scheduler."
 
+    task_store.update_task(task_id, "scheduled", scheduler=f"{os_name}:{job_id}")
     if player:
-        player.write_log(f"[Reminder] ✅ {date_str} {time_str} — {safe_msg[:40]}")
+        try:
+            player.write_log(f"[Reminder] ✅ {date_str} {time_str} — {safe_msg[:40]}")
+        except Exception:
+            pass
 
-    friendly_time = target_dt.strftime("%B %d at %I:%M %p")
-    return f"Reminder set for {friendly_time}."
+    friendly_time = target_dt.strftime("%d/%m/%Y às %H:%M")
+    return f"Lembrete registrado para {friendly_time}. Posso consultar no histórico do Jarvis."
 
 
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────
 TOOL = {
     "name": "reminder",
-    "description": "Sets a timed reminder using Task Scheduler.",
+    "description": "Sets a timed reminder using the OS scheduler, prevents duplicate registration, and lists reminders previously registered by JARVIS. Use action=set or action=list.",
     "parameters": {
         "type": "OBJECT",
         "properties": {
+            "action": {"type": "STRING", "description": "set (default) or list"},
             "date": {
                 "type": "STRING",
                 "description": "Date in YYYY-MM-DD format"
