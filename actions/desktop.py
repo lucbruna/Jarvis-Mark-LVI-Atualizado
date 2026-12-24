@@ -238,22 +238,33 @@ def set_wallpaper(image_path: str) -> str:
 
 
 def set_wallpaper_from_url(url: str) -> str:
+    """Download into a persistent per-user cache: the OS needs the image after this call."""
+    tmp = None
     try:
         import urllib.request
-        suffix = Path(url.split("?")[0]).suffix or ".jpg"
-        fd, tmp_name = tempfile.mkstemp(suffix=suffix)
+        from urllib.parse import urlsplit
+
+        suffix = Path(urlsplit(url).path).suffix.lower()
+        if suffix not in {".jpg", ".jpeg", ".png", ".bmp", ".webp"}:
+            suffix = ".jpg"
+        cache_dir = Path.home() / ".jarvis" / "wallpapers"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(suffix=suffix, dir=str(cache_dir))
         os.close(fd)
         tmp = Path(tmp_name)
-        try:
-            urllib.request.urlretrieve(url, str(tmp))
-            return set_wallpaper(str(tmp))
-        finally:
-            tmp.unlink(missing_ok=True)
+        urllib.request.urlretrieve(url, str(tmp))
+        result = set_wallpaper(str(tmp))
+        # Keep the downloaded file: Windows/macOS/Linux desktops may read it
+        # again after this function returns or at the next login.
+        return result
     except Exception as e:
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
         return outcome.failed("set_wallpaper",
                               f"the image could not be downloaded: {e}", url=url)
-
-
 def get_current_wallpaper() -> str:
     try:
         if _OS == "Windows":
