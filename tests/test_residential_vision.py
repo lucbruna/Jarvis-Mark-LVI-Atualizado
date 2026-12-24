@@ -296,10 +296,13 @@ def test_camera_ui_and_plugin_rollback_enabled_state_when_start_fails():
     plugin_src = (ROOT / "plugins" / "residential_vision.py").read_text(
         encoding="utf-8", errors="replace")
     assert "if not mon.start():" in ui_src
-    assert "rv.set_monitoring(None, False)" in ui_src
-    assert 'rv.set_monitoring(cam["id"], False)' in ui_src
+    assert "newly_enabled = [" in ui_src
+    assert "for camera_id in newly_enabled:" in ui_src
+    assert "rv.set_monitoring(camera_id, False)" in ui_src
     assert "if not monitor.start():" in plugin_src
-    assert "rv.set_monitoring(target, False)" in plugin_src
+    assert "newly_enabled = [" in plugin_src
+    assert "for camera_id in newly_enabled:" in plugin_src
+    assert "rv.set_monitoring(camera_id, False)" in plugin_src
 
 
 
