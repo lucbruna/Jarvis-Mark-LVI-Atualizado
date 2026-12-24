@@ -397,3 +397,27 @@ def test_avatar_drains_final_viseme_frames_before_schedule_is_cleared():
     assert body.index("self._avatar.step(") < body.index("if schedule_finished:")
     assert "self._viseme_schedule = None" in body
     assert "self._avatar_last_index = -1" in body
+
+
+
+def test_camera_worker_releases_capture_for_every_exit_path():
+    source = MODULE.read_text(encoding="utf-8")
+    start = source.index("    def run(self):", source.index("class _HandWorker"))
+    end = source.index("\n\n\nclass _SystemStatusDialog", start)
+    body = source[start:end]
+    assert "cap = None" in body
+    assert "finally:" in body
+    assert "if cap is not None:" in body
+    assert "cap.release()" in body
+    assert "Unhandled camera/vision worker failure" in body
+
+
+def test_camera_worker_uses_bounded_timeouts_when_backend_supports_them():
+    source = MODULE.read_text(encoding="utf-8")
+    start = source.index("    def run(self):", source.index("class _HandWorker"))
+    end = source.index("\n\n\nclass _SystemStatusDialog", start)
+    body = source[start:end]
+    assert '"CAP_PROP_OPEN_TIMEOUT_MSEC", 3000' in body
+    assert '"CAP_PROP_READ_TIMEOUT_MSEC", 1500' in body
+    assert "if prop is not None:" in body
+    assert "cap.set(prop, timeout_ms)" in body
