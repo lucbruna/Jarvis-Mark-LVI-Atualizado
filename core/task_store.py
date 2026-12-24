@@ -58,7 +58,19 @@ def _write(data: dict) -> None:
 
 def list_tasks(limit: int = 50) -> list[dict]:
     with _lock:
-        tasks = list(_read()["tasks"])
+        tasks = [dict(item) for item in _read()["tasks"]]
+    now = datetime.now()
+    for item in tasks:
+        if item.get("status") != "scheduled":
+            continue
+        try:
+            due = datetime.fromisoformat(str(item.get("due_at", "")))
+        except (TypeError, ValueError):
+            continue
+        if due <= now:
+            # The OS scheduler is outside this process. Do not claim completion
+            # merely because the due time passed; surface it as unverified.
+            item["status"] = "due_unverified"
     tasks.sort(key=lambda item: (item.get("due_at", ""), item.get("created_at", "")))
     return tasks[:max(1, min(int(limit), 200))]
 
