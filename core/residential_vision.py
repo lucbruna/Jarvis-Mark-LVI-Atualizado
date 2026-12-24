@@ -1110,14 +1110,15 @@ class ResidentialMonitor:
         with self._captures_lock:
             return dict(self._status)
 
-    def start(self) -> None:
+    def start(self) -> bool:
         # start/stop são transações: nunca rearmar o Event enquanto uma thread
-        # anterior ainda executa _loop.
+        # anterior ainda executa _loop. O retorno informa se a vigilância está
+        # efetivamente ativa, para que a interface não anuncie falso sucesso.
         with self._lifecycle_lock:
             with self._ctrl_lock:
                 th = self._thread
                 if th and th.is_alive() and not self._stop.is_set():
-                    return
+                    return True
                 if th and th.is_alive():
                     self._stop.set()
             if th and th.is_alive() and th is not threading.current_thread():
@@ -1125,13 +1126,14 @@ class ResidentialMonitor:
             # Se o backend ainda estiver bloqueado, falha fechado: não cria um
             # segundo loop concorrente. Uma nova tentativa poderá iniciar depois.
             if th and th.is_alive():
-                return
+                return False
             with self._ctrl_lock:
                 self._stop.clear()
                 self._thread = threading.Thread(
                     target=self._loop, name="JarvisResidentialVision",
                     daemon=True)
                 self._thread.start()
+                return self._thread.is_alive()
 
     def stop(self) -> None:
         with self._lifecycle_lock:
