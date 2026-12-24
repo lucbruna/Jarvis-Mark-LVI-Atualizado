@@ -383,3 +383,17 @@ def test_ultra_idle_avatar_keeps_eyes_open_and_alert():
     assert '"IDLE": "IDLE"' in source
     assert '"TRANSMIT": "THINKING"' in source
     assert '"LISTEN": "LISTENING"' in source
+
+
+
+def test_avatar_drains_final_viseme_frames_before_schedule_is_cleared():
+    source = MODULE.read_text(encoding="utf-8")
+    start = source.index("    def _animate(self):")
+    end = source.index("    def _paint_canvas(self, event):", start)
+    body = source[start:end]
+    assert "schedule_finished = False" in body
+    assert "schedule_finished = True" in body
+    assert "self._avatar.step(" in body
+    assert body.index("self._avatar.step(") < body.index("if schedule_finished:")
+    assert "self._viseme_schedule = None" in body
+    assert "self._avatar_last_index = -1" in body
