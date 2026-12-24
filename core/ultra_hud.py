@@ -1261,7 +1261,7 @@ class UltraHudOverlay(QWidget):
                 thumb_w = max(42, int((target.width() - thumb_gap*3) / 4))
                 thumb_y = iy + target.height() + 34
                 for thumb_index, item in enumerate(thumb_items):
-                    thumb_name, thumb_image = item
+                    thumb_name, thumb_image, selected = item
                     if thumb_image is None or thumb_image.isNull():
                         continue
                     thumb_x = ix + thumb_index*(thumb_w+thumb_gap)
@@ -1269,7 +1269,6 @@ class UltraHudOverlay(QWidget):
                         thumb_w, 38, Qt.AspectRatioMode.KeepAspectRatio,
                         Qt.TransformationMode.SmoothTransformation,
                     )
-                    selected = thumb_index == 0
                     p.setPen(QPen(
                         QColor(91, 239, 255, 230 if selected else 75),
                         1.5 if selected else 1,
