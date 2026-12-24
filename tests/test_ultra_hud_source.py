@@ -423,3 +423,17 @@ def test_camera_worker_does_not_overwrite_failure_status_with_standby():
     assert "if not terminal_status_sent:" in body
     assert body.index("terminal_status_sent = True", body.index("CAMERA UNAVAILABLE")) < body.index("finally:")
     assert body.index("terminal_status_sent = True", body.index("VISION ERROR")) < body.index("finally:")
+
+
+
+def test_ultra_home_security_tile_routes_mouse_and_gesture_to_main_camera_panel():
+    hud = MODULE.read_text(encoding="utf-8")
+    ui = UI.read_text(encoding="utf-8")
+    assert "security_callback=None" in hud
+    assert 'elif module == "security":' in hud
+    assert "callback = self.security_callback" in hud
+    assert "QTimer.singleShot(0, callback)" in hud
+    assert 'modules = ("system", "reactor", "browser", "security")' in hud
+    assert '("HOME SECURITY", "RESIDENTIAL  /  CAMERA NETWORK", "OPEN SECURITY CENTRE", "04"' in hud
+    assert "panel_w = min(int(w*.215), 310)" in hud
+    assert "security_callback=self._open_residential_vision" in ui
