@@ -7,12 +7,7 @@ concurrency:
 on:
   push:
     paths:
-      - "providers/failover.py"      - "core/action_policy.py"
-      - "core/plugin_loader.py"
-      - "plugins/package_install.py"
-      - "tests/test_action_policy.py"
-      - "tests/test_package_install_safety.py"
-
+      - "providers/failover.py"
       - "providers/engine_pipeline.py"
       - "main.py"
       - "ui.py"
@@ -26,15 +21,15 @@ on:
       - "tests/test_voice_dispatch.py"
       - "core/confirm.py"
       - "tests/test_confirm_gate.py"
+      - "core/action_policy.py"
+      - "core/plugin_loader.py"
+      - "plugins/package_install.py"
+      - "tests/test_action_policy.py"
+      - "tests/test_package_install_safety.py"
       - ".github/workflows/jarvis-llm-failover.yml"
   pull_request:
     paths:
-      - "providers/failover.py"      - "core/action_policy.py"
-      - "core/plugin_loader.py"
-      - "plugins/package_install.py"
-      - "tests/test_action_policy.py"
-      - "tests/test_package_install_safety.py"
-
+      - "providers/failover.py"
       - "providers/engine_pipeline.py"
       - "main.py"
       - "ui.py"
@@ -48,6 +43,11 @@ on:
       - "tests/test_voice_dispatch.py"
       - "core/confirm.py"
       - "tests/test_confirm_gate.py"
+      - "core/action_policy.py"
+      - "core/plugin_loader.py"
+      - "plugins/package_install.py"
+      - "tests/test_action_policy.py"
+      - "tests/test_package_install_safety.py"
       - ".github/workflows/jarvis-llm-failover.yml"
 
 jobs:
