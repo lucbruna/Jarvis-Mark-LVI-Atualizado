@@ -38,11 +38,12 @@ def test_url_shortener_urllib_parse_is_module_import_not_function_local():
 def test_database_schema_lookup_uses_bound_postgres_parameter():
     source = (ROOT / "plugins" / "database.py").read_text(encoding="utf-8")
     assert "WHERE table_name=:table_name" in source
-    assert '{"table_name": tbl}' in source
+    assert '{"table_name": table}' in source
 
 
-def test_sqlite_schema_identifier_is_quoted_and_cannot_inject_statements(tmp_path):
+def test_sqlite_schema_identifier_is_quoted_and_cannot_inject_statements(tmp_path, monkeypatch):
     from plugins import database
+    monkeypatch.setattr(database, "DATA_DIR", tmp_path)
 
     db = tmp_path / "schema-test.sqlite"
     conn = sqlite3.connect(db)
