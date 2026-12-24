@@ -662,3 +662,13 @@ def test_energy_conduits_react_to_voice_activity_with_two_light_packets():
     assert "for packet_offset, packet_size in ((0.0, 1.0), (0.17, 0.68)):" in block
     assert "conduit.pointAtPercent(packet_progress)" in block
     assert "QTimer(" not in block
+
+
+def test_avatar_speaking_mouth_uses_theme_tinted_depth_gradient():
+    avatar = AVATAR.read_text(encoding="utf-8")
+    assert "QColor, QLinearGradient, QPainter" in avatar
+    assert "mouth_bounds = inner.boundingRect()" in avatar
+    assert "mouth_light = QLinearGradient(" in avatar
+    assert "mouth_light.setColorAt(0.48, _blend(bg, accent, 34 + 42 * self._mouth))" in avatar
+    assert "p.setBrush(QBrush(mouth_light))" in avatar
+    assert "p.drawPolygon(inner)" in avatar
