@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -66,7 +67,6 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
             return outcome.done("jira_adv", note=f"transitioned {key} to {tid}")
         if action == "search":
             jql = params.get("jql", "order by created DESC")
-            import urllib.parse
             req = urllib.request.Request(f"{base}/rest/api/3/search?jql={urllib.parse.quote(jql)}&maxResults=10", headers=headers)
             with urllib.request.urlopen(req, timeout=15) as r:
                 data = json.loads(r.read())
