@@ -8389,8 +8389,8 @@ class MainWindow(QMainWindow):
         )
         return {"total": len(cameras), "online": online, "watching": monitor.running}
 
-    def _security_frame_snapshot(self):
-        """Convert one cached residential frame; never opens a camera connection."""
+    def _security_frame_snapshot(self, selected_index: int = 0):
+        """Convert the selected cached residential frame; never opens a stream."""
         try:
             from core import residential_vision as rv
             from PyQt6.QtGui import QImage
@@ -8398,22 +8398,25 @@ class MainWindow(QMainWindow):
             monitor = rv.ResidentialMonitor.shared()
             cameras = rv.public_cameras()
             status = monitor.camera_status()
-            for camera in cameras:
-                camera_id = str(camera.get("id") or "")
-                if status.get(camera_id, {}).get("state") != "online":
-                    continue
-                frame = monitor.latest_frame(camera_id)
-                if frame is None:
-                    continue
-                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                height, width = rgb.shape[:2]
-                return QImage(
-                    rgb.data, width, height, 3 * width,
-                    QImage.Format.Format_RGB888,
-                ).copy()
+            online = [
+                camera for camera in cameras
+                if status.get(str(camera.get("id") or ""), {}).get("state") == "online"
+            ]
+            if not online:
+                return None
+            index = int(selected_index) % len(online)
+            camera_id = str(online[index].get("id") or "")
+            frame = monitor.latest_frame(camera_id)
+            if frame is None:
+                return None
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            height, width = rgb.shape[:2]
+            return QImage(
+                rgb.data, width, height, 3 * width,
+                QImage.Format.Format_RGB888,
+            ).copy()
         except Exception:
             return None
-        return None
 
     def _open_residential_vision(self):
         """Open the LAN-only camera panel; imported lazily on first click."""
