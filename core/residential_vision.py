@@ -814,6 +814,153 @@ def discover_onvif(timeout: float = 2.0,
     return results
 
 
+
+# ── ONVIF Media: resolução autenticada do stream RTSP ────────────────────────
+
+_ONVIF_NS = {
+    "s": "http://www.w3.org/2003/05/soap-envelope",
+    "tds": "http://www.onvif.org/ver10/device/wsdl",
+    "trt": "http://www.onvif.org/ver10/media/wsdl",
+    "tt": "http://www.onvif.org/ver10/schema",
+    "wsse": "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd",
+    "wsu": "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd",
+}
+for _prefix, _uri in _ONVIF_NS.items():
+    ET.register_namespace(_prefix, _uri)
+
+
+def _onvif_local_text(root, name: str) -> str:
+    for node in root.iter():
+        if node.tag.rsplit("}", 1)[-1] == name and node.text:
+            return node.text.strip()
+    return ""
+
+
+def _onvif_soap(endpoint: str, action: str, body_xml: str,
+                username: str = "", password: str = "",
+                timeout: float = 4.0) -> ET.Element:
+    """Executa SOAP ONVIF com WS-Security UsernameToken PasswordDigest."""
+    import hashlib
+    import requests
+    from requests.auth import HTTPDigestAuth
+
+    seconds = _bounded_timeout(timeout, default=4.0, minimum=0.5, maximum=15.0)
+    envelope = ET.Element(f"{{{_ONVIF_NS['s']}}}Envelope")
+    header = ET.SubElement(envelope, f"{{{_ONVIF_NS['s']}}}Header")
+    if username:
+        security = ET.SubElement(header, f"{{{_ONVIF_NS['wsse']}}}Security")
+        security.set(f"{{{_ONVIF_NS['s']}}}mustUnderstand", "1")
+        token = ET.SubElement(security, f"{{{_ONVIF_NS['wsse']}}}UsernameToken")
+        ET.SubElement(token, f"{{{_ONVIF_NS['wsse']}}}Username").text = username
+        nonce = os.urandom(20)
+        created = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        digest = base64.b64encode(
+            hashlib.sha1(nonce + created.encode("utf-8") + password.encode("utf-8")).digest()
+        ).decode("ascii")
+        pwd = ET.SubElement(token, f"{{{_ONVIF_NS['wsse']}}}Password")
+        pwd.set("Type", "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest")
+        pwd.text = digest
+        ET.SubElement(token, f"{{{_ONVIF_NS['wsse']}}}Nonce").text = base64.b64encode(nonce).decode("ascii")
+        ET.SubElement(token, f"{{{_ONVIF_NS['wsu']}}}Created").text = created
+    body = ET.SubElement(envelope, f"{{{_ONVIF_NS['s']}}}Body")
+    body.append(ET.fromstring(body_xml))
+    payload = ET.tostring(envelope, encoding="utf-8", xml_declaration=True)
+    headers = {
+        "Content-Type": 'application/soap+xml; charset=utf-8; action="' + action + '"',
+        "SOAPAction": action,
+    }
+    auth = HTTPDigestAuth(username, password) if username else None
+    response = requests.post(endpoint, data=payload, headers=headers, auth=auth,
+                             timeout=(seconds, seconds))
+    response.raise_for_status()
+    try:
+        root = ET.fromstring(response.content)
+    except ET.ParseError as exc:
+        raise RuntimeError("A câmera retornou uma resposta ONVIF inválida.") from exc
+    if any(node.tag.rsplit("}", 1)[-1] == "Fault" for node in root.iter()):
+        fault = _onvif_local_text(root, "Text") or "operação recusada"
+        raise RuntimeError("Falha SOAP ONVIF: " + fault)
+    return root
+
+
+def get_onvif_stream_uri(host: str, username: str = "", password: str = "",
+                         device_service_url: str = "", timeout: float = 4.0,
+                         allowed_subnets: Iterable = ()) -> dict:
+    """Obtém o RTSP via Device.GetCapabilities e Media.GetStreamUri.
+
+    Devolve URI sem credenciais; estas permanecem separadas para armazenamento
+    cifrado pelo cadastro normal de câmeras.
+    """
+    import requests
+    try:
+        pinned = validate_target(host, allowed_subnets)
+        endpoint = str(device_service_url or f"http://{pinned}/onvif/device_service").strip()
+        parts = urlsplit(endpoint)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise SecurityError("Endpoint ONVIF inválido.")
+        if validate_target(endpoint, allowed_subnets) != pinned:
+            raise SecurityError("Endpoint ONVIF aponta para outro dispositivo.")
+        caps_xml = (
+            '<tds:GetCapabilities xmlns:tds="' + _ONVIF_NS["tds"] + '">'
+            '<tds:Category>All</tds:Category></tds:GetCapabilities>'
+        )
+        root = _onvif_soap(
+            endpoint, "http://www.onvif.org/ver10/device/wsdl/GetCapabilities",
+            caps_xml, username, password, timeout,
+        )
+        media_xaddr = ""
+        for node in root.iter():
+            if node.tag.rsplit("}", 1)[-1] == "Media":
+                media_xaddr = _onvif_local_text(node, "XAddr")
+                if media_xaddr:
+                    break
+        if not media_xaddr:
+            raise RuntimeError("A câmera não anunciou o serviço ONVIF Media.")
+        media_parts = urlsplit(media_xaddr)
+        if media_parts.scheme not in ("http", "https") or not media_parts.hostname:
+            raise SecurityError("Endpoint ONVIF Media inválido.")
+        if validate_target(media_xaddr, allowed_subnets) != pinned:
+            raise SecurityError("Endpoint Media aponta para outro dispositivo.")
+        profiles_xml = '<trt:GetProfiles xmlns:trt="' + _ONVIF_NS["trt"] + '"/>'
+        profiles = _onvif_soap(
+            media_xaddr, "http://www.onvif.org/ver10/media/wsdl/GetProfiles",
+            profiles_xml, username, password, timeout,
+        )
+        profile = next((n for n in profiles.iter()
+                        if n.tag.rsplit("}", 1)[-1] == "Profiles"), None)
+        token = str(profile.attrib.get("token") or "") if profile is not None else ""
+        if not token:
+            raise RuntimeError("A câmera não retornou perfil de vídeo ONVIF.")
+        stream_xml = (
+            '<trt:GetStreamUri xmlns:trt="' + _ONVIF_NS["trt"] + '">'
+            '<trt:StreamSetup><trt:Stream>RTP-Unicast</trt:Stream>'
+            '<trt:Transport><trt:Protocol>RTSP</trt:Protocol></trt:Transport>'
+            '</trt:StreamSetup><trt:ProfileToken>' +
+            __import__("xml.sax.saxutils", fromlist=["escape"]).escape(token) +
+            '</trt:ProfileToken></trt:GetStreamUri>'
+        )
+        stream = _onvif_soap(
+            media_xaddr, "http://www.onvif.org/ver10/media/wsdl/GetStreamUri",
+            stream_xml, username, password, timeout,
+        )
+        raw_uri = _onvif_local_text(stream, "Uri")
+        if not raw_uri:
+            raise RuntimeError("A câmera não retornou URI RTSP.")
+        uri_parts = urlsplit(raw_uri)
+        if uri_parts.scheme.lower() not in ("rtsp", "rtsps") or not uri_parts.hostname:
+            raise SecurityError("A câmera retornou um URI de vídeo não permitido.")
+        if validate_target(raw_uri, allowed_subnets) != pinned:
+            raise SecurityError("O fluxo RTSP aponta para outro dispositivo.")
+        clean_netloc = uri_parts.netloc.rsplit("@", 1)[-1]
+        clean = urlunsplit((uri_parts.scheme, clean_netloc, uri_parts.path or "/",
+                            uri_parts.query, ""))
+        return {"ok": True, "url": clean, "profile_token": token, "error": ""}
+    except requests.RequestException:
+        return {"ok": False, "error": "Falha de comunicação/autenticação com ONVIF."}
+    except Exception as exc:
+        return {"ok": False, "error": redact(str(exc), [password, username])}
+
+
 # ── Captura com OpenCV (lazy, CPU-first, aceleração opcional) ────────────────
 
 def hardware_info() -> dict:
