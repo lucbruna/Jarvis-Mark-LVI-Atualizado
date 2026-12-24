@@ -311,6 +311,35 @@ def _cancel_windows(task_id: str) -> tuple[bool, str]:
 
 
 
+
+def _reconcile_windows() -> tuple[int, int, int]:
+    """Compare ledger entries with Task Scheduler without guessing completion."""
+    checked = present = missing = 0
+    for item in task_store.list_tasks(limit=200):
+        status = item.get("status")
+        if status not in {"scheduled", "due_unverified", "missing"}:
+            continue
+        task_id = str(item.get("task_id") or "")
+        import re
+        if not re.fullmatch(r"\\d{8}_\\d{4}_[a-f0-9]{12}", task_id):
+            continue
+        task_name = f"JARVISReminder_{task_id}"
+        result = subprocess.run(
+            ["schtasks", "/Query", "/TN", task_name, "/FO", "LIST"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            **_CNW,
+        )
+        checked += 1
+        if result.returncode == 0:
+            task_store.update_task(task_id, "scheduled", scheduler=f"windows:{task_name}")
+            present += 1
+        else:
+            task_store.update_task(task_id, "missing")
+            missing += 1
+    return checked, present, missing
+
+
+
 def reminder(
     parameters: dict,
     response=None,
@@ -319,6 +348,18 @@ def reminder(
 ) -> str:
 
     action = str(parameters.get("action") or "set").strip().lower()
+    if action == "reconcile":
+        if _get_os() != "windows":
+            return "A reconciliação automática está disponível nesta versão apenas no Agendador do Windows."
+        try:
+            checked, present, missing = _reconcile_windows()
+        except OSError:
+            return "Não foi possível consultar o Agendador do Windows."
+        return (
+            f"Reconciliação concluída: {checked} lembrete(s) verificado(s), "
+            f"{present} ainda registrado(s), {missing} ausente(s). "
+            "Ausência não significa que a notificação foi entregue."
+        )
     if action == "cancel":
         task_id = str(parameters.get("task_id") or "").strip()
         record = task_store.find_task(task_id)
@@ -423,7 +464,7 @@ def reminder(
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────
 TOOL = {
     "name": "reminder",
-    "description": "Sets a timed reminder using the OS scheduler, prevents duplicate registration, and lists reminders previously registered by JARVIS. Use action=set, action=list or action=cancel. For cancellation, pass the task_id returned by list.",
+    "description": "Sets a timed reminder using the OS scheduler, prevents duplicate registration, and lists reminders previously registered by JARVIS. Use action=set, list, cancel or reconcile. For cancellation, pass the task_id returned by list.",
     "parameters": {
         "type": "OBJECT",
         "properties": {
