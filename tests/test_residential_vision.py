@@ -368,3 +368,14 @@ def test_security_radar_uses_logical_positions_and_live_camera_status():
     assert "POSIÇÕES LÓGICAS" in ui_src
     assert 'state == "online"' in ui_src
     assert 'state == "offline"' in ui_src
+
+
+
+def test_security_event_is_forwarded_to_qt_thread_and_highlights_camera():
+    ui_src = (ROOT / "ui.py").read_text(encoding="utf-8", errors="replace")
+    assert "_event_received = pyqtSignal(object)" in ui_src
+    assert "self._event_received.connect(self._handle_security_event)" in ui_src
+    assert "self._event_received.emit(safe_event)" in ui_src
+    assert "def _handle_security_event(self, event: dict):" in ui_src
+    assert "self._selected_id = camera_id" in ui_src
+    assert 'self._set_status(f"ALERTA DE SEGURANÇA · {camera_name} · {kind}")' in ui_src
