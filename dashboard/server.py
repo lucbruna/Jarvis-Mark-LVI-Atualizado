@@ -1261,9 +1261,18 @@ class DashboardServer:
             self._clients.add(websocket)
 
             async def _writer():
-                while True:
-                    entry = await outbound.get()
-                    await websocket.send_json(entry)
+                try:
+                    while True:
+                        entry = await outbound.get()
+                        await websocket.send_json(entry)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    # A failed writer must also release the receive loop.
+                    try:
+                        await websocket.close(code=1011, reason="Dashboard send failed")
+                    except Exception:
+                        pass
 
             writer = asyncio.create_task(_writer(), name="jarvis-dashboard-ws-writer")
             self._client_tasks[websocket] = writer
