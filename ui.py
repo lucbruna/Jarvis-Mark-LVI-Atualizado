@@ -2676,6 +2676,7 @@ class ResidentialVisionOverlay(_HudOverlay):
         self._cap_url = ""
         self._cap_lock = threading.Lock()
         self._preview_on = False
+        self._preview_generation = 0
 
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(f"""
@@ -2861,7 +2862,11 @@ class ResidentialVisionOverlay(_HudOverlay):
         if item is None:
             return
         cid = item.data(Qt.ItemDataRole.UserRole)
-        self._selected_id = str(cid or "")
+        new_id = str(cid or "")
+        if new_id != self._selected_id:
+            # Invalidate any in-flight frame from the previously selected camera.
+            self._preview_generation += 1
+        self._selected_id = new_id
         cam = next((c for c in self._rv.public_cameras()
                     if c["id"] == self._selected_id), None)
         if cam:
@@ -3001,8 +3006,10 @@ class ResidentialVisionOverlay(_HudOverlay):
         self._preview_on = not self._preview_on
         self._prev_btn.setText("PRÉVIA: ON" if self._preview_on else "PRÉVIA: OFF")
         if self._preview_on:
+            self._preview_generation += 1
             self._timer.start()
         else:
+            self._preview_generation += 1
             self._timer.stop()
             self._release_cap()
             self._preview_lbl.setText("Sem imagem")
@@ -3015,68 +3022,107 @@ class ResidentialVisionOverlay(_HudOverlay):
             self._cap_url = ""
         if cap is not None:
             try:
+                # Serialize release with cap.read(); FFmpeg capture objects are
+                # not safe to release from the UI thread while another thread
+                # is decoding a frame.
                 cap.release()
             except Exception:
                 pass
 
     def _grab_preview(self):
-        # Run the network read off the Qt thread: an unreachable RTSP stream must
-        # never freeze the HUD, so timeouts are bounded and results use a signal.
+        # Run network I/O off the Qt thread. A generation token invalidates
+        # results from a camera that was deselected, hidden, or switched off.
         if not self._preview_on or not self.isVisible() or getattr(self, "_busy", False):
             return
         cam = self._selected_camera(include_secrets=True)
         if not cam:
             return
         self._busy = True
+        generation = self._preview_generation
 
         def _work():
-            import cv2
             cap = None
             try:
                 url = self._rv.camera_url(cam)
                 allowed = cam.get("allowed_subnets")
-                # Mesma política de validação/pinagem usada por teste e snapshot.
                 pinned = self._rv.validate_target(url, allowed)
                 url = self._rv._replace_host(url, pinned)
+
                 old = None
                 with self._cap_lock:
-                    reuse = (self._cap is not None and self._cap_id == cam["id"]
+                    if (generation != self._preview_generation
+                            or not self._preview_on):
+                        return
+                    reuse = (self._cap is not None
+                             and self._cap_id == cam["id"]
                              and self._cap_url == url)
-                    if not reuse:
+                    if reuse:
+                        cap = self._cap
+                    else:
                         old = self._cap
                         self._cap = None
                         self._cap_id = ""
                         self._cap_url = ""
-                    else:
-                        cap = self._cap
-                if old is not None and not reuse:
+                if old is not None:
                     try:
                         old.release()
                     except Exception:
                         pass
+
                 if not reuse:
                     cap = self._rv._open_capture(url, 1200, 1200, allowed)
                     with self._cap_lock:
+                        # The overlay may have been hidden or the selection
+                        # changed while FFmpeg was opening the stream.
+                        if (generation != self._preview_generation
+                                or not self._preview_on):
+                            if cap is not None:
+                                cap.release()
+                            return
                         self._cap = cap
                         self._cap_id = cam["id"]
                         self._cap_url = url
-                if cap is None or not cap.isOpened():
-                    self._preview.emit(None, "Câmera offline")
-                    return
-                ok, frame = cap.read()
+                        if cap is None or not cap.isOpened():
+                            ok, frame = False, None
+                        else:
+                            ok, frame = cap.read()
+                else:
+                    with self._cap_lock:
+                        if (generation != self._preview_generation
+                                or not self._preview_on or self._cap is not cap):
+                            return
+                        if cap is None or not cap.isOpened():
+                            ok, frame = False, None
+                        else:
+                            ok, frame = cap.read()
+
                 if not ok or frame is None:
-                    self._preview.emit(None, "Sem imagem")
+                    with self._cap_lock:
+                        if self._cap is cap:
+                            self._cap = None
+                            self._cap_id = ""
+                            self._cap_url = ""
+                            try:
+                                cap.release()
+                            except Exception:
+                                pass
+                    if generation == self._preview_generation and self._preview_on:
+                        self._preview.emit(None, "Câmera offline ou sem imagem")
                     return
+
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                 h, w = rgb.shape[:2]
                 from PyQt6.QtGui import QImage
                 img = QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy()
-                self._preview.emit(img, "")
+                if generation == self._preview_generation and self._preview_on:
+                    self._preview.emit(img, "")
             except Exception as e:
-                self._preview.emit(None, rv_safe(str(e)))
+                if generation == self._preview_generation and self._preview_on:
+                    self._preview.emit(None, rv_safe(str(e)))
             finally:
                 self._busy = False
 
+        import cv2
         threading.Thread(target=_work, daemon=True).start()
 
     def _show_preview(self, img, err: str):
@@ -3096,6 +3142,7 @@ class ResidentialVisionOverlay(_HudOverlay):
         self._events_timer.stop()
         self._timer.stop()
         self._preview_on = False
+        self._preview_generation += 1
         self._release_cap()
         super().hideEvent(e)
 
