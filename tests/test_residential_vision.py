@@ -431,3 +431,55 @@ def test_monitor_exposes_detached_preview_from_existing_camera_capture():
     assert result is not original
     assert result.value == 7
     assert monitor.latest_frame("missing") is None
+
+
+def test_voice_start_watch_restarts_monitor_when_camera_already_enabled(monkeypatch):
+    from plugins import residential_vision as plugin
+
+    cameras = [{"id": "front", "name": "Portão", "kind": "rtsp",
+                "host": "192.168.1.50", "enabled": True}]
+    class FakeMonitor:
+        running = False
+        def __init__(self):
+            self.start_calls = 0
+        def start(self):
+            self.start_calls += 1
+            self.running = True
+            return True
+
+    monitor = FakeMonitor()
+    monkeypatch.setattr(rv, "public_cameras", lambda: [dict(c) for c in cameras])
+    monkeypatch.setattr(rv, "newly_enabled_camera_ids", lambda cams, target: [])
+    monkeypatch.setattr(rv, "set_monitoring", lambda target, enabled: 0)
+    monkeypatch.setattr(plugin, "_monitor", lambda: monitor)
+    monkeypatch.setattr(plugin, "_ensure_listener", lambda player=None: None)
+
+    result = plugin.run({"action": "start_watch", "camera_id": "front"})
+
+    assert "ativa em 1 câmera" in result
+    assert monitor.start_calls == 1
+    assert monitor.running is True
+
+
+def test_voice_start_watch_failure_preserves_previously_enabled_camera(monkeypatch):
+    from plugins import residential_vision as plugin
+
+    cameras = [{"id": "front", "name": "Portão", "kind": "rtsp",
+                "host": "192.168.1.50", "enabled": True}]
+    changes = []
+    class FakeMonitor:
+        def start(self):
+            return False
+
+    monkeypatch.setattr(rv, "public_cameras", lambda: [dict(c) for c in cameras])
+    monkeypatch.setattr(rv, "newly_enabled_camera_ids", lambda cams, target: [])
+    monkeypatch.setattr(rv, "set_monitoring",
+                        lambda target, enabled: changes.append((target, enabled)) or 0)
+    monkeypatch.setattr(plugin, "_monitor", lambda: FakeMonitor())
+    monkeypatch.setattr(plugin, "_ensure_listener", lambda player=None: None)
+
+    result = plugin.run({"action": "start_watch", "camera_id": "front"})
+
+    assert "Não foi possível iniciar" in result
+    assert changes == [("front", True)]  # não desarma câmera preexistente
+
