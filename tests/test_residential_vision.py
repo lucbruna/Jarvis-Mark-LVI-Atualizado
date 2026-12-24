@@ -334,3 +334,15 @@ def test_monitor_start_returns_false_when_previous_thread_ignores_stop(monkeypat
     assert monitor.start() is False
     assert previous.is_alive()
     assert created == [previous]  # não cria uma segunda thread concorrente
+
+
+
+def test_newly_enabled_camera_ids_preserves_previously_enabled_cameras():
+    cameras = [
+        {"id": "front", "enabled": True},
+        {"id": "garage", "enabled": False},
+        {"id": "yard", "enabled": False},
+    ]
+    assert rv.newly_enabled_camera_ids(cameras) == ["garage", "yard"]
+    assert rv.newly_enabled_camera_ids(cameras, "yard") == ["yard"]
+    assert rv.newly_enabled_camera_ids(cameras, "front") == []
