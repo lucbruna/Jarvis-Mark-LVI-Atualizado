@@ -147,15 +147,24 @@ def request(key: str, title: str, detail: str, run: Callable[[], str],
         # than silently performing something irreversible.
         return (f"I cannot confirm '{title}' right now because the interface is "
                 f"not available, so I have not done it.")
+    pending = _Pending(key=key, title=title, detail=detail,
+                       run=run, at=time.monotonic())
     with _lock:
-        _pending = _Pending(key=key, title=title, detail=detail,
-                            run=run, at=time.monotonic())
+        # Reserve the single confirmation slot atomically. A separate
+        # pending_title() check is advisory only and must never be used as
+        # the concurrency guard.
+        if _pending is not None and time.monotonic() - _pending.at <= TIMEOUT_SECONDS:
+            return (f"[CONFIRMATION_BUSY] '{_pending.title}' is already awaiting "
+                    "a human decision. Do not queue or execute another action.")
+        _pending = pending
 
     try:
         _show_cb(title, detail)
     except Exception as e:
         with _lock:
-            _pending = None
+            # Do not clear a newer request if the slot has since changed.
+            if _pending is pending:
+                _pending = None
         return f"Could not ask for confirmation: {e}. Nothing was done."
 
     _log(f"SYS: Awaiting confirmation — {title}")
