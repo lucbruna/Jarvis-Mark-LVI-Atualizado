@@ -41,6 +41,35 @@ class ReminderLedgerIntegrationTests(unittest.TestCase):
         self.assertEqual(task_store.list_tasks()[0]["status"], "scheduled")
 
 
+
+    def test_reconcile_marks_existing_windows_task_as_scheduled(self):
+        task_id = "20261226_1030_abcdef123456"
+        task_store.create_task(task_id, "2026-12-26T10:30", "Existe", "windows")
+        task_store.update_task(task_id, "scheduled")
+        with patch.object(reminder, "_get_os", return_value="windows"), patch.object(
+            reminder.subprocess, "run"
+        ) as run:
+            run.return_value.returncode = 0
+            result = reminder.reminder({"action": "reconcile"})
+        self.assertIn("1 ainda registrado", result)
+        self.assertEqual(task_store.find_task(task_id)["status"], "scheduled")
+        self.assertEqual(run.call_args.args[0][:4], [
+            "schtasks", "/Query", "/TN", f"JARVISReminder_{task_id}"
+        ])
+
+    def test_reconcile_marks_missing_scheduler_entry_without_claiming_delivery(self):
+        task_id = "20261226_1030_abcdef123456"
+        task_store.create_task(task_id, "2026-12-26T10:30", "Ausente", "windows")
+        task_store.update_task(task_id, "scheduled")
+        with patch.object(reminder, "_get_os", return_value="windows"), patch.object(
+            reminder.subprocess, "run"
+        ) as run:
+            run.return_value.returncode = 1
+            result = reminder.reminder({"action": "reconcile"})
+        self.assertIn("1 ausente", result)
+        self.assertIn("não significa que a notificação foi entregue", result)
+        self.assertEqual(task_store.find_task(task_id)["status"], "missing")
+
     def test_cancel_deletes_windows_task_and_preserves_history(self):
         task_id = "20261226_1030_abcdef123456"
         task_store.create_task(task_id, "2026-12-26T10:30", "Cancelar teste", "windows")
