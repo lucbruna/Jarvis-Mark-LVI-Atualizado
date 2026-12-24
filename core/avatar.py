@@ -670,10 +670,22 @@ class HoloAvatar:
                 cpt = QPointF(gx, gy)
                 rad = min(br.height() * 0.62, br.width() * 0.20)
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QBrush(_c(accent, (70 + 60 * amp) * face * vis)))
-                p.drawEllipse(cpt, rad, rad * vis)            # iris
+                # Layered light gives the iris a glass-lens depth without
+                # adding blur filters or a GPU dependency.
+                p.setBrush(QBrush(_c(accent, (18 + 24 * amp) * face * vis)))
+                p.drawEllipse(cpt, rad * 1.85, rad * 1.85 * vis)  # soft halo
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(_c(accent, (95 + 70 * amp) * face * vis), 0.9))
+                p.drawEllipse(cpt, rad * 1.18, rad * 1.18 * vis)  # iris rim
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QBrush(_c(accent, (82 + 70 * amp) * face * vis)))
+                p.drawEllipse(cpt, rad, rad * vis)                 # iris
                 p.setBrush(QBrush(_c(accent, 245 * face * vis)))
-                p.drawEllipse(cpt, rad * 0.42, rad * 0.42 * vis)   # pupil
+                p.drawEllipse(cpt, rad * 0.42, rad * 0.42 * vis)  # pupil
+                # Off-axis catchlight suggests a curved, illuminated surface.
+                p.setBrush(QBrush(_c(QColor(230, 255, 255), 205 * face * vis)))
+                p.drawEllipse(QPointF(gx - rad * 0.30, gy - rad * 0.34),
+                              max(0.8, rad * 0.16), max(0.8, rad * 0.16 * vis))
 
         # ── brows ───────────────────────────────────────────────────────────
         p.setBrush(Qt.BrushStyle.NoBrush)
