@@ -738,6 +738,8 @@ class UltraHudOverlay(QWidget):
         self._activity_level = 0.0
         self._activity_target = 0.0
         self._activity_mode = "IDLE"
+        self._system_metrics = {"cpu": None, "ram": None, "ram_used": None, "ram_total": None}
+        self._metrics_sampled_at = 0.0
         self._viseme_schedule = None
         self._viseme_shape = (0.0, 0.0, 0.0)
         self._avatar = None
@@ -1157,6 +1159,9 @@ class UltraHudOverlay(QWidget):
         if schedule_finished:
             self._viseme_schedule = None
             self._avatar_last_index = -1
+        # Sample host metrics at low frequency; never poll hardware in paintEvent.
+        if now - self._metrics_sampled_at >= 1.5:
+            self._refresh_system_metrics(now)
         # Smooth attack/release avoids abrupt flashes and keeps animation cheap.
         self._activity_level += (self._activity_target - self._activity_level) * 0.16
         if abs(self._activity_target - self._activity_level) < 0.012:
@@ -1168,6 +1173,22 @@ class UltraHudOverlay(QWidget):
         if not self._paused and self._gesture in ("OPEN PALM", "TRACKING", "PINCH"):
             self._rotation += (self._cursor[0] - 0.5) * 0.035
         self._canvas.update()
+
+    def _refresh_system_metrics(self, now=None):
+        """Cache real host CPU/RAM readings outside the render path."""
+        self._metrics_sampled_at = time.monotonic() if now is None else now
+        if psutil is None:
+            return
+        try:
+            memory = psutil.virtual_memory()
+            self._system_metrics = {
+                "cpu": max(0.0, min(100.0, float(psutil.cpu_percent(interval=None)))),
+                "ram": max(0.0, min(100.0, float(memory.percent))),
+                "ram_used": memory.used / (1024 ** 3),
+                "ram_total": memory.total / (1024 ** 3),
+            }
+        except Exception as exc:
+            write_ultra_diagnostic("ULTRA host metrics unavailable", exc)
 
     def _paint_canvas(self, event):
         """Render a layered holographic command bridge with lightweight QPainter 3D illusions."""
@@ -1226,6 +1247,31 @@ class UltraHudOverlay(QWidget):
             p.setPen(QPen(QColor(31, 178, 220, int(10 + t*34)), 1))
             p.drawLine(0, int(yy), w, int(yy))
         p.restore()
+
+        # Live HUD strip: real local clock and cached CPU/RAM telemetry.
+        strip_y = 70
+        strip_h = max(34, int(h * .052))
+        strip_w = min(w - 48, 620)
+        strip_x = (w - strip_w) // 2
+        p.setPen(QPen(QColor(58, 205, 235, 115), 1))
+        p.setBrush(QColor(3, 22, 38, 188))
+        p.drawRoundedRect(strip_x, strip_y, strip_w, strip_h, 9, 9)
+        metrics = getattr(self, "_system_metrics", {})
+        cpu = metrics.get("cpu")
+        ram = metrics.get("ram")
+        ram_used, ram_total = metrics.get("ram_used"), metrics.get("ram_total")
+        cpu_text = f"CPU  {cpu:.0f}%" if isinstance(cpu, (int, float)) else "CPU  --"
+        ram_text = (f"RAM  {ram:.0f}%  {ram_used:.1f}/{ram_total:.1f} GB"
+                    if isinstance(ram, (int, float)) and isinstance(ram_used, (int, float))
+                    and isinstance(ram_total, (int, float)) else "RAM  --")
+        clock_text = datetime.now().astimezone().strftime("%H:%M:%S  ·  %d/%m/%Y")
+        p.setFont(QFont("Consolas", max(8, int(h * .012)), QFont.Weight.Bold))
+        p.setPen(QColor("#83efff"))
+        p.drawText(strip_x + 14, strip_y + int(strip_h * .65), clock_text)
+        p.setPen(QColor("#8cebd4"))
+        p.drawText(strip_x + int(strip_w * .48), strip_y + int(strip_h * .65), cpu_text)
+        p.setPen(QColor("#c2a8ff"))
+        p.drawText(strip_x + int(strip_w * .68), strip_y + int(strip_h * .65), ram_text)
 
         # Moving data particles and fine scan traces give the bridge depth.
         p.setPen(Qt.PenStyle.NoPen)
