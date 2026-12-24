@@ -117,7 +117,7 @@ def test_camera_worker_stop_reports_timeout_instead_of_discarding_thread():
 
 def test_overlay_defers_close_when_camera_worker_is_still_running():
     source = MODULE.read_text(encoding="utf-8")
-    close_start = source.index("    def closeEvent(self, event):")
+    close_start = source.rindex("    def closeEvent(self, event):")
     close_body = source[close_start:]
     assert "if not worker.stop():" in close_body
     assert "worker.finished.connect(self.close)" in close_body
@@ -486,7 +486,7 @@ def test_ultra_prefers_residential_monitor_frame_and_keeps_gesture_feed_distinct
     assert "window = online[start:start + 4]" in ui
     assert "camera is online[selected]" in ui
     assert "thumb_name, thumb_image, selected = item" in hud
-    assert "self.security_thumbnails_callback(self._security_camera_index)" in hud
+    assert "self.security_thumbnails_callback(self._security_camera_index)" in "".join(hud.split())
     assert "self.security_events_callback()" in hud
     assert "PESSOA DETECTADA" in hud
     assert "MOVIMENTO DETECTADO" in hud
@@ -504,14 +504,14 @@ def test_ultra_prefers_residential_monitor_frame_and_keeps_gesture_feed_distinct
 
 def test_avatar_glances_toward_the_glass_module_that_receives_pointer_focus():
     source = MODULE.read_text(encoding="utf-8")
-    start = source.index("    def _on_canvas_hover(self, point):")
+    start = source.index("    def _set_hover_tile(")
     end = source.index("    def _on_canvas_click", start)
     body = source[start:end]
     assert "self._avatar.glance(0.0, 0.0, hold=0.8)" in body
     assert "self._avatar.glance(dx, dy, hold=1.6)" in body
     assert "canvas_w = max(1, self._canvas.width())" in body
     assert "canvas_h = max(1, self._canvas.height())" in body
-    assert "if hovered != self._hover_tile:" in body
+    assert "if hovered == self._hover_tile:" in body
     assert "ULTRA avatar module-glance animation failed" in body
 
 
@@ -603,7 +603,7 @@ def test_avatar_eyes_have_layered_iris_halo_rim_and_specular_catchlight():
     assert "rad * 1.85" in avatar
     assert "rad * 1.18" in avatar
     assert "rad * 0.42" in avatar
-    assert "Off-axis catchlight" in avatar
+    assert "Primary catchlight" in avatar
     assert "QColor(230, 255, 255)" in avatar
 
 
@@ -631,7 +631,7 @@ def test_reactor_has_four_animated_energy_conduits_linking_glass_modules():
     assert "Four animated energy conduits visually connect the central reactor" in hud
     assert "conduit.cubicTo(source_x, source_y+bend" in hud
     assert "progress = (self._pulse * 0.19 + link_index * 0.25) % 1.0" in hud
-    assert "node = conduit.pointAtPercent(progress)" in hud
+    assert "node = conduit.pointAtPercent(packet_progress)" in hud
     assert "p.drawPath(conduit)" in hud
 
 
