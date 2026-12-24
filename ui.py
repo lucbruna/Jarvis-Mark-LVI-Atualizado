@@ -2780,6 +2780,17 @@ class ResidentialVisionOverlay(_HudOverlay):
         self._status_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
         lay.addWidget(self._status_lbl)
 
+        # Alerta destacado e independente da telemetria: o refresh periódico
+        # não deve apagar um incidente recém-detectado.
+        self._alert_banner = QLabel()
+        self._alert_banner.setWordWrap(True)
+        self._alert_banner.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        self._alert_banner.setStyleSheet(
+            f"color: {C.RED}; background: rgba(54, 8, 14, 210); "
+            f"border: 1px solid {C.RED}; border-radius: 4px; padding: 7px;")
+        self._alert_banner.hide()
+        lay.addWidget(self._alert_banner)
+
         # Faixa de telemetria: leitura rápida do estado sem abrir a lista.
         metrics = QHBoxLayout()
         metrics.setSpacing(7)
@@ -2927,10 +2938,17 @@ class ResidentialVisionOverlay(_HudOverlay):
         self._events_timer = QTimer(self)
         self._events_timer.setInterval(2000)
         self._events_timer.timeout.connect(self._refresh)
+        self._alert_timer = QTimer(self)
+        self._alert_timer.setSingleShot(True)
+        self._alert_timer.timeout.connect(self._clear_security_alert)
         self._refresh()
 
     def _set_status(self, text: str) -> None:
         self._status_lbl.setText(rv_safe(text))
+
+    def _clear_security_alert(self) -> None:
+        self._alert_banner.hide()
+        self._alert_banner.clear()
 
     def _refresh(self) -> None:
         from core import residential_vision as rv
@@ -3169,8 +3187,11 @@ class ResidentialVisionOverlay(_HudOverlay):
         stamp = rv_safe(event.get("time") or time.strftime("%H:%M:%S"))
         self._events.append(f"⚠ {stamp}  {camera_name}: {kind}")
         self._refresh()
-        # _refresh recompõe a telemetria normal; o alerta fica por último
-        # para permanecer visível até a próxima atualização periódica.
+        # Banner separado: _refresh atualiza telemetria/lista sem ocultar o alerta.
+        self._alert_banner.setText(
+            f"⚠  ALERTA DE SEGURANÇA  ·  {camera_name}  ·  {kind}  ·  {stamp}")
+        self._alert_banner.show()
+        self._alert_timer.start(12000)
         self._set_status(f"ALERTA DE SEGURANÇA · {camera_name} · {kind}")
 
     def _toggle_preview(self):
