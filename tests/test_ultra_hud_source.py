@@ -556,3 +556,15 @@ def test_holographic_avatar_palette_tracks_real_assistant_activity_modes():
     assert "self._avatar.paint(" in paint_body
     assert "activity_primary, activity_accent, QColor(4, 15, 30)" in paint_body
     assert "aura_radius = radius * (0.88 + 0.045 * energy_strength" in paint_body
+
+
+def test_avatar_has_activity_reactive_twin_orbital_rails_with_independent_motion():
+    source = MODULE.read_text(encoding="utf-8")
+    assert "Twin orbital rails" in source
+    assert '"VOICE": (QColor(85, 238, 255)' in source
+    assert '"TRANSMIT": (QColor(166, 116, 255)' in source
+    assert '(0, 1.42, -24, 0.31, 1)' in source
+    assert '(1, 1.29, 31, 0.47, -1)' in source
+    assert 'p.scale(1.0, 0.43 if rail == 0 else 0.34)' in source
+    assert 'math.degrees(self._rotation * speed * direction' in source
+    assert 'orbit_energy = max(0.0, min(1.0, self._activity_level))' in source
