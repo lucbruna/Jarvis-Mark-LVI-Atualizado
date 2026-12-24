@@ -555,6 +555,7 @@ class UltraHudOverlay(QWidget):
         root.addLayout(top)
 
         self._hover_tile = -1
+        self._panel_intro = 0.0
         self._canvas = _HudCanvas(
             self._paint_canvas, self, self._on_canvas_click, self._on_canvas_hover
         )
@@ -885,6 +886,8 @@ class UltraHudOverlay(QWidget):
         if not self.isVisible() or self.isMinimized():
             return
         self._pulse += 0.045
+        # Stagger the glass modules into view once, reusing the existing timer.
+        self._panel_intro = min(1.0, self._panel_intro + 0.035)
         # Play the same timed phonetic frames used by the face avatar.
         schedule = self._viseme_schedule
         schedule_finished = False
@@ -1308,6 +1311,11 @@ class UltraHudOverlay(QWidget):
         for i, (title, subtitle, action, number, accent) in enumerate(tiles):
             x = left + i*(panel_w+gap)
             self._tile_rects.append((x, panel_y, panel_w, panel_h))
+            reveal = max(0.0, min(1.0, (self._panel_intro - i*0.13) / 0.42))
+            if reveal <= 0.0:
+                continue
+            p.save()
+            p.setOpacity(reveal)
             # Hover response: a restrained volumetric halo and lifted edge make
             # each module feel like an interactive holographic surface.
             if getattr(self, "_hover_tile", -1) == i:
@@ -1393,6 +1401,7 @@ class UltraHudOverlay(QWidget):
             rail_w = max(10, int((panel_w-40) * (.48 + .12 * math.sin(self._pulse+i))))
             p.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 205))
             p.drawRoundedRect(x+20, rail_y, rail_w, 2, 1, 1)
+            p.restore()
 
         # Prefer the residential IP-camera frame from the existing monitor.
         # The gesture webcam remains a clearly separate fallback source.
