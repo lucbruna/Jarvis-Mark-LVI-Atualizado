@@ -63,15 +63,15 @@ def test_sqlite_load_extension_is_rejected(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "DATA_DIR", tmp_path)
     result = database.run({"action": "query", "db_path": str(tmp_path / "x.db"),
                            "sql": "SELECT load_extension('evil')"})
-    assert "forbidden" in result.lower()
+    assert "not allowed" in result.lower()
 
 
 
-def test_gate_rejects_details_that_hud_would_truncate(monkeypatch):
+def test_gate_rejects_details_over_hud_limit(monkeypatch):
     called = []
     monkeypatch.setattr(confirm, "request", lambda **kw: called.append(kw) or "pending")
-    result = gate("test", "Sensitive", "x" * 301, lambda: "ran")
-    assert "300-character" in result
+    result = gate("test", "Sensitive", "x" * 4001, lambda: "ran")
+    assert "4000-character" in result
     assert called == []
 
 
