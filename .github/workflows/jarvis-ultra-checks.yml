@@ -1,14 +1,14 @@
 name: JARVIS Ultra checks
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, "feat/jarvis-ultra-gesture-hud", "feat/jarvis-unified-futuristic-dashboard"]
+    branches: [main]
 
 jobs:
   static-checks:
