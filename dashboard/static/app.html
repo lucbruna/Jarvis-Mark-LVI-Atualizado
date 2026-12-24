@@ -165,6 +165,12 @@ footer{padding:15px clamp(12px,2vw,24px) calc(15px + env(safe-area-inset-bottom)
   .core-mark{width:30px;height:30px;font-size:15px}
 }
 
+
+/* Voice-derived face motion: normalized visemes only, never audio payloads. */
+.core-mouth{position:absolute;left:50%;bottom:19%;width:27px;height:6px;border-radius:0 0 16px 16px;background:linear-gradient(180deg,#d8fbff,#42dcff 60%,#168dbd);box-shadow:0 0 10px rgba(66,220,255,.85),0 0 22px rgba(66,220,255,.38);transform:translateX(-50%) scaleY(.12) scaleX(1);transform-origin:center center;opacity:.86;pointer-events:none;transition:transform 75ms linear,opacity 100ms linear}
+.core-orb.is-speaking .core-mouth{opacity:1}
+@media(max-width:760px){.core-mouth{width:13px;height:3px;bottom:18%;box-shadow:0 0 6px rgba(66,220,255,.8)}}
+
 </style>
 </head>
 <body>
@@ -183,7 +189,7 @@ footer{padding:15px clamp(12px,2vw,24px) calc(15px + env(safe-area-inset-bottom)
     </section>
     <aside class="side-shell" aria-label="Estado do sistema">
       <div class="side-title">◈ Núcleo do sistema</div>
-      <div class="core-orb" id="jarvis-core" role="img" aria-label="Núcleo holográfico do JARVIS"><div class="core-mark">J</div></div>
+      <div class="core-orb" id="jarvis-core" role="img" aria-label="Núcleo holográfico do JARVIS"><div class="core-mark">J<span class="core-mouth" id="jarvis-mouth" aria-hidden="true"></span></div></div>
       <div class="core-caption">MARK LVI · AI CORE</div>
       <div class="status-card"><div class="status-label">Conexão</div><div class="status-value" id="connection-state">Aguardando link</div></div>
       <div class="status-card"><div class="status-label">Criptografia</div><div class="status-value" id="crypto-state">Verificando canal</div></div>
@@ -307,6 +313,7 @@ footer{padding:15px clamp(12px,2vw,24px) calc(15px + env(safe-area-inset-bottom)
       if (m.type === 'log')           append(m.speaker, m.text);
       if (m.type === 'status')        setStatus(m.state);
       if (m.type === 'voice_state')     setVoiceState(m.state);
+      if (m.type === 'mouth_motion')    setMouthMotion(m);
       if (m.type === 'wake')          sys('Wake word detected — connecting…');
       if (m.type === 'sys')           sys(m.text);
       if (m.type === 'file_received') _onFileReceived(m);
@@ -329,6 +336,22 @@ footer{padding:15px clamp(12px,2vw,24px) calc(15px + env(safe-area-inset-bottom)
       core.classList.toggle('is-listening', state === 'LISTENING');
       core.classList.toggle('is-thinking', state === 'THINKING');
       core.dataset.voiceState = state;
+    }
+
+
+    function setMouthMotion(message) {
+      const mouth = document.getElementById('jarvis-mouth');
+      if (!mouth) return;
+      const openness = Number(message.openness);
+      const width = Number(message.width);
+      const level = Number(message.level);
+      if (![openness, width, level].every(Number.isFinite)) return;
+      const jaw = Math.max(0, Math.min(1, openness));
+      const spread = Math.max(-1, Math.min(1, width));
+      const energy = Math.max(0, Math.min(1, level));
+      const scaleX = 0.78 + ((spread + 1) * 0.18);
+      mouth.style.transform = `translateX(-50%) scaleY(${0.12 + jaw * 1.9}) scaleX(${scaleX})`;
+      mouth.style.opacity = String(0.35 + energy * 0.65);
     }
 
     function append(speaker, text) {
