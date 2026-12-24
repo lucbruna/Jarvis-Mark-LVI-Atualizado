@@ -332,3 +332,14 @@ def test_ultra_command_transmission_reports_missing_or_failed_bridge():
     assert "return True" in body
     assert 'self._status = "COMMAND SUBMITTED TO ASSISTANT"' in body
     assert '"COMMAND TRANSMITTED"' not in body
+
+
+def test_viseme_schedule_bounds_frames_and_rejects_non_finite_values():
+    source = MODULE.read_text(encoding="utf-8")
+    start = source.index("    def set_viseme_schedule(")
+    end = source.index("    def _on_status(", start)
+    body = source[start:end]
+    assert "if index >= 1500:" in body
+    assert "math.isfinite(v)" in body
+    assert "math.isfinite(start)" in body
+    assert "self._viseme_schedule = None" in body
