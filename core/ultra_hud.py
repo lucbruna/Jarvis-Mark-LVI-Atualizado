@@ -1162,6 +1162,42 @@ class UltraHudOverlay(QWidget):
         p.setBrush(QColor(72, 230, 255, 28))
         p.drawEllipse(int(cx-pulse_r), int(cy-pulse_r), int(pulse_r*2), int(pulse_r*2))
 
+        # The face and its energy field inherit the real assistant activity
+        # mode. No inferred "thinking" is shown: only states delivered by the
+        # voice bridge and observable UI events drive this palette.
+        activity_palette = {
+            "VOICE": (QColor(85, 238, 255), QColor(174, 255, 255)),
+            "LISTEN": (QColor(72, 230, 190), QColor(150, 255, 222)),
+            "TRANSMIT": (QColor(166, 116, 255), QColor(220, 190, 255)),
+            "ATTENTION": (QColor(255, 150, 86), QColor(255, 215, 150)),
+            "VISION": (QColor(90, 238, 170), QColor(175, 255, 210)),
+            "GESTURE": (QColor(105, 175, 255), QColor(190, 225, 255)),
+            "IDLE": (QColor(83, 222, 255), QColor(145, 166, 255)),
+        }
+        activity_primary, activity_accent = activity_palette.get(
+            self._activity_mode, activity_palette["IDLE"]
+        )
+        energy_strength = max(0.12, min(1.0, self._activity_level))
+        aura_radius = radius * (0.88 + 0.045 * energy_strength
+                                + 0.012 * math.sin(self._pulse * 2.0))
+        aura = QRadialGradient(cx, cy, aura_radius)
+        aura.setColorAt(0.0, QColor(activity_primary.red(), activity_primary.green(),
+                                    activity_primary.blue(), int(18 + 26 * energy_strength)))
+        aura.setColorAt(0.58, QColor(activity_primary.red(), activity_primary.green(),
+                                     activity_primary.blue(), int(10 + 15 * energy_strength)))
+        aura.setColorAt(1.0, QColor(activity_primary.red(), activity_primary.green(),
+                                    activity_primary.blue(), 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(aura)
+        p.drawEllipse(int(cx-aura_radius), int(cy-aura_radius),
+                      int(aura_radius*2), int(aura_radius*2))
+        p.setPen(QPen(QColor(activity_accent.red(), activity_accent.green(),
+                             activity_accent.blue(), int(65 + 120 * energy_strength)),
+                      1.0 + 1.2 * energy_strength))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawEllipse(int(cx-radius*.79), int(cy-radius*.79),
+                      int(radius*1.58), int(radius*1.58))
+
         # The measured human face is the foreground centrepiece. The original
         # reactor rings remain behind it as a holographic frame.
         if self._avatar is not None:
@@ -1169,8 +1205,7 @@ class UltraHudOverlay(QWidget):
             try:
                 self._avatar.paint(
                     p, cx, cy, radius * 0.72,
-                    QColor(83, 222, 255), QColor(145, 166, 255),
-                    QColor(4, 15, 30),
+                    activity_primary, activity_accent, QColor(4, 15, 30),
                 )
             finally:
                 p.restore()
