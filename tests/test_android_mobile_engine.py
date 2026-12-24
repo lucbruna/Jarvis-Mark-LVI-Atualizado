@@ -55,7 +55,7 @@ def test_mobile_reminders_are_persisted_listed_and_cancelled(tmp_path):
     first = MobileEngine(tmp_path)
     created = first.handle("lembrete 2099-05-10 09:30 renovar documento")
     assert "Lembrete 1 salvo" in created.message
-    assert "não gera notificação automática" in created.message
+    assert "notificação Android" in created.message
 
     second = MobileEngine(tmp_path)
     listed = second.handle("listar lembretes")
@@ -84,3 +84,15 @@ def test_mobile_reminder_accepts_create_and_delete_aliases(tmp_path):
     assert "cancelado" in deleted.message
     assert "não tem lembretes ativos" in engine.handle("listar lembretes").message
 
+
+def test_mobile_engine_exposes_active_and_cancelled_reminders_for_android_sync(tmp_path):
+    engine = MobileEngine(tmp_path)
+    engine.handle("lembrete 2099-09-20 08:00 consulta")
+    engine.handle("lembrete 2099-09-21 08:00 exame")
+    engine.handle("cancelar lembrete 2")
+
+    reminders = engine.all_reminders()
+    assert len(reminders) == 2
+    assert reminders[0]["dismissed"] == 0
+    assert reminders[1]["dismissed"] == 1
+    assert reminders[0]["message"] == "consulta"
