@@ -1361,6 +1361,24 @@ class UltraHudOverlay(QWidget):
             p.setBrush(glass)
             p.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 135), 1.3))
             p.drawRoundedRect(x, panel_y, panel_w, panel_h, 18, 18)
+
+            # A narrow diagonal specular reflection travels across each glass
+            # surface using the existing pulse phase; clipping keeps it inside
+            # the rounded module and avoids extra animation timers.
+            p.save()
+            p.setClipRect(x+2, panel_y+2, panel_w-4, panel_h-4)
+            sheen_x = x - panel_h + ((self._pulse * 0.34 + i * 0.23) % 1.0) * (panel_w + panel_h)
+            sheen = QLinearGradient(sheen_x, panel_y, sheen_x + panel_h*.62, panel_y + panel_h)
+            sheen.setColorAt(0.0, QColor(190, 250, 255, 0))
+            sheen.setColorAt(0.46, QColor(190, 250, 255, 0))
+            sheen.setColorAt(0.5, QColor(190, 250, 255, 25))
+            sheen.setColorAt(0.54, QColor(190, 250, 255, 0))
+            sheen.setColorAt(1.0, QColor(190, 250, 255, 0))
+            p.fillRect(x+2, panel_y+2, panel_w-4, panel_h-4, sheen)
+            p.setPen(QPen(QColor(210, 250, 255, 72), 1))
+            p.drawLine(x+22, panel_y+3, x+panel_w-22, panel_y+3)
+            p.restore()
+
             if getattr(self, "_hover_tile", -1) == i:
                 # A restrained scan beam makes the focused glass feel active.
                 # It is clipped to the card and uses the existing animation
