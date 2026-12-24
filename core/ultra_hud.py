@@ -681,15 +681,35 @@ class UltraHudOverlay(QWidget):
         self._module_dialogs.append(dialog)
 
     def _on_canvas_hover(self, point):
-        """Highlight the exact glass module under the pointer without polling."""
+        """Highlight a glass module and let the holographic face acknowledge it."""
         hovered = -1
+        hovered_rect = None
         if point is not None:
-            for index, (x, y, width, height) in enumerate(getattr(self, "_tile_rects", ())):
+            for index, rect in enumerate(getattr(self, "_tile_rects", ())):
+                x, y, width, height = rect
                 if x <= point.x() <= x + width and y <= point.y() <= y + height:
                     hovered = index
+                    hovered_rect = rect
                     break
         if hovered != self._hover_tile:
             self._hover_tile = hovered
+            # The avatar looks toward the centre of the module that received
+            # the pointer. This is a deliberate glance, not cursor tracking:
+            # it fires only when the active glass card changes, avoiding a
+            # stream of tiny animation targets while the pointer moves.
+            if self._avatar is not None:
+                try:
+                    if hovered_rect is None:
+                        self._avatar.glance(0.0, 0.0, hold=0.8)
+                    else:
+                        x, y, width, height = hovered_rect
+                        canvas_w = max(1, self._canvas.width())
+                        canvas_h = max(1, self._canvas.height())
+                        dx = max(-1.0, min(1.0, ((x + width * 0.5) / canvas_w - 0.5) * 2.0))
+                        dy = max(-1.0, min(1.0, ((y + height * 0.5) / canvas_h - 0.5) * 2.0))
+                        self._avatar.glance(dx, dy, hold=1.6)
+                except Exception as exc:
+                    write_ultra_diagnostic("ULTRA avatar module-glance animation failed", exc)
             self._canvas.update()
 
     def _on_canvas_click(self, event):
