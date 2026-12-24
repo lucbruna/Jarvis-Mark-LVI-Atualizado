@@ -321,7 +321,7 @@ def _reconcile_windows() -> tuple[int, int, int]:
             continue
         task_id = str(item.get("task_id") or "")
         import re
-        if not re.fullmatch(r"\\d{8}_\\d{4}_[a-f0-9]{12}", task_id):
+        if not re.fullmatch(r"\d{8}_\d{4}_[a-f0-9]{12}", task_id):
             continue
         task_name = f"JARVISReminder_{task_id}"
         result = subprocess.run(
