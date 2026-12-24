@@ -229,7 +229,11 @@ def run(parameters, player=None, session_memory=None) -> str:
             if not changed:
                 return "Nenhuma câmera foi ativada."
             _ensure_listener(player)
-            _monitor().start()
+            monitor = _monitor()
+            if not monitor.start():
+                rv.set_monitoring(target, False)
+                return ("Não foi possível iniciar a vigilância: a captura anterior "
+                        "ainda está encerrando. Tente novamente em alguns segundos.")
             return f"Vigilância residencial ativa em {changed} câmera(s)."
 
         if action == "stop_watch":
