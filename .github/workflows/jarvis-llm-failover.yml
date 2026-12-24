@@ -19,6 +19,8 @@ on:
       - "plugins/voice_commands.py"
       - "tests/test_voice_commands.py"
       - "tests/test_voice_dispatch.py"
+      - "core/confirm.py"
+      - "tests/test_confirm_gate.py"
       - ".github/workflows/jarvis-llm-failover.yml"
   pull_request:
     paths:
@@ -54,3 +56,5 @@ jobs:
         run: python -m unittest discover -s tests -p test_llm_fallback_config.py -v
       - name: Run custom voice shortcut regression tests
         run: python -m pytest tests/test_voice_commands.py tests/test_voice_dispatch.py -q
+      - name: Run human confirmation gate tests
+        run: python -m pytest tests/test_confirm_gate.py -q
