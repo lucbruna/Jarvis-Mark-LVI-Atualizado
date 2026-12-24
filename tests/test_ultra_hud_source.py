@@ -596,3 +596,12 @@ def test_central_avatar_gets_larger_portrait_scale_and_activity_tinted_oval_rim(
     assert "activity_accent.red(), activity_accent.green()" in paint
     assert "p, cx, cy, radius * 0.82," in paint
     assert "radius * 0.82" in paint
+
+
+def test_avatar_eyes_have_layered_iris_halo_rim_and_specular_catchlight():
+    avatar = (ROOT / "core" / "avatar.py").read_text(encoding="utf-8")
+    assert "rad * 1.85" in avatar
+    assert "rad * 1.18" in avatar
+    assert "rad * 0.42" in avatar
+    assert "Off-axis catchlight" in avatar
+    assert "QColor(230, 255, 255)" in avatar
