@@ -1326,10 +1326,11 @@ class UltraHudOverlay(QWidget):
             ("HOME SECURITY", "RESIDENTIAL  /  CAMERA NETWORK", "OPEN SECURITY CENTRE", "04", QColor(255, 91, 112, 220)),
         )
         # Four animated energy conduits visually connect the central reactor
-        # to the glass modules. They are QPainter paths (no scene engine/GPU),
-        # clipped to the canvas naturally and animated by the existing pulse.
+        # to the glass modules. Their brightness follows observable assistant
+        # activity while two restrained packets travel each path.
         p.save()
         p.setBrush(Qt.BrushStyle.NoBrush)
+        conduit_energy = max(0.0, min(1.0, getattr(self, "_activity_level", 0.0)))
         for link_index, (title, subtitle, action, number, accent) in enumerate(tiles):
             target_x = left + link_index*(panel_w+gap) + panel_w*0.5
             source_x = cx + max(-radius*.68, min(radius*.68, (target_x-cx)*.45))
@@ -1340,18 +1341,28 @@ class UltraHudOverlay(QWidget):
             conduit.moveTo(source_x, source_y)
             conduit.cubicTo(source_x, source_y+bend,
                             target_x, target_y-bend, target_x, target_y)
-            # Low-energy underglow plus a crisp filament keeps the effect subtle.
-            p.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 24), 5.0))
+            # The base filament remains visible at idle; activity gently lifts it.
+            underglow_alpha = int(16 + conduit_energy * 18)
+            filament_alpha = int(58 + conduit_energy * 48)
+            p.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), underglow_alpha), 5.0))
             p.drawPath(conduit)
-            p.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 92), 1.15))
+            p.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), filament_alpha), 1.15))
             p.drawPath(conduit)
             progress = (self._pulse * 0.19 + link_index * 0.25) % 1.0
-            node = conduit.pointAtPercent(progress)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 52))
-            p.drawEllipse(int(node.x()-5), int(node.y()-5), 10, 10)
-            p.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 220))
-            p.drawEllipse(int(node.x()-2), int(node.y()-2), 4, 4)
+            for packet_offset, packet_size in ((0.0, 1.0), (0.17, 0.68)):
+                packet_progress = (progress + packet_offset) % 1.0
+                node = conduit.pointAtPercent(packet_progress)
+                halo_radius = 3.5 + conduit_energy * 2.0
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(accent.red(), accent.green(), accent.blue(),
+                                  int((38 + conduit_energy * 42) * packet_size)))
+                p.drawEllipse(int(node.x()-halo_radius), int(node.y()-halo_radius),
+                              int(halo_radius*2), int(halo_radius*2))
+                p.setBrush(QColor(accent.red(), accent.green(), accent.blue(),
+                                  int((150 + conduit_energy * 90) * packet_size)))
+                core_radius = 1.5 + conduit_energy * 0.7
+                p.drawEllipse(int(node.x()-core_radius), int(node.y()-core_radius),
+                              int(core_radius*2), int(core_radius*2))
         p.restore()
 
         self._tile_rects = []
