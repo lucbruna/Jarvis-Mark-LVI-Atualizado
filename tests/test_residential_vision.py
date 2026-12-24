@@ -415,3 +415,19 @@ def test_residential_incident_history_is_rendered_from_persisted_events():
     assert 'events = rv.load_events(limit=12)' in ui_src
     assert 'history.append(' in ui_src
     assert 'self._events.setPlainText("\\n".join(history)' in ui_src
+
+
+
+def test_monitor_exposes_detached_preview_from_existing_camera_capture():
+    monitor = rv.ResidentialMonitor()
+    class Frame:
+        def __init__(self, value):
+            self.value = value
+        def copy(self):
+            return Frame(self.value)
+    original = Frame(7)
+    monitor._latest_frames["front"] = original
+    result = monitor.latest_frame("front")
+    assert result is not original
+    assert result.value == 7
+    assert monitor.latest_frame("missing") is None
