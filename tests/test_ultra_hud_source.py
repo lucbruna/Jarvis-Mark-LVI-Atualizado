@@ -469,12 +469,12 @@ def test_ultra_prefers_residential_monitor_frame_and_keeps_gesture_feed_distinct
     hud = MODULE.read_text(encoding="utf-8")
     ui = UI.read_text(encoding="utf-8")
     assert "security_frame_callback=None" in hud
-    assert "self.security_frame_callback()" in hud
+    assert "self.security_frame_callback(self._security_camera_index)" in hud
     assert "self._security_camera_image = image" in hud
     assert "preview_w = min(340, max(220, int(w*.27)))" in hud
     assert "preview_h = min(230, max(150, int(h*.25)))" in hud
     assert "QColor(2, 15, 29, 242)" in hud
-    assert 'label = "HOME SECURITY · LIVE" if self._security_camera_image is not None else "GESTURE CAMERA · LOCAL"' in hud
+    assert 'label = f"HOME SECURITY · CAM {self._security_camera_index+1:02d}/{max(1, self._security_online_count):02d} · ←/→"' in hud
     assert "security_frame_callback=self._security_frame_snapshot" in ui
     assert "monitor.latest_frame(camera_id)" in ui
     assert "def _security_frame_snapshot(self, selected_index: int = 0)" in ui
