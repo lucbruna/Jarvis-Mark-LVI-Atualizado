@@ -265,11 +265,13 @@ class _ExecutionSnapshotWorker(QThread):
     completed = pyqtSignal(object)
 
     def run(self):
-        result = {"processes": None, "tasks": None, "errors": []}
+        result = {"processes": None, "tasks": None, "incidents": None, "errors": []}
         try:
             from plugins import process_manager
             rows = process_manager._snapshot(with_cpu=False)
             rows.sort(key=lambda row: float(row.get("mem_mb") or 0), reverse=True)
+            from core import recovery_store
+            recovery_store.resolve_incident("process_snapshot", "unavailable")
             result["processes"] = {
                 "count": len(rows),
                 "top": [
@@ -285,14 +287,40 @@ class _ExecutionSnapshotWorker(QThread):
             }
         except Exception as exc:
             result["errors"].append(f"processes:{type(exc).__name__}")
+            try:
+                from core import recovery_store
+                recovery_store.record_incident(
+                    "process_snapshot", "unavailable",
+                    f"Process enumeration failed ({type(exc).__name__}).", "error"
+                )
+            except Exception:
+                pass
         try:
             from core import task_store
+            from core import recovery_store
+            recovery_store.resolve_incident("task_ledger", "unreadable")
             result["tasks"] = {
                 "summary": task_store.summarize_tasks(),
                 "recent": task_store.list_tasks(limit=20),
             }
         except Exception as exc:
             result["errors"].append(f"tasks:{type(exc).__name__}")
+            try:
+                from core import recovery_store
+                recovery_store.record_incident(
+                    "task_ledger", "unreadable",
+                    f"Task ledger read failed ({type(exc).__name__}).", "error"
+                )
+            except Exception:
+                pass
+        try:
+            from core import recovery_store
+            result["incidents"] = {
+                "summary": recovery_store.summarize_incidents(),
+                "recent": recovery_store.list_incidents(limit=10, status="active"),
+            }
+        except Exception as exc:
+            result["errors"].append(f"incidents:{type(exc).__name__}")
         self.completed.emit(result)
 
 
@@ -322,7 +350,8 @@ class _SystemStatusDialog(QDialog):
             ("cpu", "CPU"), ("memory", "RAM"), ("gpu", "GPU"),
             ("disk", "SYSTEM DISK"), ("network", "NETWORK"),
             ("temperature", "TEMPERATURE"), ("processes", "PROCESSES"),
-            ("tasks", "SCHEDULED TASKS"), ("uptime", "UPTIME"),
+            ("tasks", "SCHEDULED TASKS"), ("incidents", "ACTIVE INCIDENTS"),
+            ("uptime", "UPTIME"),
         )):
             label = QLabel(title)
             value = QLabel("Collecting…")
@@ -364,7 +393,6 @@ class _SystemStatusDialog(QDialog):
             self._values["memory"].setText(f"{mem.percent:.0f}%  ·  {mem.used / 1024**3:.1f} / {mem.total / 1024**3:.1f} GB")
             disk = psutil.disk_usage(str(Path.home().anchor or "/"))
             self._values["disk"].setText(f"{disk.percent:.0f}% used  ·  {disk.free / 1024**3:.1f} GB free")
-            self._values["processes"].setText(str(len(psutil.pids())))
             boot = max(0, int(time.time() - psutil.boot_time()))
             self._values["uptime"].setText(f"{boot // 86400}d {(boot % 86400) // 3600}h {(boot % 3600) // 60}m")
             try:
@@ -424,12 +452,21 @@ class _SystemStatusDialog(QDialog):
                 f'{summary["pending"]} pending · {summary["due_unverified"]} unverified · '
                 f'{summary["failed"]} failed'
             )
+        incidents = snapshot.get("incidents")
+        if incidents is None:
+            self._values["incidents"].setText("Incident journal unavailable")
+        else:
+            summary = incidents["summary"]
+            self._values["incidents"].setText(
+                f'{summary["active"]} active · {summary["critical"]} critical · '
+                f'{summary["errors"]} errors · {summary["warnings"]} warnings'
+            )
         errors = snapshot.get("errors") or []
         if errors:
             self._note.setText("Execution snapshot partial · " + ", ".join(errors))
         else:
             self._note.setText(
-                "Execution snapshot refreshed in background · process command lines and credentials are not exposed."
+                "Health probes refreshed in background · incidents persist across restarts. No process is restarted automatically."
             )
 
     def _show_execution_center(self):
@@ -463,6 +500,21 @@ class _SystemStatusDialog(QDialog):
                     f'  {str(item.get("due_at") or "?")} · '
                     f'{str(item.get("status") or "unknown").upper()} · '
                     f'{str(item.get("message") or "")[:90]}'
+                )
+        lines.append("")
+        incidents = snapshot.get("incidents")
+        if incidents is None:
+            lines.append("INCIDENT JOURNAL: unavailable")
+        else:
+            summary = incidents["summary"]
+            lines.append(
+                f'INCIDENTS: {summary["active"]} active · {summary["resolved"]} resolved · '
+                f'{summary["critical"]} critical · {summary["errors"]} errors'
+            )
+            for item in incidents.get("recent", []):
+                lines.append(
+                    f'  [{item["severity"].upper()}] {item["component"]} · '
+                    f'{item["message"]} · occurrences: {item["occurrences"]}'
                 )
         QMessageBox.information(self, "JARVIS EXECUTION CENTER", "\n".join(lines))
 
