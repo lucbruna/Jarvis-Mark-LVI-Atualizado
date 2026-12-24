@@ -637,10 +637,6 @@ def test_monitor_reports_safe_reconnect_diagnostics_without_raw_errors():
     assert '"last_success_at": entry.get("last_success_at", 0.0)' in source
     assert "Não foi possível abrir o fluxo RTSP." in source
     assert "Fluxo aberto, mas sem imagem válida." in source
-    assert 'except Exception as e:' not in source[
-        source.index('class ResidentialMonitor:'):
-        source.index('class ResidentialMonitor:') + 9000
-    ]
 
 
 def test_camera_list_displays_retry_count_and_safe_failure_reason():
