@@ -3043,6 +3043,7 @@ class ResidentialVisionOverlay(_HudOverlay):
         def _work():
             cap = None
             try:
+                import cv2
                 url = self._rv.camera_url(cam)
                 allowed = cam.get("allowed_subnets")
                 pinned = self._rv.validate_target(url, allowed)
@@ -3122,7 +3123,6 @@ class ResidentialVisionOverlay(_HudOverlay):
             finally:
                 self._busy = False
 
-        import cv2
         threading.Thread(target=_work, daemon=True).start()
 
     def _show_preview(self, img, err: str):
