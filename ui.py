@@ -6018,6 +6018,7 @@ class MainWindow(QMainWindow):
                 security_callback=self._open_residential_vision,
                 security_status_callback=self._security_status_snapshot,
                 security_frame_callback=self._security_frame_snapshot,
+                security_thumbnails_callback=self._security_thumbnail_snapshots,
                 parent=self,
             )
             # ESC and the HUD close button may destroy the Qt window directly.
@@ -8417,6 +8418,42 @@ class MainWindow(QMainWindow):
             ).copy()
         except Exception:
             return None
+
+    def _security_thumbnail_snapshots(self, selected_index: int = 0):
+        """Return up to four named, detached frames from the existing monitor cache."""
+        try:
+            from core import residential_vision as rv
+            from PyQt6.QtGui import QImage
+            import cv2
+            monitor = rv.ResidentialMonitor.shared()
+            cameras = rv.public_cameras()
+            status = monitor.camera_status()
+            online = [
+                camera for camera in cameras
+                if status.get(str(camera.get("id") or ""), {}).get("state") == "online"
+            ]
+            if not online:
+                return []
+            count = len(online)
+            selected = int(selected_index) % count
+            start = max(0, min(selected - 1, count - 4))
+            window = online[start:start + 4]
+            snapshots = []
+            for camera in window:
+                camera_id = str(camera.get("id") or "")
+                frame = monitor.latest_frame(camera_id)
+                if frame is None:
+                    continue
+                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                height, width = rgb.shape[:2]
+                image = QImage(
+                    rgb.data, width, height, 3 * width,
+                    QImage.Format.Format_RGB888,
+                ).copy()
+                snapshots.append((str(camera.get("name") or camera_id), image))
+            return snapshots
+        except Exception:
+            return []
 
     def _open_residential_vision(self):
         """Open the LAN-only camera panel; imported lazily on first click."""
