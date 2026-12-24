@@ -355,10 +355,9 @@ class _SystemStatusDialog(QDialog):
 class _NeuralReactorDialog(QDialog):
     """Interactive reactor view; reports observable app/host telemetry, not invented model internals."""
 
-    def __init__(self, command_callback=None, parent=None, security_callback=None):
+    def __init__(self, command_callback=None, parent=None):
         super().__init__(parent)
         self.command_callback = command_callback
-        self.security_callback = security_callback
         self.setWindowTitle("JARVIS ULTRA · NEURAL REACTOR")
         self.resize(640, 460)
         self.setStyleSheet("QDialog{background:#030d19;color:#c9f8ff;} QLabel{color:#a9eefa;font:11px Consolas;} QPushButton{color:#aaf5ff;background:#08283a;border:1px solid #19728c;padding:10px;font:bold 10px Consolas;} QLineEdit{color:#e0fbff;background:#061a28;border:1px solid #17627b;padding:10px;}")
@@ -483,9 +482,10 @@ class _BrowserDialog(QDialog):
 class UltraHudOverlay(QWidget):
     """Immersive full-screen command centre; gestures are local UI controls."""
 
-    def __init__(self, command_callback=None, parent=None):
+    def __init__(self, command_callback=None, parent=None, security_callback=None):
         super().__init__(parent)
         self.command_callback = command_callback
+        self.security_callback = security_callback
         self.setWindowTitle("JARVIS ULTRA · CINEMATIC COMMAND CENTER")
         self.setWindowFlags(
             Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint
