@@ -26,7 +26,22 @@ def _match_command(phrase: str, commands: dict) -> tuple[str, str] | None:
         if normalized and re.search(
                 rf"(?<![a-z0-9_]){re.escape(normalized)}(?![a-z0-9_])",
                 spoken):
-            matches.append((len(normalized), normalized, str(command)))
+            for occurrence in re.finditer(
+                rf"(?<![a-z0-9_]){re.escape(normalized)}(?![a-z0-9_])",
+                spoken,
+            ):
+                prefix = spoken[:occurrence.start()].strip()
+                # A spoken negative must never trigger an action. Keep a
+                # short window so "não quero abrir..." and "do not open..."
+                # are rejected after accent normalization.
+                if re.search(
+                    r"(?:^|\\s)(?:nao|nunca|jamais|don t|do not|never)"
+                    r"(?:\\s+[a-z0-9_]+){0,3}$",
+                    prefix,
+                ):
+                    continue
+                matches.append((len(normalized), normalized, str(command)))
+                break
     if not matches:
         return None
     longest = max(item[0] for item in matches)
