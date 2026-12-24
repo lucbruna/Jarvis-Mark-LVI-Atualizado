@@ -471,6 +471,9 @@ def test_ultra_prefers_residential_monitor_frame_and_keeps_gesture_feed_distinct
     assert "security_frame_callback=None" in hud
     assert "self.security_frame_callback()" in hud
     assert "self._security_camera_image = image" in hud
+    assert "preview_w = min(340, max(220, int(w*.27)))" in hud
+    assert "preview_h = min(230, max(150, int(h*.25)))" in hud
+    assert "QColor(2, 15, 29, 242)" in hud
     assert 'label = "HOME SECURITY · LIVE" if self._security_camera_image is not None else "GESTURE CAMERA · LOCAL"' in hud
     assert "security_frame_callback=self._security_frame_snapshot" in ui
     assert "monitor.latest_frame(camera_id)" in ui
