@@ -275,3 +275,25 @@ def test_ultra_cards_have_pointer_hover_feedback_and_leave_reset():
     assert "self._hover_tile = hovered" in overlay
     assert "if getattr(self, \"_hover_tile\", -1) == i:" in overlay
     assert "QRadialGradient(x + panel_w*.5, panel_y + panel_h*.5, panel_w*.78)" in overlay
+
+
+
+def test_reactor_energy_responds_to_observable_ui_events_and_eases_to_idle():
+    source = MODULE.read_text(encoding="utf-8")
+    overlay_start = source.index("class UltraHudOverlay")
+    overlay = source[overlay_start:]
+    assert 'self._activity_mode = "IDLE"' in overlay
+    assert "def _set_activity(self, mode: str, level: float = 0.35):" in overlay
+    assert 'self._set_activity("GESTURE"' in overlay
+    assert 'self._set_activity("TRANSMIT", 1.0)' in overlay
+    assert "self._activity_level += (self._activity_target - self._activity_level) * 0.16" in overlay
+    assert "energy = max(0.0, min(1.0, getattr(self, \"_activity_level\", 0.0)))" in overlay
+    assert "start_angle = int((self._pulse*(230 + energy*115) + idx*91) * 16)" in overlay
+
+
+def test_reactor_activity_labels_do_not_claim_microphone_or_model_internal_data():
+    source = MODULE.read_text(encoding="utf-8")
+    overlay_start = source.index("class UltraHudOverlay")
+    overlay = source[overlay_start:]
+    assert "observable UI events" in overlay
+    assert "not presented as microphone amplitude or model thoughts" in overlay
