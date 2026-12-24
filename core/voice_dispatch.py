@@ -5,6 +5,8 @@ an arbitrary shell command, import path, or executable.
 """
 from __future__ import annotations
 
+import json
+
 from plugins.voice_commands import resolve_command
 from core import outcome
 
@@ -35,9 +37,17 @@ def execute_custom_voice_command(
         return tool_name, outcome.failed(
             "voice_commands", "custom commands cannot recursively invoke the shortcut manager",
         )
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments or "{}")
+        except (TypeError, ValueError):
+            return tool_name, outcome.failed(
+                "voice_commands", "arguments_json must contain a valid JSON object",
+                target_tool=tool_name,
+            )
     if not isinstance(arguments, dict):
         return tool_name, outcome.failed(
-            "voice_commands", "arguments must be an object",
+            "voice_commands", "arguments must decode to a JSON object",
             target_tool=tool_name,
         )
 
