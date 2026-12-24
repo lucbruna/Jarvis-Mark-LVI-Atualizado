@@ -32,6 +32,8 @@ def test_voice_command_add_requires_tool_identifier_and_match_is_not_execution(
     monkeypatch.setattr(vc, "_STORE", tmp_path / "voice_commands.json")
     bad = vc.run({"action": "add", "phrase": "abrir", "command": "Remove-Item C:\\*"})
     assert "status=failed" in bad
+    numeric = vc.run({"action": "add", "phrase": "abrir", "command": "123invalid"})
+    assert "status=failed" in numeric
 
     added = vc.run({"action": "add", "phrase": "Abrir YouTube!", "command": "youtube_video"})
     assert "status=done" in added
