@@ -655,9 +655,9 @@ class HoloAvatar:
         p.save()
         p.setPen(Qt.PenStyle.NoPen)
         for ox, oy, scale, strength in (
-            (-0.02, -0.30, 0.30, 0.16),   # forehead key light
-            (-0.29, 0.12, 0.24, 0.13),    # left cheek fill
-            (0.29, 0.12, 0.24, 0.13),     # right cheek fill
+            (-0.02, -0.30, 0.30, 0.62),   # forehead key light
+            (-0.29, 0.12, 0.24, 0.48),    # left cheek fill
+            (0.29, 0.12, 0.24, 0.48),     # right cheek fill
         ):
             light_r = r * scale
             light = QRadialGradient(face_cx + ox * r, face_cy + oy * r, light_r)
