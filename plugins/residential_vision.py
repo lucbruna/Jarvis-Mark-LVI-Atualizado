@@ -225,13 +225,20 @@ def run(parameters, player=None, session_memory=None) -> str:
                 return "Cadastre ao menos uma câmera antes de iniciar a vigilância."
             if target is not None and not any(c["id"] == target for c in cams):
                 return "Câmera não encontrada; informe um camera_id cadastrado."
+            # Preserve câmeras que já estavam ativas antes desta chamada.
+            newly_enabled = [
+                str(c["id"]) for c in cams
+                if not c.get("enabled")
+                and (target is None or str(c["id"]) == str(target))
+            ]
             changed = rv.set_monitoring(target, True)
             if not changed:
                 return "Nenhuma câmera foi ativada."
             _ensure_listener(player)
             monitor = _monitor()
             if not monitor.start():
-                rv.set_monitoring(target, False)
+                for camera_id in newly_enabled:
+                    rv.set_monitoring(camera_id, False)
                 return ("Não foi possível iniciar a vigilância: a captura anterior "
                         "ainda está encerrando. Tente novamente em alguns segundos.")
             return f"Vigilância residencial ativa em {changed} câmera(s)."
