@@ -726,7 +726,17 @@ class HoloAvatar:
             # The cavity is dark but never pure black — a black oval on a glowing
             # head reads as a hole, not a mouth. Tinting it with the theme keeps
             # it part of the hologram.
-            p.setBrush(QBrush(_blend(bg, primary, 16 + 26 * self._mouth)))
+            # A restrained vertical inner-mouth gradient adds depth to the
+            # speaking cavity while keeping the existing landmark geometry.
+            mouth_bounds = inner.boundingRect()
+            mouth_light = QLinearGradient(
+                mouth_bounds.left(), mouth_bounds.top(),
+                mouth_bounds.left(), mouth_bounds.bottom()
+            )
+            mouth_light.setColorAt(0.0, _blend(bg, primary, 22 + 30 * self._mouth))
+            mouth_light.setColorAt(0.48, _blend(bg, accent, 34 + 42 * self._mouth))
+            mouth_light.setColorAt(1.0, _blend(bg, primary, 12 + 18 * self._mouth))
+            p.setBrush(QBrush(mouth_light))
             p.drawPolygon(inner)
 
             # Upper teeth: a bright strip hanging from the upper lip. It is the
