@@ -74,6 +74,11 @@ from PyQt6.QtCore import QUrl
 from PyQt6.QtWidgets import (QWidget, QLineEdit, QPushButton, QLabel, QHBoxLayout, QVBoxLayout, QDialog, QGridLayout, QProgressBar)
 
 try:
+    from core.avatar import HoloAvatar
+except Exception:  # Optional visual layer must never prevent ULTRA from opening.
+    HoloAvatar = None
+
+try:
     import psutil
 except Exception:
     psutil = None
@@ -485,6 +490,16 @@ class UltraHudOverlay(QWidget):
         self._activity_mode = "IDLE"
         self._viseme_schedule = None
         self._viseme_shape = (0.0, 0.0, 0.0)
+        self._avatar = None
+        self._avatar_last_index = -1
+        self._avatar_last_t = time.monotonic()
+        if HoloAvatar is not None:
+            try:
+                self._avatar = HoloAvatar()
+                write_ultra_diagnostic("ULTRA holographic face avatar initialized")
+            except Exception as exc:
+                self._avatar = None
+                write_ultra_diagnostic("ULTRA face avatar unavailable; reactor fallback retained", exc)
         self._last_gesture = ""
         self._gesture_since = 0.0
         self._last_action = 0.0
@@ -742,6 +757,38 @@ class UltraHudOverlay(QWidget):
             elif index >= len(frames):
                 self._viseme_shape = (0.0, 0.0, 0.0)
                 self._viseme_schedule = None
+        # Advance the same measured face rig used by the desktop avatar.
+        # Feed every scheduled viseme frame once, even if the HUD timer skips
+        # over several 20 ms audio frames between paints.
+        now = time.monotonic()
+        avatar_dt = max(0.001, min(0.10, now - self._avatar_last_t))
+        self._avatar_last_t = now
+        if self._avatar is not None:
+            voice_level, mouth_open, mouth_width = self._viseme_shape
+            avatar_state = {
+                "VOICE": "SPEAKING", "LISTEN": "LISTENING",
+                "TRANSMIT": "THINKING", "ATTENTION": "THINKING",
+                "IDLE": "STANDBY", "VISION": "LISTENING",
+                "GESTURE": "LISTENING",
+            }.get(self._activity_mode, "STANDBY")
+            speaking = self._activity_mode == "VOICE"
+            amp = max(0.0, min(1.0, max(self._activity_level, voice_level)))
+            v_seq = None
+            v_hop = 0.02
+            if self._viseme_schedule is not None:
+                frames, v_hop, start = self._viseme_schedule
+                current = int((time.time() - start) / v_hop)
+                if current >= 0:
+                    first = max(0, self._avatar_last_index + 1)
+                    v_seq = frames[first:min(len(frames), current + 1)]
+                    self._avatar_last_index = max(self._avatar_last_index, current)
+            else:
+                self._avatar_last_index = -1
+            self._avatar.step(
+                avatar_dt, amp, speaking=speaking, state=avatar_state,
+                v_open=mouth_open, v_wide=mouth_width, v_level=voice_level,
+                v_seq=v_seq, v_hop=v_hop,
+            )
         # Smooth attack/release avoids abrupt flashes and keeps animation cheap.
         self._activity_level += (self._activity_target - self._activity_level) * 0.16
         if abs(self._activity_target - self._activity_level) < 0.012:
@@ -968,6 +1015,19 @@ class UltraHudOverlay(QWidget):
         p.setPen(QPen(QColor(185, 255, 255, 150), 1))
         p.setBrush(QColor(72, 230, 255, 28))
         p.drawEllipse(int(cx-pulse_r), int(cy-pulse_r), int(pulse_r*2), int(pulse_r*2))
+
+        # The measured human face is the foreground centrepiece. The original
+        # reactor rings remain behind it as a holographic frame.
+        if self._avatar is not None:
+            p.save()
+            try:
+                self._avatar.paint(
+                    p, cx, cy, radius * 0.72,
+                    QColor(83, 222, 255), QColor(145, 166, 255),
+                    QColor(4, 15, 30),
+                )
+            finally:
+                p.restore()
 
         # Phonetic aperture follows the scheduled PCM visemes; it is an
         # articulation cue, not a claim that the reactor is a face.
