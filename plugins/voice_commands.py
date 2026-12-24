@@ -39,7 +39,7 @@ def _match_command(phrase: str, commands: dict) -> tuple[str, str] | None:
 
 PLUGIN = {
     "name": "voice_commands",
-    "description": "Map spoken phrases to registered Jarvis tool names. Match returns a suggested tool name; it does not execute it. Actions: add, list, remove, match.",
+    "description": "Manage spoken shortcuts. Execute resolves the saved phrase and dispatches only through Jarvis registered actions/plugins. Actions: add, list, remove, match, execute.",
     "brief": "Custom voice command mappings.",
     "parameters": {
         "type": "OBJECT",
