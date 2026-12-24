@@ -1032,7 +1032,7 @@ class UltraHudOverlay(QWidget):
         # Phonetic aperture follows the scheduled PCM visemes; it is an
         # articulation cue, not a claim that the reactor is a face.
         voice_level, mouth_open, mouth_width = self._viseme_shape
-        if voice_level > 0.015:
+        if voice_level > 0.015 and self._avatar is None:
             aperture_w = max(8, int(radius * (0.13 + mouth_width * 0.25)))
             aperture_h = max(2, int(radius * (0.012 + mouth_open * 0.095)))
             aperture_y = int(cy + radius * 0.20)
