@@ -45,3 +45,18 @@ def test_voice_command_add_requires_tool_identifier_and_match_is_not_execution(
     assert "tool=youtube_video" in matched
     assert "execute_next=" in matched
     # Matching only returns the registered tool identifier; no command is run here.
+
+
+def test_voice_match_does_not_trigger_negated_commands():
+    commands = {"abrir youtube": "youtube_video"}
+    assert vc._match_command("não abrir youtube", commands) is None
+    assert vc._match_command("não quero abrir youtube", commands) is None
+    assert vc._match_command("do not open youtube", {"open youtube": "youtube_video"}) is None
+    assert vc._match_command("never open youtube", {"open youtube": "youtube_video"}) is None
+
+
+def test_voice_match_still_accepts_positive_commands_after_normalization():
+    commands = {"abrir youtube": "youtube_video"}
+    assert vc._match_command("por favor, abrir youtube agora", commands) == (
+        "abrir youtube", "youtube_video"
+    )
