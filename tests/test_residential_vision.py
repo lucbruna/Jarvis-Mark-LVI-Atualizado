@@ -628,3 +628,24 @@ def test_onvif_media_returns_safe_error_without_credentials(monkeypatch):
     assert result["ok"] is False
     assert "secret-password" not in result["error"]
 
+def test_monitor_reports_safe_reconnect_diagnostics_without_raw_errors():
+    source = (ROOT / "core" / "residential_vision.py").read_text(
+        encoding="utf-8", errors="replace")
+    assert '"retry_count": entry["failures"]' in source
+    assert '"last_error": entry["last_error"]' in source
+    assert '"last_attempt_at": entry["last_attempt_at"]' in source
+    assert '"last_success_at": entry.get("last_success_at", 0.0)' in source
+    assert "Não foi possível abrir o fluxo RTSP." in source
+    assert "Fluxo aberto, mas sem imagem válida." in source
+    assert 'except Exception as e:' not in source[
+        source.index('class ResidentialMonitor:'):
+        source.index('class ResidentialMonitor:') + 9000
+    ]
+
+
+def test_camera_list_displays_retry_count_and_safe_failure_reason():
+    source = (ROOT / "ui.py").read_text(encoding="utf-8", errors="replace")
+    assert 'camera_status.get("retry_count", 0)' in source
+    assert 'camera_status.get("last_error")' in source
+    assert 'camera_status.get("retry_in", 0)' in source
+    assert "retry {retry}s" in source
