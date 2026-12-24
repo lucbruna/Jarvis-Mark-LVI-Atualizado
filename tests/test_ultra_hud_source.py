@@ -737,6 +737,8 @@ def test_execution_center_persists_incidents_and_resolves_only_after_success():
     assert '"task_ledger", "unreadable"' in worker
     assert 'resolve_incident("process_snapshot", "unavailable")' in worker
     assert 'resolve_incident("task_ledger", "unreadable")' in worker
+    assert worker.index('result["processes"] =') < worker.index('resolve_incident("process_snapshot"')
+    assert worker.index('result["tasks"] =') < worker.index('resolve_incident("task_ledger"')
     assert "summarize_incidents()" in worker
     dialog_start = source.index("class _SystemStatusDialog")
     dialog_end = source.index("class _NeuralReactorDialog", dialog_start)
