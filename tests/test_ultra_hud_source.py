@@ -500,3 +500,16 @@ def test_ultra_prefers_residential_monitor_frame_and_keeps_gesture_feed_distinct
     assert "self._security_camera_index = 0" in hud
     assert "Qt.Key.Key_Right, Qt.Key.Key_Left" in hud
     assert "HOME SECURITY · CAM" in hud
+
+
+def test_avatar_glances_toward_the_glass_module_that_receives_pointer_focus():
+    source = MODULE.read_text(encoding="utf-8")
+    start = source.index("    def _on_canvas_hover(self, point):")
+    end = source.index("    def _on_canvas_click", start)
+    body = source[start:end]
+    assert "self._avatar.glance(0.0, 0.0, hold=0.8)" in body
+    assert "self._avatar.glance(dx, dy, hold=1.6)" in body
+    assert "canvas_w = max(1, self._canvas.width())" in body
+    assert "canvas_h = max(1, self._canvas.height())" in body
+    assert "if hovered != self._hover_tile:" in body
+    assert "ULTRA avatar module-glance animation failed" in body
