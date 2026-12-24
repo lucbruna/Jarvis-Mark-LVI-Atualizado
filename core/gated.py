@@ -9,7 +9,7 @@ from __future__ import annotations
 from core import confirm
 
 
-MAX_DETAIL = 300
+MAX_DETAIL = 4000
 
 
 def gate(key: str, title: str, detail: str, run, player=None) -> str:
