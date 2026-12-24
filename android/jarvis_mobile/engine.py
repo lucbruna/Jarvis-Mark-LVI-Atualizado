@@ -53,6 +53,14 @@ class MobileEngine:
                 )"""
             )
 
+    def all_reminders(self) -> list[dict]:
+        """Return reminder rows for Android alarm reconciliation."""
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT id, message, due_at, dismissed FROM reminders ORDER BY id"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def handle(self, command: str) -> EngineResult:
         text = " ".join(command.strip().split())
         normalized = text.casefold()
