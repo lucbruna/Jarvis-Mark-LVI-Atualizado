@@ -8450,7 +8450,7 @@ class MainWindow(QMainWindow):
                     rgb.data, width, height, 3 * width,
                     QImage.Format.Format_RGB888,
                 ).copy()
-                snapshots.append((str(camera.get("name") or camera_id), image))
+                snapshots.append((str(camera.get("name") or camera_id), image, camera is online[selected]))
             return snapshots
         except Exception:
             return []
