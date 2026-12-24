@@ -379,3 +379,20 @@ def test_security_event_is_forwarded_to_qt_thread_and_highlights_camera():
     assert "def _handle_security_event(self, event: dict):" in ui_src
     assert "self._selected_id = camera_id" in ui_src
     assert 'self._set_status(f"ALERTA DE SEGURANÇA · {camera_name} · {kind}")' in ui_src
+
+
+
+def test_security_alert_banner_survives_periodic_refresh_and_expires():
+    ui_src = (ROOT / "ui.py").read_text(encoding="utf-8", errors="replace")
+    start = ui_src.index("class ResidentialVisionOverlay(_HudOverlay)")
+    end = ui_src.index("\ndef rv_safe(", start)
+    body = ui_src[start:end]
+    assert 'self._alert_banner = QLabel()' in body
+    assert 'self._alert_banner.hide()' in body
+    assert 'self._alert_timer.setSingleShot(True)' in body
+    assert 'self._alert_timer.timeout.connect(self._clear_security_alert)' in body
+    assert 'def _clear_security_alert(self) -> None:' in body
+    assert 'self._alert_timer.start(12000)' in body
+    # O refresh de 2s recompõe os eventos, mas não toca no banner destacado.
+    refresh = body[body.index('    def _refresh(self) -> None:'):body.index('    def _on_pick(')]
+    assert '_alert_banner.hide()' not in refresh
