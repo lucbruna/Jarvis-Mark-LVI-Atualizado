@@ -5274,6 +5274,7 @@ class RemoteKeyOverlay(QWidget):
 class MainWindow(QMainWindow):
     _log_sig        = pyqtSignal(str)
     _state_sig      = pyqtSignal(str)
+    _ultra_voice_sig = pyqtSignal(str, float)  # live assistant voice state + PCM level
     _content_sig    = pyqtSignal(str, str)   # (title, text) — thread-safe content display
     _reconfig_sig   = pyqtSignal()           # trigger setup overlay from any thread
     _camera_sig     = pyqtSignal(bytes)      # show camera frame preview (small overlay)
@@ -5615,6 +5616,7 @@ class MainWindow(QMainWindow):
 
         self._log_sig.connect(self._log.append_log)
         self._state_sig.connect(self._apply_state)
+        self._ultra_voice_sig.connect(self._apply_ultra_voice_state)
         self._content_sig.connect(self._show_content)
         self._reconfig_sig.connect(self._show_setup)
         self._camera_sig.connect(self._show_camera_frame)
@@ -5688,6 +5690,17 @@ class MainWindow(QMainWindow):
                 self.write_log(f"ERR: JARVIS ULTRA command failed — {exc}")
         else:
             self.write_log("SYS: Assistant command channel is not ready.")
+
+    def _apply_ultra_voice_state(self, state: str, level: float) -> None:
+        """Forward measured assistant playback activity to the optional ULTRA HUD."""
+        overlay = getattr(self, "_ultra_hud", None)
+        if overlay is None:
+            return
+        try:
+            overlay.set_voice_activity(state, level)
+        except RuntimeError:
+            # The Qt wrapper may be awaiting deferred destruction.
+            self._ultra_hud = None
 
     def _on_ultra_hud_destroyed(self, *_args) -> None:
         """Drop the Python reference after Qt destroys the overlay object."""
@@ -8489,6 +8502,13 @@ class JarvisUI:
 
     def set_state(self, state: str):
         self._win._state_sig.emit(state)
+
+    def set_ultra_voice_state(self, state: str, level: float = 0.0):
+        """Thread-safe voice telemetry bridge for the optional cinematic HUD."""
+        try:
+            self._win._ultra_voice_sig.emit(str(state), max(0.0, min(1.0, float(level))))
+        except (RuntimeError, TypeError, ValueError):
+            pass
 
     def write_log(self, text: str):
         self._win._log_sig.emit(text)
