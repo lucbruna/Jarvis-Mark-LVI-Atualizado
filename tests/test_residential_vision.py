@@ -225,7 +225,11 @@ def test_ip_preview_serializes_ffmpeg_read_and_capture_release():
     assert "self._cap_lock" in body
     assert "old.release()" in body
     assert "cap.release()" in body
-    assert "self._preview_generation += 1" in body
+    overlay = ui_src[ui_src.index("class ResidentialVisionOverlay(_HudOverlay)"):ui_src.index("\ndef rv_safe(")]
+    toggle = overlay[overlay.index("    def _toggle_preview("):overlay.index("    def _release_cap(")]
+    hide = overlay[overlay.index("    def hideEvent("):]
+    assert "self._preview_generation += 1" in toggle
+    assert "self._preview_generation += 1" in hide
 
 
 def test_network_capture_never_falls_back_to_unbounded_open(monkeypatch):
@@ -296,7 +300,7 @@ def test_camera_ui_and_plugin_rollback_enabled_state_when_start_fails():
     plugin_src = (ROOT / "plugins" / "residential_vision.py").read_text(
         encoding="utf-8", errors="replace")
     assert "if not mon.start():" in ui_src
-    assert "newly_enabled = [" in ui_src
+    assert "newly_enabled = rv.newly_enabled_camera_ids(cams, target)" in ui_src
     assert "for camera_id in newly_enabled:" in ui_src
     assert "rv.set_monitoring(camera_id, False)" in ui_src
     assert "if not monitor.start():" in plugin_src
@@ -378,7 +382,8 @@ def test_security_event_is_forwarded_to_qt_thread_and_highlights_camera():
     assert "self._event_received.emit(safe_event)" in ui_src
     assert "def _handle_security_event(self, event: dict):" in ui_src
     assert "self._selected_id = camera_id" in ui_src
-    assert 'self._set_status(f"ALERTA DE SEGURANÇA · {camera_name} · {kind}")' in ui_src
+    assert 'self._set_status(f"{level} · {camera_name} · {label}")' in ui_src
+    assert 'self._alert_banner.setText(' in ui_src
 
 
 
@@ -414,7 +419,7 @@ def test_residential_incident_history_is_rendered_from_persisted_events():
     ui_src = (ROOT / "ui.py").read_text(encoding="utf-8", errors="replace")
     assert 'events = rv.load_events(limit=12)' in ui_src
     assert 'history.append(' in ui_src
-    assert 'self._events.setPlainText("\\n".join(history)' in ui_src
+    assert 'self._events.setPlainText("\n".join(history)' in ui_src
 
 
 
