@@ -36,6 +36,8 @@ on:
       - "plugins/voice_commands.py"
       - "tests/test_voice_commands.py"
       - "tests/test_voice_dispatch.py"
+      - "core/confirm.py"
+      - "tests/test_confirm_gate.py"
       - ".github/workflows/jarvis-llm-failover.yml"
 
 jobs:
