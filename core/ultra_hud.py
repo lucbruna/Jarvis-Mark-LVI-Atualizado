@@ -490,6 +490,8 @@ class UltraHudOverlay(QWidget):
         self.security_status_callback = security_status_callback
         self.security_frame_callback = security_frame_callback
         self._security_camera_image = None
+        self._security_camera_index = 0
+        self._security_online_count = 0
         self._security_status = "STATUS NÃO CONSULTADO"
         self._security_watch_active = False
         self.setWindowTitle("JARVIS ULTRA · CINEMATIC COMMAND CENTER")
@@ -603,9 +605,15 @@ class UltraHudOverlay(QWidget):
             online = max(0, min(total, int(snapshot.get("online", 0))))
             watching = bool(snapshot.get("watching", False))
             self._security_watch_active = watching
-            # Read a detached frame from the existing monitor cache; no camera I/O.
+            self._security_online_count = online
+            if online:
+                self._security_camera_index %= online
+            else:
+                self._security_camera_index = 0
+            # Read a detached frame from the selected camera's existing cache;
+            # this never opens another RTSP connection.
             if callable(self.security_frame_callback):
-                image = self.security_frame_callback()
+                image = self.security_frame_callback(self._security_camera_index)
                 self._security_camera_image = image if image is not None and not image.isNull() else None
             if total:
                 state = "VIGILÂNCIA ATIVA" if watching else "EM ESPERA"
@@ -1232,7 +1240,10 @@ class UltraHudOverlay(QWidget):
             p.drawImage(ix, iy, target)
             p.setPen(QColor("#8befff"))
             p.setFont(QFont("Consolas", 8, QFont.Weight.Bold))
-            label = "HOME SECURITY · LIVE" if self._security_camera_image is not None else "GESTURE CAMERA · LOCAL"
+            if self._security_camera_image is not None:
+                label = f"HOME SECURITY · CAM {self._security_camera_index+1:02d}/{max(1, self._security_online_count):02d} · ←/→"
+            else:
+                label = "GESTURE CAMERA · LOCAL"
             p.drawText(ix, iy+target.height()+22, label)
 
         # Hand cursor with a soft halo and crosshair.
@@ -1261,6 +1272,14 @@ class UltraHudOverlay(QWidget):
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape:
             self.close()
+            return
+        if event.key() in (Qt.Key.Key_Right, Qt.Key.Key_Left):
+            if self._security_online_count > 1:
+                step = 1 if event.key() == Qt.Key.Key_Right else -1
+                self._security_camera_index = (
+                    self._security_camera_index + step
+                ) % self._security_online_count
+                self._refresh_security_status()
             return
         super().keyPressEvent(event)
 
