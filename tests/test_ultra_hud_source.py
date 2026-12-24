@@ -476,6 +476,11 @@ def test_ultra_prefers_residential_monitor_frame_and_keeps_gesture_feed_distinct
     assert "QColor(2, 15, 29, 242)" in hud
     assert 'label = f"HOME SECURITY · CAM {self._security_camera_index+1:02d}/{max(1, self._security_online_count):02d} · ←/→"' in hud
     assert "security_frame_callback=self._security_frame_snapshot" in ui
+    assert "security_thumbnails_callback=self._security_thumbnail_snapshots" in ui
+    assert "def _security_thumbnail_snapshots(self, selected_index: int = 0)" in ui
+    assert "window = online[start:start + 4]" in ui
+    assert "self.security_thumbnails_callback(self._security_camera_index)" in hud
+    assert "thumb_items = self._security_thumbnails[:4]" in hud
     assert "monitor.latest_frame(camera_id)" in ui
     assert "def _security_frame_snapshot(self, selected_index: int = 0)" in ui
     assert "index = int(selected_index) % len(online)" in ui
