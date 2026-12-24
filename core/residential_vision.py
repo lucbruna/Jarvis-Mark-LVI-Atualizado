@@ -41,6 +41,8 @@ import threading
 import time
 import uuid
 import xml.etree.ElementTree as ET
+from defusedxml.ElementTree import fromstring as safe_fromstring
+from defusedxml.common import DefusedXmlException
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Optional
@@ -747,8 +749,8 @@ def parse_probe_matches(xml_text: str) -> list[dict]:
     """Extrai endereços de dispositivos de uma resposta WS-Discovery ProbeMatches."""
     found = []
     try:
-        root = ET.fromstring(xml_text)
-    except ET.ParseError:
+        root = safe_fromstring(xml_text)
+    except (ET.ParseError, DefusedXmlException):
         return found
     for elem in root.iter():
         ctag = elem.tag.rsplit("}", 1)[-1]
@@ -863,7 +865,7 @@ def _onvif_soap(endpoint: str, action: str, body_xml: str,
         ET.SubElement(token, f"{{{_ONVIF_NS['wsse']}}}Nonce").text = base64.b64encode(nonce).decode("ascii")
         ET.SubElement(token, f"{{{_ONVIF_NS['wsu']}}}Created").text = created
     body = ET.SubElement(envelope, f"{{{_ONVIF_NS['s']}}}Body")
-    body.append(ET.fromstring(body_xml))
+    body.append(safe_fromstring(body_xml))
     payload = ET.tostring(envelope, encoding="utf-8", xml_declaration=True)
     headers = {
         "Content-Type": 'application/soap+xml; charset=utf-8; action="' + action + '"',
@@ -874,8 +876,8 @@ def _onvif_soap(endpoint: str, action: str, body_xml: str,
                              timeout=(seconds, seconds))
     response.raise_for_status()
     try:
-        root = ET.fromstring(response.content)
-    except ET.ParseError as exc:
+        root = safe_fromstring(response.content)
+    except (ET.ParseError, DefusedXmlException) as exc:
         raise RuntimeError("A câmera retornou uma resposta ONVIF inválida.") from exc
     if any(node.tag.rsplit("}", 1)[-1] == "Fault" for node in root.iter()):
         fault = _onvif_local_text(root, "Text") or "operação recusada"
