@@ -706,6 +706,28 @@ def test_avatar_eye_socket_glint_shares_iris_activity_and_blink_envelope():
     assert "gx = br.center().x() + self._gaze[0] * br.width() * 0.16" in avatar
 
 
+def test_execution_center_collects_processes_and_tasks_off_the_ui_thread():
+    source = MODULE.read_text(encoding="utf-8")
+    assert "class _ExecutionSnapshotWorker(QThread)" in source
+    assert "completed = pyqtSignal(object)" in source
+    worker_start = source.index("class _ExecutionSnapshotWorker")
+    worker_end = source.index("class _SystemStatusDialog", worker_start)
+    worker = source[worker_start:worker_end]
+    assert "process_manager._snapshot(with_cpu=False)" in worker
+    assert "task_store.summarize_tasks()" in worker
+    assert "task_store.list_tasks(limit=20)" in worker
+    assert "self.completed.emit(result)" in worker
+    dialog_start = source.index("class _SystemStatusDialog")
+    dialog_end = source.index("class _NeuralReactorDialog", dialog_start)
+    dialog = source[dialog_start:dialog_end]
+    assert "self._execution_timer.start(5000)" in dialog
+    assert "worker.completed.connect(self._apply_execution_snapshot)" in dialog
+    assert "if worker is not None and worker.isRunning():" in dialog
+    assert "def _show_execution_center(self):" in dialog
+    assert "OPEN EXECUTION CENTER" in dialog
+    assert "cmdline" not in dialog.lower()
+
+
 def test_gpu_telemetry_initializes_nvml_once_across_refreshes(monkeypatch):
     import sys
     import threading
