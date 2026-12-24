@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -30,11 +31,8 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
     service = (params.get("service") or "tinyurl").lower()
     try:
         if service == "isgd":
-            api = f"https://is.gd/create.php?format=simple&url={urllib.parse.quote(url)}" if False else f"https://is.gd/create.php?format=simple&url={url}"
-            import urllib.parse
             api = f"https://is.gd/create.php?format=simple&url={urllib.parse.quote(url)}"
         else:
-            import urllib.parse
             api = f"https://tinyurl.com/api-create.php?url={urllib.parse.quote(url)}"
         with urllib.request.urlopen(api, timeout=15) as r:
             short = r.read().decode("utf-8", "replace").strip()
