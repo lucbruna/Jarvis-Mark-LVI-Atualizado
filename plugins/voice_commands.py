@@ -44,9 +44,10 @@ PLUGIN = {
     "parameters": {
         "type": "OBJECT",
         "properties": {
-            "action": {"type": "STRING", "description": "add|list|remove|match"},
-            "phrase": {"type": "STRING", "description": "Voice phrase (add/match/remove)."},
-            "command": {"type": "STRING", "description": "Action to trigger (add)."},
+            "action": {"type": "STRING", "description": "add|list|remove|match|execute"},
+            "phrase": {"type": "STRING", "description": "Voice phrase (add/match/remove/execute)."},
+            "command": {"type": "STRING", "description": "Registered Jarvis tool name to trigger (add)."},
+            "arguments": {"type": "OBJECT", "description": "Arguments for the mapped Jarvis tool (execute).", "properties": {}},
         },
         "required": ["action"],
     },
@@ -121,5 +122,12 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
         return outcome.done(
             "voice_commands", matched=True, phrase=matched_phrase,
             tool=command, execute_next="Call the named Jarvis tool with its own schema.",
+        )
+    if action == "execute":
+        return outcome.ask(
+            "voice_commands",
+            "The dispatcher must execute this shortcut through the registered Jarvis tool.",
+            phrase=_normalize_phrase(params.get("phrase", "")),
+            arguments_type="object",
         )
     return outcome.failed("voice_commands", f"unknown action: {action}")
