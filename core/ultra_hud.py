@@ -1247,6 +1247,31 @@ class UltraHudOverlay(QWidget):
             p.setBrush(glass)
             p.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 135), 1.3))
             p.drawRoundedRect(x, panel_y, panel_w, panel_h, 18, 18)
+            if getattr(self, "_hover_tile", -1) == i:
+                # A restrained scan beam makes the focused glass feel active.
+                # It is clipped to the card and uses the existing animation
+                # phase, so it adds no timer, polling or per-card state.
+                p.save()
+                p.setClipRect(x+2, panel_y+2, panel_w-4, panel_h-4)
+                sweep_x = x + 12 + ((self._pulse * 0.42 + i * 0.19) % 1.0) * (panel_w - 24)
+                beam = QLinearGradient(sweep_x-15, 0, sweep_x+15, 0)
+                beam.setColorAt(0.0, QColor(accent.red(), accent.green(), accent.blue(), 0))
+                beam.setColorAt(0.5, QColor(accent.red(), accent.green(), accent.blue(), 34))
+                beam.setColorAt(1.0, QColor(accent.red(), accent.green(), accent.blue(), 0))
+                p.fillRect(int(sweep_x-15), panel_y+3, 30, panel_h-6, beam)
+                p.restore()
+                # Corner brackets reinforce that this module has keyboard,
+                # mouse and hand-pointer focus without changing click semantics.
+                p.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 235), 2))
+                corner = 13
+                for cx, cy, sx, sy in (
+                    (x+5, panel_y+5, 1, 1),
+                    (x+panel_w-5, panel_y+5, -1, 1),
+                    (x+5, panel_y+panel_h-5, 1, -1),
+                    (x+panel_w-5, panel_y+panel_h-5, -1, -1),
+                ):
+                    p.drawLine(cx, cy, cx + sx*corner, cy)
+                    p.drawLine(cx, cy, cx, cy + sy*corner)
             p.setPen(QPen(QColor(180, 250, 255, 55), 1))
             p.drawLine(x+18, panel_y+2, x+panel_w-18, panel_y+2)
             p.setPen(Qt.PenStyle.NoPen)
