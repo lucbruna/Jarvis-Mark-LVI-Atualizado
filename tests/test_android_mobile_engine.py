@@ -74,3 +74,13 @@ def test_mobile_rejects_past_or_invalid_reminder_dates(tmp_path):
     assert "precisa estar no futuro" in past.message
     assert "Data inválida" in invalid.message
     assert "não tem lembretes ativos" in engine.handle("listar lembretes").message
+
+def test_mobile_reminder_accepts_create_and_delete_aliases(tmp_path):
+    engine = MobileEngine(tmp_path)
+    created = engine.handle("criar lembrete 2099-08-15 14:45 consultar agenda")
+    assert "Lembrete 1 salvo" in created.message
+
+    deleted = engine.handle("excluir lembrete 1")
+    assert "cancelado" in deleted.message
+    assert "não tem lembretes ativos" in engine.handle("listar lembretes").message
+
