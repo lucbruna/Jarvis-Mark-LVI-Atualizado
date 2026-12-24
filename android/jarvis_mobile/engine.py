@@ -74,7 +74,7 @@ class MobileEngine:
             return EngineResult(datetime.now().astimezone().strftime("Hoje é %d/%m/%Y."))
 
         reminder_match = re.match(
-            r"^(?:criar lembrete|novo lembrete|lembrete)\\s+(\\d{4}-\\d{2}-\\d{2}\\s+\\d{2}:\\d{2})\\s+(.+)$",
+            r"^(?:criar lembrete|novo lembrete|lembrete)\s+(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})\s+(.+)$",
             text, re.I,
         )
         if reminder_match:
@@ -106,7 +106,7 @@ class MobileEngine:
                 items.append(f"{row['id']}: {due.strftime('%d/%m/%Y %H:%M')} — {row['message']}")
             return EngineResult("Lembretes salvos: " + "; ".join(items))
 
-        dismiss_match = re.match(r"^(?:cancelar|excluir) lembrete\\s+(\\d+)$", normalized)
+        dismiss_match = re.match(r"^(?:cancelar|excluir) lembrete\s+(\d+)$", normalized)
         if dismiss_match:
             reminder_id = int(dismiss_match.group(1))
             with self._connect() as db:
