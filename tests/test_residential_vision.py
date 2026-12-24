@@ -483,3 +483,31 @@ def test_voice_start_watch_failure_preserves_previously_enabled_camera(monkeypat
     assert "Não foi possível iniciar" in result
     assert changes == [("front", True)]  # não desarma câmera preexistente
 
+def test_onvif_discovery_timeout_is_bounded(monkeypatch):
+    import socket
+
+    calls = []
+
+    class FakeSocket:
+        def setsockopt(self, *args):
+            pass
+        def settimeout(self, value):
+            calls.append(value)
+        def sendto(self, *args):
+            pass
+        def recvfrom(self, size):
+            raise socket.timeout()
+        def close(self):
+            pass
+
+    monkeypatch.setattr(rv.socket, "socket", lambda *args: FakeSocket())
+    assert rv.discover_onvif(timeout=999999) == []
+    assert calls == [5.0]
+
+
+def test_camera_timeout_normalization_handles_invalid_values():
+    assert rv._bounded_timeout(float("nan"), default=3.0) == 3.0
+    assert rv._bounded_timeout(float("inf"), default=3.0) == 3.0
+    assert rv._bounded_timeout(-100, minimum=0.25, maximum=60.0) == 0.25
+    assert rv._bounded_timeout(999999, minimum=0.25, maximum=60.0) == 60.0
+
