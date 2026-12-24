@@ -9,12 +9,14 @@ from __future__ import annotations
 from core import confirm
 
 
-MAX_DETAIL = 1500
+MAX_DETAIL = 300
 
 
 def gate(key: str, title: str, detail: str, run, player=None) -> str:
     """Queue an operation behind a mandatory human confirmation."""
-    detail = str(detail or "")[:MAX_DETAIL]
+    detail = str(detail or "")
+    if len(detail) > MAX_DETAIL:
+        return f"Action rejected: confirmation details exceed the {MAX_DETAIL}-character safety limit."
     if not callable(run):
         return "Action rejected: operation is not callable."
     # confirm.request owns the atomic one-pending-action guard. Never use
