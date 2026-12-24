@@ -728,6 +728,25 @@ def test_execution_center_collects_processes_and_tasks_off_the_ui_thread():
     assert "cmdline" not in dialog.lower()
 
 
+def test_execution_center_persists_incidents_and_resolves_only_after_success():
+    source = MODULE.read_text(encoding="utf-8")
+    worker_start = source.index("class _ExecutionSnapshotWorker")
+    worker_end = source.index("class _SystemStatusDialog", worker_start)
+    worker = source[worker_start:worker_end]
+    assert 'record_incident("process_snapshot"' in worker or '"process_snapshot", "unavailable"' in worker
+    assert '"task_ledger", "unreadable"' in worker
+    assert 'resolve_incident("process_snapshot", "unavailable")' in worker
+    assert 'resolve_incident("task_ledger", "unreadable")' in worker
+    assert "summarize_incidents()" in worker
+    dialog_start = source.index("class _SystemStatusDialog")
+    dialog_end = source.index("class _NeuralReactorDialog", dialog_start)
+    dialog = source[dialog_start:dialog_end]
+    assert '("incidents", "ACTIVE INCIDENTS")' in dialog
+    assert "No process is restarted automatically." in dialog
+    # Hardware refresh must not overwrite the process snapshot from the worker.
+    assert 'self._values["processes"].setText(str(len(psutil.pids())))' not in dialog
+
+
 def test_gpu_telemetry_initializes_nvml_once_across_refreshes(monkeypatch):
     import sys
     import threading
