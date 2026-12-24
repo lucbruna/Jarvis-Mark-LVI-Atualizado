@@ -201,3 +201,28 @@ def test_ui_exposes_opt_in_panel():
     assert "class ResidentialVisionOverlay(_HudOverlay)" in ui_src
     assert "Ctrl+Shift+C" in ui_src
     assert "_open_residential_vision" in ui_src
+
+
+def test_ip_preview_invalidates_frames_when_camera_or_visibility_changes():
+    ui_src = (ROOT / "ui.py").read_text(encoding="utf-8", errors="replace")
+    start = ui_src.index("class ResidentialVisionOverlay(_HudOverlay)")
+    end = ui_src.index("\ndef rv_safe(", start)
+    body = ui_src[start:end]
+    assert "self._preview_generation = 0" in body
+    assert "self._preview_generation += 1" in body
+    assert "generation = self._preview_generation" in body
+    assert "generation != self._preview_generation" in body
+    assert "if generation == self._preview_generation and self._preview_on:" in body
+
+
+def test_ip_preview_serializes_ffmpeg_read_and_capture_release():
+    ui_src = (ROOT / "ui.py").read_text(encoding="utf-8", errors="replace")
+    start = ui_src.index("    def _release_cap(self):", ui_src.index("class ResidentialVisionOverlay"))
+    end = ui_src.index("    def _show_preview(", start)
+    body = ui_src[start:end]
+    assert "with self._cap_lock:" in body
+    assert "cap.read()" in body
+    assert "self._cap_lock" in body
+    assert "old.release()" in body
+    assert "cap.release()" in body
+    assert "self._preview_generation += 1" in body
