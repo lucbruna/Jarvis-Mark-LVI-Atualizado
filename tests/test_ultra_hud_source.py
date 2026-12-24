@@ -429,7 +429,12 @@ def test_camera_worker_does_not_overwrite_failure_status_with_standby():
 def test_ultra_home_security_tile_routes_mouse_and_gesture_to_main_camera_panel():
     hud = MODULE.read_text(encoding="utf-8")
     ui = UI.read_text(encoding="utf-8")
-    assert "security_callback=None" in hud
+    tree = ast.parse(hud)
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    ultra_init = next(node for node in classes["UltraHudOverlay"].body if isinstance(node, ast.FunctionDef) and node.name == "__init__")
+    reactor_init = next(node for node in classes["_NeuralReactorDialog"].body if isinstance(node, ast.FunctionDef) and node.name == "__init__")
+    assert "security_callback" in {arg.arg for arg in ultra_init.args.args}
+    assert "security_callback" not in {arg.arg for arg in reactor_init.args.args}
     assert 'elif module == "security":' in hud
     assert "callback = self.security_callback" in hud
     assert "QTimer.singleShot(0, callback)" in hud
