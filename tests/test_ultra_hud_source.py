@@ -624,6 +624,23 @@ def test_glass_modules_float_with_hit_rectangles_following_the_same_offset():
     assert "p.translate(0.0, float_y)" in hud
 
 
+
+def test_reactor_has_four_animated_energy_conduits_linking_glass_modules():
+    hud = MODULE.read_text(encoding="utf-8")
+    assert "QPainterPath" in hud
+    assert "Four animated energy conduits visually connect the central reactor" in hud
+    assert "conduit.cubicTo(source_x, source_y+bend" in hud
+    assert "progress = (self._pulse * 0.19 + link_index * 0.25) % 1.0" in hud
+    assert "node = conduit.pointAtPercent(progress)" in hud
+    assert "p.drawPath(conduit)" in hud
+
+
+def test_energy_conduits_reuse_existing_animation_without_extra_timer():
+    hud = MODULE.read_text(encoding="utf-8")
+    assert "self._pulse * 0.19" in hud
+    assert "QTimer(" not in hud[hud.index("# Four animated energy conduits"):hud.index("self._tile_rects = []", hud.index("# Four animated energy conduits"))]
+
+
 def test_glass_modules_have_animated_clipped_specular_reflections():
     hud = MODULE.read_text(encoding="utf-8")
     assert "A narrow diagonal specular reflection travels across each glass" in hud
