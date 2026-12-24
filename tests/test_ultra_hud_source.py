@@ -313,6 +313,12 @@ def test_ultra_reactor_tracks_real_assistant_pcm_voice_activity():
     assert 'self.ui.set_ultra_voice_state("SPEAKING", self._out_level)' in main
     assert 'self.ui.set_ultra_voice_state("SPEAKING", lvl)' in main
     assert 'self.ui.set_ultra_voice_state("LISTENING", 0.0)' in main
+    assert "self.ui.push_ultra_visemes(frames, hop, at)" in main
+    assert "_ultra_viseme_sig = pyqtSignal(object, float, float)" in ui
+    assert "overlay.set_viseme_schedule(frames, hop, at)" in ui
+    assert "def set_viseme_schedule(self, frames, hop: float, at: float):" in hud
+    assert "index = int((time.time() - start) / hop)" in hud
+    assert "voice_level, mouth_open, mouth_width = self._viseme_shape" in hud
 
 
 def test_ultra_command_transmission_reports_missing_or_failed_bridge():
