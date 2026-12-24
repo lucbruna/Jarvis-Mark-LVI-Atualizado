@@ -43,6 +43,15 @@ class MobileEngine:
                     created_at TEXT NOT NULL
                 )"""
             )
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS reminders (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    message TEXT NOT NULL,
+                    due_at TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    dismissed INTEGER NOT NULL DEFAULT 0
+                )"""
+            )
 
     def handle(self, command: str) -> EngineResult:
         text = " ".join(command.strip().split())
@@ -54,7 +63,7 @@ class MobileEngine:
         if normalized in {"ajuda", "help", "o que você faz", "o que voce faz"}:
             return EngineResult(
                 "No modo independente posso informar data e hora, salvar e listar tarefas, "
-                "concluir tarefas e guardar ou consultar anotações neste celular. "
+                "concluir tarefas, guardar anotações e cadastrar ou cancelar lembretes neste celular. "
                 "Comandos do Windows exigem o PC ligado."
             )
 
@@ -63,6 +72,51 @@ class MobileEngine:
 
         if "que dia" in normalized or "qual a data" in normalized or normalized == "data":
             return EngineResult(datetime.now().astimezone().strftime("Hoje é %d/%m/%Y."))
+
+        reminder_match = re.match(
+            r"^(?:criar lembrete|novo lembrete|lembrete)\\s+(\\d{4}-\\d{2}-\\d{2}\\s+\\d{2}:\\d{2})\\s+(.+)$",
+            text, re.I,
+        )
+        if reminder_match:
+            try:
+                due = datetime.strptime(reminder_match.group(1), "%Y-%m-%d %H:%M").astimezone()
+            except ValueError:
+                return EngineResult("Data inválida. Use AAAA-MM-DD HH:MM, por exemplo: lembrete 2027-01-05 09:30 pagar conta.")
+            if due <= datetime.now().astimezone():
+                return EngineResult("O horário do lembrete precisa estar no futuro.")
+            message = reminder_match.group(2).strip()
+            with self._connect() as db:
+                cursor = db.execute(
+                    "INSERT INTO reminders(message, due_at, created_at) VALUES (?, ?, ?)",
+                    (message, due.isoformat(timespec="minutes"), datetime.now().astimezone().isoformat(timespec="seconds")),
+                )
+                reminder_id = cursor.lastrowid
+            return EngineResult(f"Lembrete {reminder_id} salvo para {due.strftime('%d/%m/%Y às %H:%M')}: {message}. Ele ainda não gera notificação automática.")
+
+        if normalized in {"listar lembretes", "meus lembretes", "mostrar lembretes"}:
+            with self._connect() as db:
+                rows = db.execute(
+                    "SELECT id, message, due_at FROM reminders WHERE dismissed = 0 ORDER BY due_at LIMIT 30"
+                ).fetchall()
+            if not rows:
+                return EngineResult("Você não tem lembretes ativos.")
+            items = []
+            for row in rows:
+                due = datetime.fromisoformat(row["due_at"]).astimezone()
+                items.append(f"{row['id']}: {due.strftime('%d/%m/%Y %H:%M')} — {row['message']}")
+            return EngineResult("Lembretes salvos: " + "; ".join(items))
+
+        dismiss_match = re.match(r"^(?:cancelar|excluir) lembrete\\s+(\\d+)$", normalized)
+        if dismiss_match:
+            reminder_id = int(dismiss_match.group(1))
+            with self._connect() as db:
+                cursor = db.execute(
+                    "UPDATE reminders SET dismissed = 1 WHERE id = ? AND dismissed = 0",
+                    (reminder_id,),
+                )
+            if cursor.rowcount:
+                return EngineResult(f"Lembrete {reminder_id} cancelado.")
+            return EngineResult(f"Não encontrei o lembrete ativo {reminder_id}.")
 
         note_match = re.match(
             r"^(?:lembre que|guarde que|memorize|anote na memória|salve na memória)\s+(.+)$",
@@ -151,6 +205,6 @@ class MobileEngine:
 
         return EngineResult(
             "Esse comando ainda não está disponível no núcleo local. "
-            "Posso ajudar com data, hora, tarefas e memória offline. "
+            "Posso ajudar com data, hora, tarefas, memória e cadastro de lembretes offline. "
             "A inteligência online será integrada numa próxima etapa."
         )
