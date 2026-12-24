@@ -120,7 +120,7 @@ def remove_task(task_id: str) -> bool:
 
 
 def update_task(task_id: str, status: str, scheduler: str | None = None) -> bool:
-    if status not in {"pending", "scheduled", "failed", "cancelled"}:
+    if status not in {"pending", "scheduled", "failed", "cancelled", "missing"}:
         raise ValueError("Unsupported task status.")
     wanted = str(task_id or "").strip()
     with _lock:
