@@ -1051,8 +1051,12 @@ class JarvisLive:
             self._out_level = 0.0
         if value:
             self.ui.set_state("SPEAKING")
+            self.ui.set_ultra_voice_state("SPEAKING", self._out_level)
         elif not self.ui.muted:
             self.ui.set_state("LISTENING")
+            self.ui.set_ultra_voice_state("LISTENING", 0.0)
+        else:
+            self.ui.set_ultra_voice_state("IDLE", 0.0)
 
     def set_push_to_talk(self, enabled: bool) -> str:
         """Turn hold-to-talk on or off. Returns the scope actually achieved."""
@@ -2060,12 +2064,14 @@ class JarvisLive:
                         # Barge-in needs to know what we are playing, not just
                         # how loud: the guard subtracts this from the microphone.
                         self._out_level = max(f[0] for f in frames)
+                        self.ui.set_ultra_voice_state("SPEAKING", self._out_level)
                         self._echo.note_output(pcm, RECEIVE_SAMPLE_RATE,
                                                self._out_level)
                     else:
                         lvl = _pcm_level(pcm)
                         self.ui.set_audio_level(lvl)
                         self._out_level = lvl
+                        self.ui.set_ultra_voice_state("SPEAKING", lvl)
                         self._echo.note_output(pcm, RECEIVE_SAMPLE_RATE, lvl)
                 except Exception:
                     pass
