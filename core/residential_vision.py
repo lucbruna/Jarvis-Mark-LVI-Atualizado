@@ -1399,21 +1399,29 @@ class ResidentialMonitor:
                             if entry is not None:
                                 self._release_entry(entry)
                             entry = {"cap": None, "url": url, "next_try": 0.0,
-                                     "failures": 0}
+                                     "failures": 0, "last_error": "",
+                                     "last_attempt_at": 0.0, "last_success_at": 0.0}
                             self._captures[cid] = entry
                     if now < entry["next_try"]:
                         with self._captures_lock:
                             self._status[cid] = {
                                 "name": cam.get("name", ""), "state": "offline",
                                 "retry_in": round(entry["next_try"] - now, 1),
+                                "retry_count": entry["failures"],
+                                "last_error": entry.get("last_error", ""),
+                                "last_attempt_at": entry.get("last_attempt_at", 0.0),
+                                "last_success_at": entry.get("last_success_at", 0.0),
                             }
                         continue
                     ok, frame = False, None
+                    failure_stage = "open"
+                    entry["last_attempt_at"] = time.time()
                     try:
                         if entry["cap"] is None or not entry["cap"].isOpened():
                             entry["cap"] = _open_capture(
                                 url, 4000, 4000, cam.get("allowed_subnets"))
                         if entry["cap"] is not None and entry["cap"].isOpened():
+                            failure_stage = "read"
                             ok, frame = entry["cap"].read()
                     except Exception:
                         ok, frame = False, None
@@ -1422,6 +1430,11 @@ class ResidentialMonitor:
                         with self._captures_lock:
                             self._latest_frames.pop(cid, None)
                         entry["failures"] += 1
+                        entry["last_error"] = (
+                            "Não foi possível abrir o fluxo RTSP."
+                            if failure_stage == "open"
+                            else "Fluxo aberto, mas sem imagem válida."
+                        )
                         backoff = min(300.0,
                                       5.0 * (2 ** min(entry["failures"] - 1, 6)))
                         entry["next_try"] = now + backoff
@@ -1429,6 +1442,10 @@ class ResidentialMonitor:
                             self._status[cid] = {
                                 "name": cam.get("name", ""), "state": "offline",
                                 "retry_in": round(backoff, 1),
+                                "retry_count": entry["failures"],
+                                "last_error": entry["last_error"],
+                                "last_attempt_at": entry["last_attempt_at"],
+                                "last_success_at": entry.get("last_success_at", 0.0),
                             }
                         if cid in self._online:
                             self._online.discard(cid)
@@ -1437,6 +1454,8 @@ class ResidentialMonitor:
                                         "kind": "connection_lost", "detail": ""})
                         continue
                     entry["failures"] = 0
+                    entry["last_error"] = ""
+                    entry["last_success_at"] = time.time()
                     try:
                         import cv2
                         preview = frame
@@ -1453,7 +1472,10 @@ class ResidentialMonitor:
                     with self._captures_lock:
                         self._status[cid] = {
                             "name": cam.get("name", ""), "state": "online",
-                            "retry_in": 0.0,
+                            "retry_in": 0.0, "retry_count": 0,
+                            "last_error": "",
+                            "last_attempt_at": entry.get("last_attempt_at", 0.0),
+                            "last_success_at": entry["last_success_at"],
                         }
                         if preview is not None:
                             self._latest_frames[cid] = preview
