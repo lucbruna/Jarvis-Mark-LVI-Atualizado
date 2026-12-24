@@ -1415,6 +1415,7 @@ class JarvisLive:
         loop   = asyncio.get_event_loop()
         result = "Done."
         _tool_exc = None
+        _permission_tool_name = name
 
         try:
             if name == "recall_memory":
@@ -1507,6 +1508,24 @@ class JarvisLive:
                     _os._exit(0)
                 asyncio.create_task(_do_shutdown())
 
+            elif name == "voice_commands" and args.get("action") == "execute":
+                # A saved phrase is resolved locally, then dispatched ONLY through
+                # the already-discovered action/plugin registries. The mapped tool's
+                # real result (including failure) is returned to the model.
+                from core.voice_dispatch import execute_custom_voice_command
+                phrase = str(args.get("phrase", ""))
+                target_args = args.get("arguments", {})
+                target_name, r = await loop.run_in_executor(
+                    None,
+                    lambda: execute_custom_voice_command(
+                        phrase, target_args, self._action_registry,
+                        self._plugin_registry, player=self.ui, speak=self.speak,
+                        session_memory=None,
+                    ),
+                )
+                _permission_tool_name = target_name or name
+                result = r or "No result returned by the mapped tool."
+
             elif self._action_registry.has(name):
                 # file_processor: fall back to the currently-uploaded file when none is given
                 if name == "file_processor" and not args.get("file_path") and self.ui.current_file:
@@ -1551,15 +1570,15 @@ class JarvisLive:
         # A refusal is reported here rather than at each of the twenty-odd
         # places that can produce one, so a new action cannot forget to do it.
         # Cheap on success: one substring scan of a short string.
-        permission_gate.note(name, result, exc=_tool_exc)
+        permission_gate.note(_permission_tool_name, result, exc=_tool_exc)
         # A tool that declared itself NON_BLOCKING also says when its answer may
         # re-enter the conversation. Without this the model finishes whatever it
         # was saying and then reads the result out on top of it — which, for
         # something like a phone call already ringing, is exactly the noise the
         # non-blocking call was meant to avoid. Tools that declared nothing get
         # the API default and behave as they always have.
-        _sched = (self._action_registry.scheduling(name)
-                  or self._plugin_registry.scheduling(name))
+        _sched = (self._action_registry.scheduling(_permission_tool_name)
+                  or self._plugin_registry.scheduling(_permission_tool_name))
         _extra = {"scheduling": _sched} if _sched else {}
         return types.FunctionResponse(
             id=fc.id, name=name,
