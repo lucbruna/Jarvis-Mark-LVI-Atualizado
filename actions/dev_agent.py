@@ -286,6 +286,8 @@ def _open_vscode(project_dir: Path) -> bool:
     candidates = [
         shutil.which("code.exe"),
         shutil.which("Code.exe"),
+        shutil.which("code"),
+        shutil.which("code-insiders"),
         str(Path(os.environ.get("LOCALAPPDATA", "")) /
             "Programs" / "Microsoft VS Code" / "Code.exe"),
         r"C:\Program Files\Microsoft VS Code\Code.exe",
@@ -299,7 +301,11 @@ def _open_vscode(project_dir: Path) -> bool:
         if not executable or executable in seen:
             continue
         seen.add(executable)
-        if Path(executable).suffix.lower() != ".exe" or not Path(executable).is_file():
+        if not Path(executable).is_file():
+            continue
+        if os.name == "nt" and Path(executable).suffix.lower() != ".exe":
+            continue
+        if os.name != "nt" and not os.access(executable, os.X_OK):
             continue
         try:
             subprocess.Popen(
