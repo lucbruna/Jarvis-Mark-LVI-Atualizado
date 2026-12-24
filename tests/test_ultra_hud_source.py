@@ -688,3 +688,11 @@ def test_avatar_iris_catchlights_follow_gaze_with_subtle_secondary_reflection():
     assert "catch_y = gy - rad * (0.34 - self._gaze[1] * 0.025)" in avatar
     assert "QColor(190, 245, 255), 72 * face * vis" in avatar
     assert "max(0.5, rad * 0.065)" in avatar
+
+
+def test_avatar_brow_highlight_tracks_expression_without_new_animation_channel():
+    avatar = (ROOT / "core" / "avatar.py").read_text(encoding="utf-8")
+    assert "brow_energy = min(1.0, abs(self._brow) * 0.55 + abs(self._brow_bias) * 0.65)" in avatar
+    assert "QPen(_c(accent, (24 + 54 * brow_energy) * face)" in avatar
+    assert "p.drawPolyline(brow_line)" in avatar
+    assert "self._brow += (max(-0.4, min(1.2, brow_t)) - self._brow) * 0.20" in avatar
