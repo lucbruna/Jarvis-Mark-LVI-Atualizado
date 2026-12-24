@@ -291,7 +291,7 @@ def _schedule_linux(target_dt: datetime, task_name: str,
 def _cancel_windows(task_id: str) -> tuple[bool, str]:
     """Delete only a JARVIS-owned task with a validated generated identifier."""
     import re
-    if not re.fullmatch(r"\\d{8}_\\d{4}_[a-f0-9]{12}", task_id):
+    if not re.fullmatch(r"\d{8}_\d{4}_[a-f0-9]{12}", task_id):
         return False, "ID de lembrete inválido."
     task_name = f"JARVISReminder_{task_id}"
     result = subprocess.run(
