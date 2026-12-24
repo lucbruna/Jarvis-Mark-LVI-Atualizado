@@ -483,11 +483,13 @@ class UltraHudOverlay(QWidget):
     """Immersive full-screen command centre; gestures are local UI controls."""
 
     def __init__(self, command_callback=None, parent=None, security_callback=None,
-                 security_status_callback=None):
+                 security_status_callback=None, security_frame_callback=None):
         super().__init__(parent)
         self.command_callback = command_callback
         self.security_callback = security_callback
         self.security_status_callback = security_status_callback
+        self.security_frame_callback = security_frame_callback
+        self._security_camera_image = None
         self._security_status = "STATUS NÃO CONSULTADO"
         self._security_watch_active = False
         self.setWindowTitle("JARVIS ULTRA · CINEMATIC COMMAND CENTER")
@@ -601,6 +603,10 @@ class UltraHudOverlay(QWidget):
             online = max(0, min(total, int(snapshot.get("online", 0))))
             watching = bool(snapshot.get("watching", False))
             self._security_watch_active = watching
+            # Read a detached frame from the existing monitor cache; no camera I/O.
+            if callable(self.security_frame_callback):
+                image = self.security_frame_callback()
+                self._security_camera_image = image if image is not None and not image.isNull() else None
             if total:
                 state = "VIGILÂNCIA ATIVA" if watching else "EM ESPERA"
                 self._security_status = f"{online:02d}/{total:02d} ONLINE · {state}"
@@ -1208,17 +1214,20 @@ class UltraHudOverlay(QWidget):
             p.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 205))
             p.drawRoundedRect(x+20, rail_y, rail_w, 2, 1, 1)
 
-        # Visible camera inset only after explicit user activation.
-        if self._camera_image is not None:
-            target = self._camera_image.scaled(170, 112, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            ix, iy = w-198, 70
-            p.setPen(QPen(QColor(78, 224, 250, 170), 1))
-            p.setBrush(QColor(2, 15, 29, 225))
-            p.drawRoundedRect(ix-5, iy-5, target.width()+10, target.height()+28, 10, 10)
+        # Prefer the residential IP-camera frame from the existing monitor.
+        # The gesture webcam remains a clearly separate fallback source.
+        feed = self._security_camera_image or self._camera_image
+        if feed is not None and not feed.isNull():
+            target = feed.scaled(210, 140, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            ix, iy = w-238, 70
+            p.setPen(QPen(QColor(78, 224, 250, 190), 1))
+            p.setBrush(QColor(2, 15, 29, 235))
+            p.drawRoundedRect(ix-5, iy-5, target.width()+10, target.height()+30, 10, 10)
             p.drawImage(ix, iy, target)
             p.setPen(QColor("#8befff"))
             p.setFont(QFont("Consolas", 7, QFont.Weight.Bold))
-            p.drawText(ix, iy+target.height()+17, "LOCAL VISION FEED")
+            label = "HOME SECURITY · LIVE" if self._security_camera_image is not None else "GESTURE CAMERA · LOCAL"
+            p.drawText(ix, iy+target.height()+18, label)
 
         # Hand cursor with a soft halo and crosshair.
         if self._worker is not None and not self._paused:
