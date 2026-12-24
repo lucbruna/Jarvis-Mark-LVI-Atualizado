@@ -24,7 +24,7 @@ class FakeSubprocess:
 
 def test_ufw_inactive_is_not_mistaken_for_active():
     fake = FakeSubprocess([
-        subprocess.CompletedProcess(["ufw", "status"], 0, "Status: inactive\\n", ""),
+        subprocess.CompletedProcess(["ufw", "status"], 0, "Status: inactive\n", ""),
         subprocess.CompletedProcess(["firewall-cmd", "--state"], 1, "", ""),
         subprocess.CompletedProcess(["iptables", "-L"], 1, "", ""),
     ])
@@ -36,7 +36,7 @@ def test_ufw_inactive_is_not_mistaken_for_active():
 
 def test_ufw_active_opens_the_requested_port():
     fake = FakeSubprocess([
-        subprocess.CompletedProcess(["ufw", "status"], 0, "Status: active\\n", ""),
+        subprocess.CompletedProcess(["ufw", "status"], 0, "Status: active\n", ""),
     ])
     privileged_calls = []
     _ensure_linux_port_access(8001, fake, lambda args: privileged_calls.append(args) or True)
