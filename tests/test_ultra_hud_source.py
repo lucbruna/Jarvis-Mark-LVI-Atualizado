@@ -542,3 +542,17 @@ def test_focused_ultra_module_gets_clipped_scan_beam_and_corner_brackets():
     assert "p.fillRect(int(sweep_x-15), panel_y+3, 30, panel_h-6, beam)" in paint_body
     assert "p.drawLine(cx, cy, cx + sx*corner, cy)" in paint_body
     assert "p.drawLine(cx, cy, cx, cy + sy*corner)" in paint_body
+
+
+
+def test_holographic_avatar_palette_tracks_real_assistant_activity_modes():
+    source = MODULE.read_text(encoding="utf-8")
+    paint_start = source.index("    def _paint_canvas(self, event):")
+    paint_body = source[paint_start:]
+    for mode in ("VOICE", "LISTEN", "TRANSMIT", "ATTENTION", "VISION", "GESTURE", "IDLE"):
+        assert '"' + mode + '": (QColor(' in paint_body
+    assert "activity_primary, activity_accent = activity_palette.get(" in paint_body
+    assert "energy_strength = max(0.12, min(1.0, self._activity_level))" in paint_body
+    assert "self._avatar.paint(" in paint_body
+    assert "activity_primary, activity_accent, QColor(4, 15, 30)" in paint_body
+    assert "aura_radius = radius * (0.88 + 0.045 * energy_strength" in paint_body
