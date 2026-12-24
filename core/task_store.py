@@ -80,7 +80,7 @@ def create_task(task_id: str, due_at: str, message: str, scheduler: str) -> tupl
         "due_at": str(due_at),
         "message": str(message)[:200],
         "scheduler": str(scheduler)[:40],
-        "status": "scheduled",
+        "status": "pending",
         "created_at": now,
         "updated_at": now,
     }
@@ -105,3 +105,20 @@ def remove_task(task_id: str) -> bool:
         data["tasks"] = kept
         _write(data)
     return True
+
+
+def update_task(task_id: str, status: str, scheduler: str | None = None) -> bool:
+    if status not in {"pending", "scheduled", "failed"}:
+        raise ValueError("Unsupported task status.")
+    wanted = str(task_id or "").strip()
+    with _lock:
+        data = _read()
+        for task in data["tasks"]:
+            if task.get("task_id") == wanted:
+                task["status"] = status
+                task["updated_at"] = datetime.now().isoformat(timespec="seconds")
+                if scheduler:
+                    task["scheduler"] = str(scheduler)[:40]
+                _write(data)
+                return True
+    return False
