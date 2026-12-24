@@ -2890,6 +2890,7 @@ class ResidentialVisionOverlay(_HudOverlay):
 
         row2 = QHBoxLayout()
         row2.addWidget(_btn("DESCOBRIR ONVIF", self._discover))
+        row2.addWidget(_btn("OBTER RTSP ONVIF", self._resolve_onvif))
         self._cam_watch_btn = _btn("MONITORAR CÂMERA", self._toggle_camera_watch)
         row2.addWidget(self._cam_watch_btn)
         left.addLayout(row2)
@@ -3121,6 +3122,22 @@ class ResidentialVisionOverlay(_HudOverlay):
                 "O teste usará RTSP padrão (porta 554, caminho /stream); "
                 "ajuste porta/caminho conforme o modelo se necessário."
             )
+        self._run_bg(_work)
+
+    def _resolve_onvif(self):
+        host = self._host.text().strip()
+        username = self._user.text().strip()
+        password = self._pwd.text()
+        if not host:
+            self._set_status("Informe ou descubra o IP da câmera primeiro.")
+            return
+        def _work():
+            result = self._rv.get_onvif_stream_uri(
+                host=host, username=username, password=password, timeout=4.0)
+            if not result.get("ok"):
+                return "ONVIF Media: " + rv_safe(result.get("error") or "não foi possível obter RTSP.")
+            self._fill_host.emit(result["url"])
+            return "URI RTSP obtido via ONVIF Media. Revise e clique ADICIONAR para salvar."
         self._run_bg(_work)
 
     def _toggle_watch(self):
