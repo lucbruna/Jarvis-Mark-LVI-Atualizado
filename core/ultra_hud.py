@@ -71,7 +71,7 @@ _enable_ultra_crash_diagnostics()
 from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPen, QRadialGradient, QLinearGradient, QPainterPath, QDesktopServices
 from PyQt6.QtCore import QUrl
-from PyQt6.QtWidgets import (QWidget, QLineEdit, QPushButton, QLabel, QHBoxLayout, QVBoxLayout, QDialog, QGridLayout, QProgressBar)
+from PyQt6.QtWidgets import (QWidget, QLineEdit, QPushButton, QLabel, QHBoxLayout, QVBoxLayout, QDialog, QGridLayout, QProgressBar, QMessageBox)
 
 try:
     from core.avatar import HoloAvatar
@@ -286,7 +286,7 @@ class _SystemStatusDialog(QDialog):
             ("cpu", "CPU"), ("memory", "RAM"), ("gpu", "GPU"),
             ("disk", "SYSTEM DISK"), ("network", "NETWORK"),
             ("temperature", "TEMPERATURE"), ("processes", "PROCESSES"),
-            ("uptime", "UPTIME"),
+            ("tasks", "SCHEDULED TASKS"), ("uptime", "UPTIME"),
         )):
             label = QLabel(title)
             value = QLabel("Collecting…")
@@ -298,12 +298,31 @@ class _SystemStatusDialog(QDialog):
         self._note.setWordWrap(True)
         self._note.setStyleSheet("color:#568b9d;padding:8px;")
         layout.addWidget(self._note)
+        self._tasks_button = QPushButton("OPEN TASK HISTORY")
+        self._tasks_button.setStyleSheet(
+            "QPushButton{color:#aaf5ff;background:#08283a;border:1px solid #19728c;"
+            "padding:9px;font:bold 10px Consolas;} QPushButton:hover{background:#10435a;}"
+        )
+        self._tasks_button.clicked.connect(self._show_task_history)
+        layout.addWidget(self._tasks_button)
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.refresh_metrics)
         self._timer.start(1500)
         self.refresh_metrics()
 
     def refresh_metrics(self):
+        # Task telemetry is independent of psutil and remains available even
+        # when hardware monitoring is unavailable.
+        try:
+            from core import task_store
+            summary = task_store.summarize_tasks()
+            self._values["tasks"].setText(
+                f'{summary["total"]} total · {summary["scheduled"]} scheduled · '
+                f'{summary["pending"]} pending · {summary["due_unverified"]} unverified · '
+                f'{summary["failed"]} failed'
+            )
+        except Exception as exc:
+            self._values["tasks"].setText(f"Ledger unavailable · {type(exc).__name__}")
         if psutil is None:
             self._values["cpu"].setText("psutil unavailable")
             self._values["memory"].setText("psutil unavailable")
@@ -334,6 +353,28 @@ class _SystemStatusDialog(QDialog):
             self._values["temperature"].setText(self._temperature_status())
         except Exception as exc:
             self._note.setText(f"Telemetry error: {type(exc).__name__}: {exc}")
+
+    def _show_task_history(self):
+        try:
+            from core import task_store
+            tasks = task_store.list_tasks(limit=50)
+        except Exception as exc:
+            QMessageBox.warning(
+                self, "JARVIS TASK HISTORY",
+                f"Não foi possível ler o histórico local: {type(exc).__name__}.",
+            )
+            return
+        if not tasks:
+            body = "Nenhuma tarefa registrada no histórico local do JARVIS."
+        else:
+            lines = ["HISTÓRICO LOCAL · até 50 tarefas mais próximas"]
+            for item in tasks:
+                due = str(item.get("due_at") or "horário desconhecido")
+                status = str(item.get("status") or "unknown").upper()
+                message = str(item.get("message") or "")[:100]
+                lines.append(f"• {due}  |  {status}\n  {message}")
+            body = "\n\n".join(lines)
+        QMessageBox.information(self, "JARVIS TASK HISTORY", body)
 
     @classmethod
     def _gpu_status(cls):
