@@ -511,3 +511,24 @@ def test_camera_timeout_normalization_handles_invalid_values():
     assert rv._bounded_timeout(-100, minimum=0.25, maximum=60.0) == 0.25
     assert rv._bounded_timeout(999999, minimum=0.25, maximum=60.0) == 60.0
 
+def test_onvif_camera_uses_rtsp_video_url_not_management_endpoint():
+    cam = rv.add_camera(
+        name="Câmera ONVIF", kind="onvif", host="192.168.1.77",
+        port=554, path="/stream",
+    )
+    full = rv.load_cameras(include_secrets=True)[0]
+    url = rv.camera_url(full)
+    assert url == "rtsp://192.168.1.77:554/stream"
+    assert "/onvif/device_service" not in url
+
+
+def test_onvif_discovery_ui_fills_host_not_soap_management_url():
+    ui_src = (ROOT / "ui.py").read_text(encoding="utf-8", errors="replace")
+    start = ui_src.index("    def _on_fill_host(self, host: str):")
+    end = ui_src.index("    def _toggle_watch(self):", start)
+    body = ui_src[start:end]
+    assert 'self._fill_host.emit(found[0]["host"])' in body
+    assert 'self._fill_host.emit(found[0]["onvif_url"])' not in body
+    assert "não é o URI RTSP de vídeo" in body
+    assert "O teste usará RTSP padrão" in body
+
