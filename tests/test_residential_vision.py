@@ -300,3 +300,34 @@ def test_camera_ui_and_plugin_rollback_enabled_state_when_start_fails():
     assert 'rv.set_monitoring(cam["id"], False)' in ui_src
     assert "if not monitor.start():" in plugin_src
     assert "rv.set_monitoring(target, False)" in plugin_src
+
+
+
+def test_monitor_start_returns_false_when_previous_thread_ignores_stop(monkeypatch):
+    created = []
+
+    class StuckThread:
+        def __init__(self, *args, **kwargs):
+            created.append(self)
+            self.alive = False
+
+        def is_alive(self):
+            return self.alive
+
+        def join(self, timeout=None):
+            # Simula backend de câmera que continua bloqueado mesmo após stop.
+            return None
+
+        def start(self):
+            self.alive = True
+
+    monitor = rv.ResidentialMonitor()
+    previous = StuckThread()
+    previous.alive = True
+    monitor._thread = previous
+    monitor._stop.set()
+    monkeypatch.setattr(rv.threading, "Thread", StuckThread)
+
+    assert monitor.start() is False
+    assert previous.is_alive()
+    assert created == [previous]  # não cria uma segunda thread concorrente
