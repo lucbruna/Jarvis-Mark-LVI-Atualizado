@@ -479,7 +479,7 @@ TOOL = {
     "parameters": {
         "type": "OBJECT",
         "properties": {
-            "action": {"type": "STRING", "description": "set (default), list or cancel"},
+            "action": {"type": "STRING", "description": "set (default), list, cancel or reconcile"},
             "task_id": {"type": "STRING", "description": "Exact task ID returned by action=list, required for cancel"},
             "date": {
                 "type": "STRING",
