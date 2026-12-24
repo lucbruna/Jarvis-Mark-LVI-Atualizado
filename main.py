@@ -1039,6 +1039,29 @@ class JarvisLive:
         """True while the speakers may still be finishing our last sentence."""
         return time.monotonic() < self._tail_until
 
+    def _publish_dashboard_state(self, state: str) -> None:
+        """Publish a real runtime state without crossing asyncio thread boundaries."""
+        dashboard = self._dashboard
+        loop = self._loop
+        if dashboard is None or loop is None or loop.is_closed():
+            return
+        payload = {
+            "type": "voice_state",
+            "state": str(state).upper(),
+            "ts": datetime.now().isoformat(),
+        }
+        try:
+            try:
+                running = asyncio.get_running_loop()
+            except RuntimeError:
+                running = None
+            if running is loop:
+                loop.create_task(dashboard.broadcast(payload))
+            else:
+                asyncio.run_coroutine_threadsafe(dashboard.broadcast(payload), loop)
+        except Exception as exc:
+            print(f"[Dashboard] state publish skipped: {exc}")
+
     def set_speaking(self, value: bool):
         with self._speaking_lock:
             self._is_speaking = value
@@ -1063,6 +1086,9 @@ class JarvisLive:
             self.ui.set_ultra_voice_state("LISTENING", 0.0)
         else:
             self.ui.set_ultra_voice_state("IDLE", 0.0)
+        self._publish_dashboard_state(
+            "SPEAKING" if value else ("LISTENING" if not self.ui.muted else "IDLE")
+        )
 
     def set_push_to_talk(self, enabled: bool) -> str:
         """Turn hold-to-talk on or off. Returns the scope actually achieved."""
@@ -1410,6 +1436,7 @@ class JarvisLive:
 
         print(f"[JARVIS] 🔧 {name}  {self._tool_log_safe(args)}")
         self.ui.set_state("THINKING")
+        self._publish_dashboard_state("THINKING")
 
 
         if name == "save_memory":
