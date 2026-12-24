@@ -137,8 +137,10 @@ def update_task(task_id: str, status: str, scheduler: str | None = None) -> bool
 
 
 def summarize_tasks() -> dict:
-    """Return a truthful status summary for the ULTRA execution dashboard."""
-    tasks = list_tasks(limit=200)
+    """Return a truthful status summary for all tasks in the ULTRA dashboard."""
+    with _lock:
+        tasks = [dict(item) for item in _read()["tasks"]]
+    now = datetime.now()
     summary = {
         "total": len(tasks),
         "pending": 0,
@@ -151,6 +153,12 @@ def summarize_tasks() -> dict:
     }
     for item in tasks:
         status = str(item.get("status") or "unknown")
+        if status == "scheduled":
+            try:
+                if datetime.fromisoformat(str(item.get("due_at", ""))) <= now:
+                    status = "due_unverified"
+            except (TypeError, ValueError):
+                pass
         if status in summary and status != "total":
             summary[status] += 1
         if status in {"pending", "scheduled"}:
