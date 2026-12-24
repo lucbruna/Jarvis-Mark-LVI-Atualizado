@@ -9,6 +9,7 @@ Este aplicativo é uma implementação separada do desktop PyQt6. O Android mant
 - Reconhecimento de fala do Android em português (serviço de reconhecimento do dispositivo).
 - Síntese de voz Android em português quando disponível.
 - Nenhum comando de terminal arbitrário é executado pelo app.
+- Agendamento nativo em `AlarmManager`, notificação local e restauração após reinicialização por `BOOT_COMPLETED` (implementação adicionada; ainda depende de build e teste físico).
 
 ## Construção
 
@@ -23,4 +24,4 @@ O artefato esperado será criado em `android/bin/`. A compilação e a execuçã
 
 ## Limites desta etapa
 
-O modo local cobre tarefas simples e persistentes. A integração com LLM online, sincronização segura com o desktop, notificações agendadas em segundo plano, permissões avançadas e automações nativas adicionais serão etapas próprias. O app não controla Windows quando o PC está desligado.
+O modo local cobre tarefas, notas e lembretes persistidos. O APK ainda precisa ser compilado e testado em aparelho real para confirmar permissões, notificações em segundo plano, comportamento após reinicialização e restrições específicas do fabricante. A integração com LLM online, sincronização segura com o desktop e automações nativas adicionais continuam como etapas próprias. O app não controla Windows quando o PC está desligado.
