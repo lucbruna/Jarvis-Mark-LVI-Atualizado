@@ -20,7 +20,7 @@ def run(parameters, player=None, session_memory=None):
         # Windows may resolve CLI launchers to batch files. Python can route
         # those through cmd.exe even with shell=False, so reject shell syntax.
         if os.name == "nt" and executable.lower().endswith((".cmd", ".bat")):
-            if any(char in cmd for char in "&|<>^%!\\r\\n"):
+            if any(char in cmd for char in "&|<>^%!\r\n"):
                 return "Command rejected: shell metacharacters are not allowed."
 
         def _execute():
