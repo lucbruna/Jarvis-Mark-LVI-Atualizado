@@ -268,3 +268,12 @@ def test_monitor_start_stop_are_serialized_and_never_restart_live_thread():
     assert "if th and th.is_alive():" in start_body
     assert "with self._lifecycle_lock:" in stop_body
     assert "th.join(timeout=8.0)" in stop_body
+
+
+def test_monitor_status_writes_use_same_lock_as_status_snapshot():
+    source = (ROOT / "core" / "residential_vision.py").read_text(
+        encoding="utf-8", errors="replace")
+    loop = source[source.index("    def _loop(self) -> None:"):]
+    assert loop.count("with self._captures_lock:") >= 5
+    assert "with self._captures_lock:\n                            self._status[cid]" in loop
+    assert "with self._captures_lock:\n                        self._status[cid]" in loop
