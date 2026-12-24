@@ -1270,6 +1270,20 @@ class JarvisLive:
         if mem_str:
             parts.append(mem_str)
         parts.append(sys_prompt)
+        # Teach the live speech model how to invoke user-created shortcuts.
+        # The actual dispatcher still validates the saved mapping against the
+        # active registries; this instruction does not grant shell execution.
+        if self._plugin_registry.has("voice_commands"):
+            parts.append(
+                "[CUSTOM VOICE SHORTCUTS] When the user clearly asks to perform "
+                "a phrase that may be a saved custom voice shortcut, call the "
+                "voice_commands tool with action='execute', the spoken phrase, "
+                "and arguments_json as a JSON object string. Use '{}' when the "
+                "target action needs no arguments. If the phrase is ambiguous, "
+                "ask the user instead of guessing. Never translate a shortcut "
+                "into a shell command or invent an unregistered tool name. "
+                "Report the real result returned by the tool."
+            )
 
         cfg = dict(
             response_modalities=["AUDIO"],
