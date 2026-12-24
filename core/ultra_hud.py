@@ -484,13 +484,16 @@ class UltraHudOverlay(QWidget):
 
     def __init__(self, command_callback=None, parent=None, security_callback=None,
                  security_status_callback=None, security_frame_callback=None,
-                 security_thumbnails_callback=None):
+                 security_thumbnails_callback=None, security_events_callback=None):
         super().__init__(parent)
         self.command_callback = command_callback
         self.security_callback = security_callback
         self.security_status_callback = security_status_callback
         self.security_frame_callback = security_frame_callback
         self.security_thumbnails_callback = security_thumbnails_callback
+        self.security_events_callback = security_events_callback
+        self._security_event_alert = None
+        self._security_event_until = 0.0
         self._security_thumbnails = []
         self._security_camera_image = None
         self._security_camera_index = 0
@@ -624,6 +627,23 @@ class UltraHudOverlay(QWidget):
                 ) or []
             else:
                 self._security_thumbnails = []
+            if callable(self.security_events_callback):
+                events = self.security_events_callback() or []
+                if events:
+                    event = events[-1]
+                    labels = {
+                        "person": ("PESSOA DETECTADA", "CRÍTICO"),
+                        "motion": ("MOVIMENTO DETECTADO", "ATENÇÃO"),
+                        "connection_lost": ("CÂMERA DESCONECTADA", "AVISO"),
+                        "connection_restored": ("CONEXÃO RESTABELECIDA", "INFO"),
+                        "persistence_error": ("FALHA NO HISTÓRICO", "AVISO"),
+                    }
+                    title, level = labels.get(str(event.get("kind") or ""), ("EVENTO DE SEGURANÇA", "INFO"))
+                    camera = str(event.get("camera_name") or "CÂMERA")[:28]
+                    self._security_event_alert = (title, camera, level)
+                    self._security_event_until = time.monotonic() + 7.0
+            if self._security_event_until <= time.monotonic():
+                self._security_event_alert = None
             if total:
                 state = "VIGILÂNCIA ATIVA" if watching else "EM ESPERA"
                 self._security_status = f"{online:02d}/{total:02d} ONLINE · {state}"
@@ -1279,6 +1299,28 @@ class UltraHudOverlay(QWidget):
                     p.setPen(QColor("#a9f7ff" if selected else "#6b9aa9"))
                     p.setFont(QFont("Consolas", 7, QFont.Weight.Bold))
                     p.drawText(thumb_x, thumb_y+47, str(thumb_name)[:10].upper())
+
+        alert = self._security_event_alert
+        if alert is not None and time.monotonic() < self._security_event_until:
+            title, camera, level = alert
+            color = {"CRÍTICO": QColor(255, 88, 112), "ATENÇÃO": QColor(255, 190, 84),
+                     "AVISO": QColor(255, 164, 92), "INFO": QColor(93, 222, 255)}.get(level, QColor(93, 222, 255))
+            bx, by, bw = 28, h-118, min(390, max(270, int(w*.30)))
+            alpha = 185 + int(45 * (0.5 + 0.5 * math.sin(self._pulse*2.8)))
+            p.setPen(QPen(QColor(color.red(), color.green(), color.blue(), alpha), 1.5))
+            p.setBrush(QColor(3, 13, 27, 232))
+            p.drawRoundedRect(bx, by, bw, 76, 12, 12)
+            p.setPen(QColor(color.red(), color.green(), color.blue(), 90))
+            p.drawLine(bx+13, by+13, bx+13, by+63)
+            p.setPen(color)
+            p.setFont(QFont("Consolas", 9, QFont.Weight.Bold))
+            p.drawText(bx+27, by+27, "◈ SECURITY EVENT / " + level)
+            p.setPen(QColor("#e4faff"))
+            p.setFont(QFont("Consolas", 11, QFont.Weight.Bold))
+            p.drawText(bx+27, by+48, title)
+            p.setPen(QColor("#91b8c7"))
+            p.setFont(QFont("Consolas", 8))
+            p.drawText(bx+27, by+65, camera)
 
         # Hand cursor with a soft halo and crosshair.
         if self._worker is not None and not self._paused:
