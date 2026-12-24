@@ -51,9 +51,8 @@ def _sqlite_authorizer(state):
     return authorize
 
 
-def _sqlite_read(db_path: str, sql: str):
+def _sqlite_read(db_path: str, sql: str, state):
     conn = sqlite3.connect(db_path)
-    state = {"write_attempt": False, "forbidden": ""}
     try:
         conn.set_authorizer(_sqlite_authorizer(state))
         cur = conn.cursor()
@@ -121,7 +120,7 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                             "SELECT table_name FROM information_schema.tables "
                             "WHERE table_schema='public'"
                         ))]
-                        return outcome.done("database", note="\\n".join(rows) or "no tables", tables=rows)
+                        return outcome.done("database", note="\n".join(rows) or "no tables", tables=rows)
                     if action == "schema":
                         table = str(params.get("table") or "")
                         rows = [f"{r[0]}: {r[1]}" for r in conn.execute(
@@ -130,7 +129,7 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                                 "WHERE table_name=:table_name"
                             ), {"table_name": table}
                         )]
-                        return outcome.done("database", note="\\n".join(rows), columns=rows)
+                        return outcome.done("database", note="\n".join(rows), columns=rows)
             finally:
                 engine.dispose()
             sql = str(params.get("sql") or "").strip()
@@ -138,7 +137,7 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                 return outcome.failed("database", "sql required")
             return gate(
                 "database_remote_sql", "Execute remote database SQL",
-                f"Connection: {conn_str.split('@')[-1][:180]}\\nSQL: {sql[:1000]}",
+                f"Connection: {conn_str.split('@')[-1][:180]}\nSQL: {sql[:1000]}",
                 lambda: _remote_query(conn_str, sql),
             )
 
@@ -149,27 +148,27 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                 rows = [r[0] for r in cur.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'"
                 ).fetchall()]
-                return outcome.done("database", note="\\n".join(rows) or "no tables", tables=rows)
+                return outcome.done("database", note="\n".join(rows) or "no tables", tables=rows)
             if action == "schema":
                 table = str(params.get("table") or "")
-                if "\\x00" in table:
+                if "\x00" in table:
                     return outcome.failed("database", "invalid table name")
                 quoted = '"' + table.replace('"', '""') + '"'
                 rows = [f"{r[1]}: {r[2]}" for r in cur.execute(
                     f"PRAGMA table_info({quoted})"
                 ).fetchall()]
-                return outcome.done("database", note="\\n".join(rows), columns=rows)
+                return outcome.done("database", note="\n".join(rows), columns=rows)
         finally:
             conn.close()
 
         sql = str(params.get("sql") or "").strip()
         if not sql:
             return outcome.failed("database", "sql required")
-        if re.search(r"\\bload_extension\\s*\\(", sql, re.IGNORECASE):
+        if re.search(r"\bload_extension\s*\(", sql, re.IGNORECASE):
             return outcome.failed("database", "load_extension is forbidden")
         state = {"write_attempt": False, "forbidden": ""}
         try:
-            return _sqlite_read(db_path, sql)
+            return _sqlite_read(db_path, sql, state)
         except sqlite3.DatabaseError as exc:
             if state["forbidden"]:
                 return outcome.failed("database", "load_extension is forbidden")
@@ -179,7 +178,7 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                 raise
             return gate(
                 "database_sqlite_write", "Modify local SQLite database",
-                f"Database: {Path(db_path).name}\\nSQL: {sql[:1000]}",
+                f"Database: {Path(db_path).name}\nSQL: {sql[:1000]}",
                 lambda: _sqlite_write(db_path, sql),
             )
     except ImportError:
