@@ -933,8 +933,8 @@ def get_onvif_stream_uri(host: str, username: str = "", password: str = "",
             raise RuntimeError("A câmera não retornou perfil de vídeo ONVIF.")
         stream_xml = (
             '<trt:GetStreamUri xmlns:trt="' + _ONVIF_NS["trt"] + '">'
-            '<trt:StreamSetup><trt:Stream>RTP-Unicast</trt:Stream>'
-            '<trt:Transport><trt:Protocol>RTSP</trt:Protocol></trt:Transport>'
+            '<trt:StreamSetup><tt:Stream xmlns:tt="http://www.onvif.org/ver10/schema">RTP-Unicast</tt:Stream>'
+            '<tt:Transport xmlns:tt="http://www.onvif.org/ver10/schema"><tt:Protocol>RTSP</tt:Protocol></tt:Transport>'
             '</trt:StreamSetup><trt:ProfileToken>' +
             __import__("xml.sax.saxutils", fromlist=["escape"]).escape(token) +
             '</trt:ProfileToken></trt:GetStreamUri>'
