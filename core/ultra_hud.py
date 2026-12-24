@@ -749,14 +749,18 @@ class UltraHudOverlay(QWidget):
         self._pulse += 0.045
         # Play the same timed phonetic frames used by the face avatar.
         schedule = self._viseme_schedule
+        schedule_finished = False
         if schedule is not None:
             frames, hop, start = schedule
             index = int((time.time() - start) / hop)
             if 0 <= index < len(frames):
                 self._viseme_shape = frames[index]
             elif index >= len(frames):
+                # Keep the schedule alive until the avatar consumes every
+                # unprocessed frame. Clearing it here silently drops the tail
+                # whenever the HUD timer wakes after the final audio frame.
                 self._viseme_shape = (0.0, 0.0, 0.0)
-                self._viseme_schedule = None
+                schedule_finished = True
         # Advance the same measured face rig used by the desktop avatar.
         # Feed every scheduled viseme frame once, even if the HUD timer skips
         # over several 20 ms audio frames between paints.
@@ -789,6 +793,10 @@ class UltraHudOverlay(QWidget):
                 v_open=mouth_open, v_wide=mouth_width, v_level=voice_level,
                 v_seq=v_seq, v_hop=v_hop,
             )
+        # Retire the schedule only after the avatar has drained its tail.
+        if schedule_finished:
+            self._viseme_schedule = None
+            self._avatar_last_index = -1
         # Smooth attack/release avoids abrupt flashes and keeps animation cheap.
         self._activity_level += (self._activity_target - self._activity_level) * 0.16
         if abs(self._activity_target - self._activity_level) < 0.012:
