@@ -343,3 +343,12 @@ def test_viseme_schedule_bounds_frames_and_rejects_non_finite_values():
     assert "math.isfinite(v)" in body
     assert "math.isfinite(start)" in body
     assert "self._viseme_schedule = None" in body
+
+
+def test_ultra_status_chip_reflects_live_interaction_modes():
+    source = MODULE.read_text(encoding="utf-8")
+    assert '"VOICE": ("VOICE OUTPUT"' in source
+    assert '"LISTEN": ("LISTENING"' in source
+    assert '"TRANSMIT": ("COMMAND LINK"' in source
+    assert '"GESTURE": ("GESTURE CONTROL"' in source
+    assert '"ATTENTION": ("SYSTEM ATTENTION"' in source
