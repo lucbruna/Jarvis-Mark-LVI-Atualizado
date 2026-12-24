@@ -568,3 +568,19 @@ def test_avatar_has_activity_reactive_twin_orbital_rails_with_independent_motion
     assert 'p.scale(1.0, 0.43 if rail == 0 else 0.34)' in source
     assert 'math.degrees(self._rotation * speed * direction' in source
     assert 'orbit_energy = max(0.0, min(1.0, self._activity_level))' in source
+
+
+def test_cinematic_module_panels_reveal_in_a_staggered_fade_without_extra_timer():
+    hud = MODULE.read_text(encoding="utf-8")
+    init = hud[hud.index("class UltraHudOverlay"):]
+    assert "self._panel_intro = 0.0" in init
+    animate_start = hud.index("    def _animate(self):")
+    animate_end = hud.index("    def _paint_canvas(self, event):", animate_start)
+    animate = hud[animate_start:animate_end]
+    assert "self._panel_intro = min(1.0, self._panel_intro + 0.035)" in animate
+    paint_start = hud.index("    def _paint_canvas(self, event):")
+    paint = hud[paint_start:]
+    assert "reveal = max(0.0, min(1.0, (self._panel_intro - i*0.13) / 0.42))" in paint
+    assert "p.setOpacity(reveal)" in paint
+    assert "if reveal <= 0.0:" in paint
+    assert "p.restore()\n\n        # Prefer the residential IP-camera frame" in paint
