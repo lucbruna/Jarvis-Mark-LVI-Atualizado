@@ -357,3 +357,14 @@ def test_residential_overlay_exposes_live_security_telemetry_metrics():
     assert 'self._metric_mode = _metric("SISTEMA")' in ui_src
     assert 'self._metric_online.setText(str(online_count).zfill(2))' in ui_src
     assert 'self._metric_mode.setText("ARMADO" if watch else "STANDBY")' in ui_src
+
+
+
+def test_security_radar_uses_logical_positions_and_live_camera_status():
+    ui_src = (ROOT / "ui.py").read_text(encoding="utf-8", errors="replace")
+    assert "class SecurityRadar(QWidget):" in ui_src
+    assert "def set_devices(self, cameras, status, selected_id=\"\"):" in ui_src
+    assert "self._radar.set_devices(cams, status, self._selected_id)" in ui_src
+    assert "POSIÇÕES LÓGICAS" in ui_src
+    assert 'state == "online"' in ui_src
+    assert 'state == "offline"' in ui_src
