@@ -1220,16 +1220,20 @@ class UltraHudOverlay(QWidget):
         if feed is None or feed.isNull():
             feed = self._camera_image
         if feed is not None and not feed.isNull():
-            target = feed.scaled(210, 140, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            ix, iy = w-238, 70
-            p.setPen(QPen(QColor(78, 224, 250, 190), 1))
-            p.setBrush(QColor(2, 15, 29, 235))
-            p.drawRoundedRect(ix-5, iy-5, target.width()+10, target.height()+30, 10, 10)
+            preview_w = min(340, max(220, int(w*.27)))
+            preview_h = min(230, max(150, int(h*.25)))
+            target = feed.scaled(preview_w, preview_h, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            ix, iy = w-target.width()-42, 82
+            p.setPen(QPen(QColor(78, 224, 250, 220), 1.4))
+            p.setBrush(QColor(2, 15, 29, 242))
+            p.drawRoundedRect(ix-9, iy-9, target.width()+18, target.height()+43, 13, 13)
+            p.setPen(QPen(QColor(78, 224, 250, 70), 1))
+            p.drawLine(ix, iy-3, ix+target.width(), iy-3)
             p.drawImage(ix, iy, target)
             p.setPen(QColor("#8befff"))
-            p.setFont(QFont("Consolas", 7, QFont.Weight.Bold))
+            p.setFont(QFont("Consolas", 8, QFont.Weight.Bold))
             label = "HOME SECURITY · LIVE" if self._security_camera_image is not None else "GESTURE CAMERA · LOCAL"
-            p.drawText(ix, iy+target.height()+18, label)
+            p.drawText(ix, iy+target.height()+22, label)
 
         # Hand cursor with a soft halo and crosshair.
         if self._worker is not None and not self._paused:
