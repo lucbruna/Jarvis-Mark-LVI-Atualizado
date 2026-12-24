@@ -478,6 +478,11 @@ class UltraHudOverlay(QWidget):
         self._cursor = (0.5, 0.5)
         self._rotation = 0.0
         self._pulse = 0.0
+        # UI activity envelope: reacts to real user actions, then eases back
+        # to idle. It is not presented as microphone amplitude or model thoughts.
+        self._activity_level = 0.0
+        self._activity_target = 0.0
+        self._activity_mode = "IDLE"
         self._last_gesture = ""
         self._gesture_since = 0.0
         self._last_action = 0.0
@@ -607,9 +612,22 @@ class UltraHudOverlay(QWidget):
         self._camera_image = image
         self._canvas.update()
 
+    def _set_activity(self, mode: str, level: float = 0.35):
+        """Drive a restrained reactor response from observable UI events."""
+        self._activity_mode = str(mode).upper()[:18]
+        self._activity_target = max(0.0, min(1.0, float(level)))
+        self._canvas.update()
+
     def _on_status(self, status):
         self._status = status
         self._status_label.setText(status)
+        lowered = str(status).lower()
+        if "online" in lowered or "tracking" in lowered:
+            self._set_activity("VISION", 0.62)
+        elif "error" in lowered or "unavailable" in lowered or "offline" in lowered:
+            self._set_activity("ATTENTION", 0.82)
+        elif "standby" in lowered:
+            self._set_activity("IDLE", 0.08)
 
     def _on_hand(self, gesture, x, y):
         self._cursor = (x, y)
@@ -622,6 +640,7 @@ class UltraHudOverlay(QWidget):
             self._canvas.update()
             return
         self._gesture = gesture
+        self._set_activity("GESTURE", 0.72 if gesture in ("PINCH", "PEACE", "OPEN PALM") else 0.28)
         now = time.monotonic()
         if gesture == "PINCH" and self._last_gesture != "PINCH" and now - self._last_action > 0.65:
             self._last_action = now
@@ -644,6 +663,7 @@ class UltraHudOverlay(QWidget):
                 return
 
     def _dispatch(self, command):
+        self._set_activity("TRANSMIT", 1.0)
         if callable(self.command_callback):
             try:
                 self.command_callback(command)
@@ -664,6 +684,14 @@ class UltraHudOverlay(QWidget):
         if not self.isVisible() or self.isMinimized():
             return
         self._pulse += 0.045
+        # Smooth attack/release avoids abrupt flashes and keeps animation cheap.
+        self._activity_level += (self._activity_target - self._activity_level) * 0.16
+        if abs(self._activity_target - self._activity_level) < 0.012:
+            self._activity_target *= 0.94
+            if self._activity_target < 0.035:
+                self._activity_target = 0.0
+                if self._activity_level < 0.045:
+                    self._activity_mode = "IDLE"
         if not self._paused and self._gesture in ("OPEN PALM", "TRACKING", "PINCH"):
             self._rotation += (self._cursor[0] - 0.5) * 0.035
         self._canvas.update()
@@ -753,8 +781,9 @@ class UltraHudOverlay(QWidget):
         cx, cy = w*.50, h*.405
         radius = min(w*.19, h*.265)
         pedestal = QRadialGradient(cx, cy+radius*.82, radius*1.9)
-        pedestal.setColorAt(0, QColor(0, 205, 255, 65))
-        pedestal.setColorAt(.45, QColor(0, 115, 210, 28))
+        energy = max(0.0, min(1.0, getattr(self, "_activity_level", 0.0)))
+        pedestal.setColorAt(0, QColor(0, 205, 255, int(48 + energy*72)))
+        pedestal.setColorAt(.45, QColor(0, 115, 210, int(22 + energy*34)))
         pedestal.setColorAt(1, QColor(0, 20, 55, 0))
         p.fillRect(int(cx-radius*2), int(cy-radius), int(radius*4), int(radius*2.5), pedestal)
 
@@ -764,12 +793,12 @@ class UltraHudOverlay(QWidget):
         p.rotate(math.degrees(self._rotation * .55))
         for idx, scale in enumerate((1.52, 1.34, 1.16, .98)):
             rr = radius * scale
-            alpha = 42 + idx*23
+            alpha = min(230, 42 + idx*23 + int(energy*38))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(QColor(20, 205, 250, alpha), 1 if idx < 2 else 2))
             p.drawEllipse(int(-rr), int(-rr*.72), int(rr*2), int(rr*1.44))
             p.setPen(QPen(QColor(110, 245, 255, min(220, alpha+55)), 2))
-            start_angle = int((self._pulse*230 + idx*91) * 16)
+            start_angle = int((self._pulse*(230 + energy*115) + idx*91) * 16)
             p.drawArc(int(-rr), int(-rr*.72), int(rr*2), int(rr*1.44), start_angle, int((105+idx*18)*16))
         p.restore()
 
@@ -806,9 +835,9 @@ class UltraHudOverlay(QWidget):
 
         # Main spherical shell: layered radial gradients, specular highlight and core.
         shell = QRadialGradient(cx-radius*.30, cy-radius*.36, radius*1.35)
-        shell.setColorAt(0, QColor(160, 255, 255, 230))
-        shell.setColorAt(.16, QColor(36, 218, 255, 205))
-        shell.setColorAt(.43, QColor(8, 105, 190, 155))
+        shell.setColorAt(0, QColor(160, 255, 255, min(255, 210 + int(energy*45))))
+        shell.setColorAt(.16, QColor(36, 218, 255, min(255, 185 + int(energy*60))))
+        shell.setColorAt(.43, QColor(8, 105, 190, min(220, 135 + int(energy*55))))
         shell.setColorAt(.78, QColor(5, 37, 93, 105))
         shell.setColorAt(1, QColor(0, 8, 30, 0))
         p.setPen(QPen(QColor(105, 245, 255, 190), 1.5))
