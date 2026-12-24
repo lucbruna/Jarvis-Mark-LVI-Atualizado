@@ -8,7 +8,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, "feat/jarvis-ultra-gesture-hud"]
+    branches: [main, "feat/jarvis-ultra-gesture-hud", "feat/jarvis-unified-futuristic-dashboard"]
 
 jobs:
   static-checks:
