@@ -226,3 +226,29 @@ def test_ip_preview_serializes_ffmpeg_read_and_capture_release():
     assert "old.release()" in body
     assert "cap.release()" in body
     assert "self._preview_generation += 1" in body
+
+
+def test_network_capture_never_falls_back_to_unbounded_open(monkeypatch):
+    import cv2
+    calls = []
+
+    def reject_timeout_overload(*args):
+        calls.append(args)
+        raise TypeError("timeout overload unsupported")
+
+    monkeypatch.setattr(cv2, "VideoCapture", reject_timeout_overload)
+    with pytest.raises(RuntimeError, match="não aceitou timeouts"):
+        rv._open_capture("rtsp://admin:pw@192.168.1.10/stream", 1200, 1200)
+    assert len(calls) == 1
+    assert len(calls[0]) == 3
+
+
+def test_network_capture_fails_closed_when_timeout_properties_are_missing(monkeypatch):
+    import cv2
+    monkeypatch.setattr(cv2, "CAP_PROP_OPEN_TIMEOUT_MSEC", None, raising=False)
+    monkeypatch.setattr(cv2, "CAP_PROP_READ_TIMEOUT_MSEC", None, raising=False)
+    calls = []
+    monkeypatch.setattr(cv2, "VideoCapture", lambda *args: calls.append(args))
+    with pytest.raises(RuntimeError, match="não oferece propriedades de timeout"):
+        rv._open_capture("rtsp://admin:pw@192.168.1.10/stream", 1200, 1200)
+    assert calls == []
