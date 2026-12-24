@@ -63,6 +63,7 @@ from memory.memory_manager import (
 # (screen_process, close_camera, save_memory, manage_monitor, shutdown_jarvis,
 # system_status).
 from core.ssl_support import build_genai_http_options
+from core.security_events import SecurityAnnouncementGate
 from core import outcome
 from core.action_loader import strip_meta, sanitize_declarations
 from actions.screen_processor  import _capture_camera, _capture_screen
@@ -714,6 +715,8 @@ class JarvisLive:
         self.ui.get_plugin_settings = self._plugin_registry.settings_schemas  # for the settings tab
         self.ui.request_say = self.plugin_say   # plugins: mid-task speech channel
         # Residential security events reach both the HUD and the spoken channel.
+        # Voice is rate-limited per camera/event so a noisy feed cannot dominate speech.
+        self._security_announcement_gate = SecurityAnnouncementGate(cooldown_seconds=20.0)
         self.ui.on_security_event = self._on_security_event
 
         # Hot-reload: watch actions/ and plugins/ for changes and rediscover.
@@ -873,6 +876,9 @@ class JarvisLive:
             self.ui.write_log(f"SEC: {message}")
         except Exception:
             pass
+        gate = getattr(self, "_security_announcement_gate", None)
+        if gate is not None and not gate.should_announce(message):
+            return
         self.plugin_say(
             f"Alerta de segurança residencial. {message} "
             "Informe o usuário de forma breve em português e não execute nenhuma ação."
