@@ -2875,7 +2875,11 @@ class ResidentialVisionOverlay(_HudOverlay):
             b.setFixedHeight(25)
             b.setFont(QFont("Courier New", 7))
             b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setStyleSheet(_BTN_STYLE_DIM)
+            b.setStyleSheet(f"""
+                QPushButton {{ background: transparent; color: {C.TEXT_MED};
+                    border: 1px solid {C.BORDER}; border-radius: 3px; text-align: left; padding: 0 8px; }}
+                QPushButton:hover {{ color: {C.PRI}; border-color: {C.BORDER_B}; }}
+            """)
             b.clicked.connect(slot)
             if width:
                 b.setFixedWidth(width)
