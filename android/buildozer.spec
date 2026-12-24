@@ -15,6 +15,7 @@ android.api = 35
 android.minapi = 24
 android.ndk = 25b
 android.sdk = 35
+android.accept_sdk_license = True
 android.archs = arm64-v8a
 p4a.bootstrap = sdl2
 
