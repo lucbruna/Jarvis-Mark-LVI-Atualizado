@@ -5976,7 +5976,8 @@ class MainWindow(QMainWindow):
             self._ultra_hud = None
 
     def _on_ultra_hud_destroyed(self, *_args) -> None:
-        """Drop the Python reference after Qt destroys the overlay object."""
+        """Drop the HUD reference and detach its security event listener."""
+        self._detach_security_event_listener()
         self._ultra_hud = None
         # If the main window was asked to close while camera tracking was
         # stopping, finish that close only after the child QThread is gone.
@@ -6011,6 +6012,7 @@ class MainWindow(QMainWindow):
                 self._ultra_hud.close()
                 return
             from core.ultra_hud import UltraHudOverlay, write_ultra_diagnostic
+            self._attach_security_event_listener()
             write_ultra_diagnostic("ULTRA button clicked; beginning overlay creation")
             # Parent ownership keeps this top-level overlay tied to the main window.
             self._ultra_hud = UltraHudOverlay(
@@ -6019,6 +6021,7 @@ class MainWindow(QMainWindow):
                 security_status_callback=self._security_status_snapshot,
                 security_frame_callback=self._security_frame_snapshot,
                 security_thumbnails_callback=self._security_thumbnail_snapshots,
+                security_events_callback=self._security_event_snapshot,
                 parent=self,
             )
             # ESC and the HUD close button may destroy the Qt window directly.
@@ -6037,6 +6040,7 @@ class MainWindow(QMainWindow):
             except Exception:
                 write_ultra_diagnostic("Could not emit ULTRA-ready message")
         except Exception as exc:
+            self._detach_security_event_listener()
             try:
                 from core.ultra_hud import write_ultra_diagnostic
                 write_ultra_diagnostic("EXCEPTION in _toggle_ultra_hud", exc)
@@ -8377,6 +8381,55 @@ class MainWindow(QMainWindow):
         self._memory_overlay = ov
 
     # ── Residential vision / security cameras ────────────────────────────────
+
+    def _attach_security_event_listener(self) -> None:
+        """Subscribe to monitor events; the callback never touches Qt widgets."""
+        if getattr(self, "_security_monitor_listener", None) is not None:
+            return
+        from core import residential_vision as rv
+        self._security_event_lock = threading.Lock()
+        self._security_event_queue = []
+        self._security_monitor_listener = self._queue_security_event
+        rv.ResidentialMonitor.shared(on_event=self._security_monitor_listener)
+
+    def _detach_security_event_listener(self) -> None:
+        """Remove the listener when the HUD closes."""
+        listener = getattr(self, "_security_monitor_listener", None)
+        if listener is None:
+            return
+        try:
+            from core import residential_vision as rv
+            rv.ResidentialMonitor.shared().remove_listener(listener)
+        except Exception:
+            pass
+        self._security_monitor_listener = None
+        lock = getattr(self, "_security_event_lock", None)
+        if lock is not None:
+            with lock:
+                self._security_event_queue = []
+
+    def _queue_security_event(self, event: dict) -> None:
+        """Copy only safe event fields on the monitor thread."""
+        lock = getattr(self, "_security_event_lock", None)
+        if lock is None:
+            return
+        safe = {
+            "kind": str(event.get("kind") or "")[:40],
+            "camera_name": str(event.get("camera_name") or "CÂMERA")[:40],
+        }
+        with lock:
+            self._security_event_queue.append(safe)
+            del self._security_event_queue[:-12]
+
+    def _security_event_snapshot(self) -> list[dict]:
+        """Drain queued security events on the HUD/UI thread."""
+        lock = getattr(self, "_security_event_lock", None)
+        if lock is None:
+            return []
+        with lock:
+            events = self._security_event_queue
+            self._security_event_queue = []
+        return events
 
     def _security_status_snapshot(self) -> dict:
         """Return local camera telemetry for ULTRA without opening a stream."""
