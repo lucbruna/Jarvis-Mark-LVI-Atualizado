@@ -270,8 +270,6 @@ class _ExecutionSnapshotWorker(QThread):
             from plugins import process_manager
             rows = process_manager._snapshot(with_cpu=False)
             rows.sort(key=lambda row: float(row.get("mem_mb") or 0), reverse=True)
-            from core import recovery_store
-            recovery_store.resolve_incident("process_snapshot", "unavailable")
             result["processes"] = {
                 "count": len(rows),
                 "top": [
@@ -285,6 +283,11 @@ class _ExecutionSnapshotWorker(QThread):
                     for row in rows[:10]
                 ],
             }
+            try:
+                from core import recovery_store
+                recovery_store.resolve_incident("process_snapshot", "unavailable")
+            except Exception as journal_exc:
+                result["errors"].append(f"incident_journal:{type(journal_exc).__name__}")
         except Exception as exc:
             result["errors"].append(f"processes:{type(exc).__name__}")
             try:
@@ -297,12 +300,15 @@ class _ExecutionSnapshotWorker(QThread):
                 pass
         try:
             from core import task_store
-            from core import recovery_store
-            recovery_store.resolve_incident("task_ledger", "unreadable")
             result["tasks"] = {
                 "summary": task_store.summarize_tasks(),
                 "recent": task_store.list_tasks(limit=20),
             }
+            try:
+                from core import recovery_store
+                recovery_store.resolve_incident("task_ledger", "unreadable")
+            except Exception as journal_exc:
+                result["errors"].append(f"incident_journal:{type(journal_exc).__name__}")
         except Exception as exc:
             result["errors"].append(f"tasks:{type(exc).__name__}")
             try:
