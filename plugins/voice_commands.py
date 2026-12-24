@@ -47,7 +47,7 @@ PLUGIN = {
             "action": {"type": "STRING", "description": "add|list|remove|match|execute"},
             "phrase": {"type": "STRING", "description": "Voice phrase (add/match/remove/execute)."},
             "command": {"type": "STRING", "description": "Registered Jarvis tool name to trigger (add)."},
-            "arguments": {"type": "OBJECT", "description": "Arguments for the mapped Jarvis tool (execute).", "properties": {}},
+            "arguments_json": {"type": "STRING", "description": "JSON object string with arguments for the mapped Jarvis tool (execute)."},
         },
         "required": ["action"],
     },
