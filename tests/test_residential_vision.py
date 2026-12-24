@@ -304,7 +304,7 @@ def test_camera_ui_and_plugin_rollback_enabled_state_when_start_fails():
     assert "for camera_id in newly_enabled:" in ui_src
     assert "rv.set_monitoring(camera_id, False)" in ui_src
     assert "if not monitor.start():" in plugin_src
-    assert "newly_enabled = [" in plugin_src
+    assert "newly_enabled = rv.newly_enabled_camera_ids(cams, target)" in plugin_src
     assert "for camera_id in newly_enabled:" in plugin_src
     assert "rv.set_monitoring(camera_id, False)" in plugin_src
 
@@ -419,7 +419,7 @@ def test_residential_incident_history_is_rendered_from_persisted_events():
     ui_src = (ROOT / "ui.py").read_text(encoding="utf-8", errors="replace")
     assert 'events = rv.load_events(limit=12)' in ui_src
     assert 'history.append(' in ui_src
-    assert 'self._events.setPlainText("\n".join(history)' in ui_src
+    assert 'self._events.setPlainText("\\n".join(history) or' in ui_src
 
 
 
@@ -534,7 +534,7 @@ def test_onvif_discovery_ui_fills_host_not_soap_management_url():
     body = ui_src[start:end]
     assert 'self._fill_host.emit(found[0]["host"])' in body
     assert 'self._fill_host.emit(found[0]["onvif_url"])' not in body
-    assert "não é o URI RTSP de vídeo" in body
+    assert "é de gerenciamento, não de vídeo" in body
     assert "O teste usará RTSP padrão" in body
 
 def test_camera_module_has_no_shadowed_capture_implementations():
