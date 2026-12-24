@@ -724,10 +724,19 @@ class HoloAvatar:
 
         # ── brows ───────────────────────────────────────────────────────────
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(_c(primary, 150 * face), 1.7))
+        brow_energy = min(1.0, abs(self._brow) * 0.55 + abs(self._brow_bias) * 0.65)
         for key in ("brow_l", "brow_r"):
             idx = lm[key]
-            p.drawPolyline(self._ring(xs, ys, idx))
+            brow_line = self._ring(xs, ys, idx)
+            # A restrained accent halo follows the already-animated brow
+            # rig: concentration and speech emphasis become readable without
+            # introducing another animation channel or timer.
+            if brow_energy > 0.015:
+                p.setPen(QPen(_c(accent, (24 + 54 * brow_energy) * face),
+                              3.0 + 0.8 * brow_energy))
+                p.drawPolyline(brow_line)
+            p.setPen(QPen(_c(primary, (150 + 35 * brow_energy) * face), 1.7))
+            p.drawPolyline(brow_line)
 
         # ── mouth ───────────────────────────────────────────────────────────
         inner = self._ring(xs, ys, lm["lips_in"])
