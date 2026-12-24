@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sys
 import time
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -243,7 +244,18 @@ def test_dashboard_serves_command_center_without_cache():
     client = TestClient(server.app, base_url="http://127.0.0.1:8000")
     response = client.get("/")
     assert response.status_code == 200
-    assert "Command Center" in response.text
+
+    class _VisibleText(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.parts = []
+
+        def handle_data(self, data):
+            self.parts.append(data)
+
+    visible_text = _VisibleText()
+    visible_text.feed(response.text)
+    assert "Command Center" in " ".join(" ".join(visible_text.parts).split())
     assert 'id="feed"' in response.text
     assert "Cache-Control" in response.headers
     assert "no-store" in response.headers["Cache-Control"]
