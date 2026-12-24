@@ -104,6 +104,10 @@ main#feed{position:relative;z-index:1;background-image:radial-gradient(circle at
 .core-orb.is-active{box-shadow:inset 0 0 55px rgba(56,242,163,.15),0 0 65px rgba(56,242,163,.22),0 0 120px rgba(66,220,255,.1)}
 .core-orb.is-active .core-mark{color:var(--green);border-color:rgba(56,242,163,.55);text-shadow:0 0 22px rgba(56,242,163,.7)}
 .core-orb.is-thinking{filter:hue-rotate(28deg);animation:core-thinking 1.8s ease-in-out infinite}
+.core-orb.is-speaking{box-shadow:inset 0 0 58px rgba(66,220,255,.26),0 0 72px rgba(66,220,255,.38)}
+.core-orb.is-speaking .core-mark{animation:voice-pulse .42s ease-in-out infinite alternate}
+.core-orb.is-listening{box-shadow:inset 0 0 42px rgba(56,242,163,.18),0 0 46px rgba(56,242,163,.20)}
+@keyframes voice-pulse{to{transform:scale(1.12);text-shadow:0 0 30px rgba(66,220,255,.95)}}
 @keyframes core-thinking{50%{filter:hue-rotate(85deg) brightness(1.22);transform:translateY(-3px) rotateX(12deg) scale(1.025)}}
 footer{background:rgba(3,9,18,.76);backdrop-filter:blur(20px);border-top-color:rgba(99,211,255,.2)}
 #inp{background:rgba(12,30,49,.72);backdrop-filter:blur(12px);box-shadow:inset 0 1px rgba(220,248,255,.045)}
@@ -282,6 +286,7 @@ footer{padding:15px clamp(12px,2vw,24px) calc(15px + env(safe-area-inset-bottom)
       if (core && m.type === 'log') { core.classList.add('is-thinking'); setTimeout(() => core.classList.remove('is-thinking'), 1800); }
       if (m.type === 'log')           append(m.speaker, m.text);
       if (m.type === 'status')        setStatus(m.state);
+      if (m.type === 'voice_state')     setVoiceState(m.state);
       if (m.type === 'wake')          sys('Wake word detected — connecting…');
       if (m.type === 'sys')           sys(m.text);
       if (m.type === 'file_received') _onFileReceived(m);
@@ -295,6 +300,15 @@ footer{padding:15px clamp(12px,2vw,24px) calc(15px + env(safe-area-inset-bottom)
       } else {
         pill.className = 'pill'; stTxt.textContent = 'Em espera'; wake.classList.add('show');
       }
+    }
+
+    function setVoiceState(state) {
+      const core = document.getElementById('jarvis-core');
+      if (!core) return;
+      core.classList.toggle('is-speaking', state === 'SPEAKING');
+      core.classList.toggle('is-listening', state === 'LISTENING');
+      core.classList.toggle('is-thinking', state === 'THINKING');
+      core.dataset.voiceState = state;
     }
 
     function append(speaker, text) {
