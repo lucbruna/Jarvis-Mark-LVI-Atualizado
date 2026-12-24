@@ -1273,7 +1273,7 @@ class JarvisLive:
         # Teach the live speech model how to invoke user-created shortcuts.
         # The actual dispatcher still validates the saved mapping against the
         # active registries; this instruction does not grant shell execution.
-        if self._plugin_registry.has("voice_commands"):
+        if "voice_commands" in _names:
             parts.append(
                 "[CUSTOM VOICE SHORTCUTS] When the user clearly asks to perform "
                 "a phrase that may be a saved custom voice shortcut, call the "
