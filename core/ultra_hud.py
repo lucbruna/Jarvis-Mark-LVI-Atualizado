@@ -482,10 +482,14 @@ class _BrowserDialog(QDialog):
 class UltraHudOverlay(QWidget):
     """Immersive full-screen command centre; gestures are local UI controls."""
 
-    def __init__(self, command_callback=None, parent=None, security_callback=None):
+    def __init__(self, command_callback=None, parent=None, security_callback=None,
+                 security_status_callback=None):
         super().__init__(parent)
         self.command_callback = command_callback
         self.security_callback = security_callback
+        self.security_status_callback = security_status_callback
+        self._security_status = "STATUS NÃO CONSULTADO"
+        self._security_watch_active = False
         self.setWindowTitle("JARVIS ULTRA · CINEMATIC COMMAND CENTER")
         self.setWindowFlags(
             Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint
@@ -575,7 +579,37 @@ class UltraHudOverlay(QWidget):
         # especially at 1440p/4K. 15 FPS keeps motion visible without starving
         # the assistant's audio/UI event loop.
         self._timer.start(66)
+        # Refresh local camera telemetry separately from the 15 FPS paint loop.
+        self._security_timer = QTimer(self)
+        self._security_timer.setInterval(2500)
+        self._security_timer.timeout.connect(self._refresh_security_status)
+        if callable(self.security_status_callback):
+            self._refresh_security_status()
+            self._security_timer.start()
         write_ultra_diagnostic("UltraHudOverlay.__init__ completed; animation timer started")
+
+    def _refresh_security_status(self):
+        """Refresh local camera counts outside the render loop."""
+        if not callable(self.security_status_callback):
+            self._security_status = "STATUS INDISPONÍVEL"
+            self._security_watch_active = False
+            self._canvas.update()
+            return
+        try:
+            snapshot = self.security_status_callback() or {}
+            total = max(0, int(snapshot.get("total", 0)))
+            online = max(0, min(total, int(snapshot.get("online", 0))))
+            watching = bool(snapshot.get("watching", False))
+            self._security_watch_active = watching
+            if total:
+                state = "VIGILÂNCIA ATIVA" if watching else "EM ESPERA"
+                self._security_status = f"{online:02d}/{total:02d} ONLINE · {state}"
+            else:
+                self._security_status = "NENHUMA CÂMERA CADASTRADA"
+        except Exception as exc:
+            self._security_watch_active = False
+            self._security_status = f"STATUS INDISPONÍVEL · {type(exc).__name__}"
+        self._canvas.update()
 
     def _open_module(self, module: str):
         write_ultra_diagnostic(f"Opening ULTRA module: {module}")
@@ -1156,6 +1190,10 @@ class UltraHudOverlay(QWidget):
             p.setPen(QColor("#9ac7d8"))
             p.setFont(QFont("Consolas", max(7, int(h*.010))))
             p.drawText(x+20, panel_y+59, subtitle)
+            if i == 3:
+                p.setPen(QColor("#8dffc7" if self._security_watch_active else "#f0c987"))
+                p.setFont(QFont("Consolas", max(7, int(h*.010)), QFont.Weight.Bold))
+                p.drawText(x+20, panel_y+82, self._security_status[:34])
             p.setPen(QColor("#e2fbff"))
             p.setFont(QFont("Consolas", max(8, int(h*.012)), QFont.Weight.Bold))
             p.drawText(x+20, panel_y+panel_h-24, "↗  " + action)
@@ -1213,6 +1251,9 @@ class UltraHudOverlay(QWidget):
 
     def closeEvent(self, event):
         write_ultra_diagnostic("UltraHudOverlay.closeEvent entered")
+        security_timer = getattr(self, "_security_timer", None)
+        if security_timer is not None:
+            security_timer.stop()
         # A camera backend can block inside cap.read(). If the worker has not
         # exited yet, keep this widget (and its QThread wrapper) alive and retry
         # closing only after Qt reports that the worker has finished.
