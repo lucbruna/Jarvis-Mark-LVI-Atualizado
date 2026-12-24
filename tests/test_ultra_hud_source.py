@@ -584,3 +584,15 @@ def test_cinematic_module_panels_reveal_in_a_staggered_fade_without_extra_timer(
     assert "p.setOpacity(reveal)" in paint
     assert "if reveal <= 0.0:" in paint
     assert "p.restore()\n\n        # Prefer the residential IP-camera frame" in paint
+
+
+def test_central_avatar_gets_larger_portrait_scale_and_activity_tinted_oval_rim():
+    source = MODULE.read_text(encoding="utf-8")
+    paint_start = source.index("    def _paint_canvas(self, event):")
+    paint = source[paint_start:]
+    assert "portrait_rx = radius * 0.77" in paint
+    assert "portrait_ry = radius * 0.96" in paint
+    assert "p.drawArc(int(cx - portrait_rx), int(cy - portrait_ry)" in paint
+    assert "activity_accent.red(), activity_accent.green()" in paint
+    assert "p, cx, cy, radius * 0.82," in paint
+    assert "radius * 0.82" in paint
