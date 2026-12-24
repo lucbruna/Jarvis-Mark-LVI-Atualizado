@@ -662,20 +662,24 @@ class UltraHudOverlay(QWidget):
                 self._open_module(module)
                 return
 
-    def _dispatch(self, command):
+    def _dispatch(self, command) -> bool:
+        """Submit only through the configured assistant bridge; report truthfully."""
+        if not callable(self.command_callback):
+            self._on_status("COMMAND BRIDGE UNAVAILABLE")
+            return False
         self._set_activity("TRANSMIT", 1.0)
-        if callable(self.command_callback):
-            try:
-                self.command_callback(command)
-            except Exception as exc:
-                self._on_status(f"COMMAND ERROR · {exc}")
+        try:
+            self.command_callback(command)
+            return True
+        except Exception as exc:
+            self._on_status(f"COMMAND ERROR · {exc}")
+            return False
 
     def _send_command(self):
         command = self._command.text().strip()
-        if command:
+        if command and self._dispatch(command):
             self._command.clear()
-            self._dispatch(command)
-            self._status = "COMMAND TRANSMITTED"
+            self._status = "COMMAND SUBMITTED TO ASSISTANT"
             self._status_label.setText(self._status)
 
     def _animate(self):
