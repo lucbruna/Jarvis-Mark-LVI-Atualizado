@@ -95,3 +95,20 @@ def test_mobile_keeps_a_compact_live_holographic_core_visible():
     assert re.search(r"@media\(max-width:760px\)\{(?:[^{}]*\{[^{}]*\})*?\s*\.side-shell\{[^}]*display:grid", html)
     assert ".side-shell .status-card,.side-shell .side-foot{display:none}" in html
     assert "grid-template-rows:94px minmax(0,1fr)" in html
+
+
+def test_remote_avatar_uses_only_normalized_viseme_telemetry():
+    html = _html()
+    main = (ROOT / "main.py").read_text(encoding="utf-8")
+    for marker in (
+        'm.type === \'mouth_motion\'',
+        'id="jarvis-mouth"',
+        "function setMouthMotion(message)",
+        "mouth.style.transform",
+        ".core-mouth",
+    ):
+        assert marker in html
+    assert "def _publish_dashboard_mouth(" in main
+    assert '"type": "mouth_motion"' in main
+    assert "sum(f[1] for f in frames) / len(frames)" in main
+    assert "self._publish_dashboard_mouth(" in main
