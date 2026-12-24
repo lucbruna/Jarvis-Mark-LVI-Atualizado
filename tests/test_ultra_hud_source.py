@@ -462,3 +462,16 @@ def test_ultra_home_security_tile_displays_live_camera_telemetry_without_paint_i
     assert "security_status_callback()" not in paint_body
     assert "security_status_callback=self._security_status_snapshot" in ui
     assert 'return {"total": len(cameras), "online": online, "watching": monitor.running}' in ui
+
+
+
+def test_ultra_prefers_residential_monitor_frame_and_keeps_gesture_feed_distinct():
+    hud = MODULE.read_text(encoding="utf-8")
+    ui = UI.read_text(encoding="utf-8")
+    assert "security_frame_callback=None" in hud
+    assert "self.security_frame_callback()" in hud
+    assert "self._security_camera_image = image" in hud
+    assert 'label = "HOME SECURITY · LIVE" if self._security_camera_image is not None else "GESTURE CAMERA · LOCAL"' in hud
+    assert "security_frame_callback=self._security_frame_snapshot" in ui
+    assert "monitor.latest_frame(camera_id)" in ui
+    assert "cv2.VideoCapture" not in ui[ui.index("    def _security_frame_snapshot"):ui.index("    def _open_residential_vision")]
