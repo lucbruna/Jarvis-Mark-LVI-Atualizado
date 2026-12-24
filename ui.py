@@ -34,7 +34,7 @@ from PyQt6.QtCore import (
 from PyQt6.QtGui import (
     QBrush, QColor, QConicalGradient, QDragEnterEvent, QDropEvent, QFont,
     QFontDatabase, QKeySequence, QLinearGradient, QPainter, QPainterPath,
-    QPen, QPixmap, QRadialGradient, QShortcut,
+    QPen, QPixmap, QRadialGradient, QShortcut, QTextOption,
 )
 # Video playback for the HUD. Part of PyQt6, so it costs no new dependency —
 # but the multimedia plugins are a separate piece of the Qt install and can be
@@ -64,6 +64,7 @@ from PyQt6.QtWidgets import (
     QApplication, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
     QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPushButton,
     QScrollArea, QSizePolicy, QSplitter, QGraphicsScene, QGraphicsView,
+    QPlainTextEdit,
     QListWidget, QListWidgetItem, QStackedWidget, QTextEdit, QVBoxLayout,
     QWidget, QProgressBar, QSlider,
 )
@@ -2150,10 +2151,17 @@ class ConfirmBanner(_HudOverlay):
         lay.addWidget(ttl)
 
         if detail:
-            dtl = QLabel(detail)
-            dtl.setWordWrap(True)
+            dtl = QPlainTextEdit()
+            dtl.setReadOnly(True)
+            dtl.setPlainText(str(detail))
+            dtl.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+            dtl.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
             dtl.setFont(QFont("Courier New", 8))
-            dtl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
+            dtl.setFixedHeight(160)
+            dtl.setStyleSheet(f"""
+                QPlainTextEdit {{ color: {C.TEXT_MED}; background: rgba(0,0,0,90);
+                    border: 1px solid {C.BORDER}; border-radius: 3px; padding: 5px; }}
+            """)
             lay.addWidget(dtl)
 
         row = QHBoxLayout(); row.setSpacing(8)
@@ -8836,7 +8844,7 @@ class JarvisUI:
     def show_confirm(self, title: str, detail: str) -> None:
         """Thread-safe: raise the irreversible-action gate. Called from action
         handlers running in executor threads, so it goes through a signal."""
-        self._win._confirm_sig.emit(str(title)[:120], str(detail)[:300])
+        self._win._confirm_sig.emit(str(title)[:120], str(detail)[:4000])
 
     def hide_confirm(self) -> None:
         """Thread-safe: take the gate down."""
