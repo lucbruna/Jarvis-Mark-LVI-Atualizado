@@ -2946,6 +2946,18 @@ class ResidentialVisionOverlay(_HudOverlay):
     def _set_status(self, text: str) -> None:
         self._status_lbl.setText(rv_safe(text))
 
+    @staticmethod
+    def _event_presentation(kind: str) -> tuple[str, str, str]:
+        """Rótulo e nível apenas para tipos emitidos pelo detector/monitor."""
+        levels = {
+            "person": ("PESSOA DETECTADA", "CRÍTICO", C.RED),
+            "motion": ("MOVIMENTO DETECTADO", "ATENÇÃO", C.ACC),
+            "connection_lost": ("CÂMERA DESCONECTADA", "AVISO", C.RED),
+            "connection_restored": ("CONEXÃO RESTABELECIDA", "INFO", C.GREEN),
+            "persistence_error": ("FALHA NO HISTÓRICO", "AVISO", C.RED),
+        }
+        return levels.get(str(kind or ""), (rv_safe(kind or "EVENTO").upper(), "INFO", C.TEXT_DIM))
+
     def _clear_security_alert(self) -> None:
         self._alert_banner.hide()
         self._alert_banner.clear()
@@ -2998,9 +3010,14 @@ class ResidentialVisionOverlay(_HudOverlay):
             "background: transparent; border: 0;")
         events = rv.load_events(limit=12)
         self._metric_alerts.setText(str(len(events)).zfill(2))
-        self._events.setPlainText("\n".join(
-            f"{e.get('time', '?')} {e.get('camera_name', '?')}: {e.get('kind')}"
-            for e in events) or "Nenhum evento registrado.")
+        history = []
+        for event in events:
+            label, level, _color = self._event_presentation(event.get("kind", ""))
+            history.append(
+                f"[{level}] {event.get('time', '?')} · "
+                f"{rv_safe(event.get('camera_name') or 'Câmera')} · {label}"
+            )
+        self._events.setPlainText("\\n".join(history) or "Nenhum evento registrado.")
 
     def _on_pick(self, item, _prev=None):
         if item is None:
@@ -3185,14 +3202,19 @@ class ResidentialVisionOverlay(_HudOverlay):
         camera_name = rv_safe(event.get("camera_name") or "Câmera")
         kind = rv_safe(event.get("kind") or "evento")
         stamp = rv_safe(event.get("time") or time.strftime("%H:%M:%S"))
-        self._events.append(f"⚠ {stamp}  {camera_name}: {kind}")
+        label, level, color = self._event_presentation(kind)
+        detail = rv_safe(event.get("detail", ""))
         self._refresh()
-        # Banner separado: _refresh atualiza telemetria/lista sem ocultar o alerta.
+        # _refresh recompõe o histórico persistido; o banner destaca o evento atual.
+        suffix = f" · {detail}" if detail else ""
         self._alert_banner.setText(
-            f"⚠  ALERTA DE SEGURANÇA  ·  {camera_name}  ·  {kind}  ·  {stamp}")
+            f"{level}  ·  {label}  ·  {camera_name}  ·  {stamp}{suffix}")
+        self._alert_banner.setStyleSheet(
+            f"color: {color}; background: rgba(12, 18, 24, 230); "
+            f"border: 1px solid {color}; border-radius: 4px; padding: 7px;")
         self._alert_banner.show()
         self._alert_timer.start(12000)
-        self._set_status(f"ALERTA DE SEGURANÇA · {camera_name} · {kind}")
+        self._set_status(f"{level} · {camera_name} · {label}")
 
     def _toggle_preview(self):
         self._preview_on = not self._preview_on
