@@ -665,7 +665,7 @@ def test_energy_conduits_react_to_voice_activity_with_two_light_packets():
 
 
 def test_avatar_speaking_mouth_uses_theme_tinted_depth_gradient():
-    avatar = AVATAR.read_text(encoding="utf-8")
+    avatar = (ROOT / "core" / "avatar.py").read_text(encoding="utf-8")
     assert "QColor, QLinearGradient, QPainter" in avatar
     assert "mouth_bounds = inner.boundingRect()" in avatar
     assert "mouth_light = QLinearGradient(" in avatar
