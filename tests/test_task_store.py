@@ -64,5 +64,20 @@ class DurableTaskStoreTests(unittest.TestCase):
         self.assertIsNotNone(task_store.find_task("keep"))
 
 
+    def test_summary_counts_due_unverified_without_claiming_completion(self):
+        from datetime import datetime, timedelta
+        due = (datetime.now() - timedelta(minutes=1)).isoformat(timespec="minutes")
+        task_store.create_task("summary-past", due, "Past", "windows")
+        task_store.update_task("summary-past", "scheduled")
+        task_store.create_task("summary-future", "2099-12-25T10:00", "Future", "windows")
+        summary = task_store.summarize_tasks()
+        self.assertEqual(summary["total"], 2)
+        self.assertEqual(summary["due_unverified"], 1)
+        self.assertEqual(summary["pending"], 1)
+        self.assertEqual(summary["scheduled"], 0)
+        self.assertEqual(summary["next_due"], "2099-12-25T10:00")
+        self.assertEqual(task_store.find_task("summary-past")["status"], "scheduled")
+
+
 if __name__ == "__main__":
     unittest.main()
