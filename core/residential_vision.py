@@ -848,8 +848,8 @@ def _open_capture(url: str, open_timeout_ms: int = 5000,
     import cv2
     pinned = validate_target(url, allowed_subnets)
     url = _replace_host(url, pinned)
-    timeout_ms = max(250, min(60000, int(open_timeout_ms)))
-    read_ms = max(250, min(60000, int(read_timeout_ms)))
+    timeout_ms = int(_bounded_timeout(float(open_timeout_ms) / 1000.0, default=5.0) * 1000)
+    read_ms = int(_bounded_timeout(float(read_timeout_ms) / 1000.0, default=5.0) * 1000)
     # Windows MSMF/DSHOW backends ignore FFmpeg's network timeouts; network
     # streams go straight to FFmpeg with bounded open/read timeouts.
     is_network = url.lower().startswith(("rtsp://", "rtsps://", "http://", "https://"))
@@ -1380,102 +1380,6 @@ def hardware_info() -> dict:
     }
 
 
-def _open_capture(url: str, open_timeout_ms: int = 5000,
-                  read_timeout_ms: int = 5000,
-                  allowed_subnets: Iterable = ()):
-    """Valida/pina o IP e abre o stream com timeouts para RTSP offline.
-
-    A validação acontece imediatamente antes da abertura e o hostname é
-    substituído pelo IP validado, fechando a janela de DNS rebinding. OpenCV
-    aceita ``CAP_PROP_OPEN_TIMEOUT_MSEC`` / ``READ_TIMEOUT_MSEC`` no backend
-    FFmpeg; câmeras inacessíveis falham em vez de bloquear a thread.
-    """
-    import cv2
-    pinned = validate_target(url, allowed_subnets)
-    url = _replace_host(url, pinned)
-    timeout_ms = max(250, min(60000, int(open_timeout_ms)))
-    read_ms = max(250, min(60000, int(read_timeout_ms)))
-    # Windows MSMF/DSHOW backends ignore FFmpeg's network timeouts; network
-    # streams go straight to FFmpeg with bounded open/read timeouts.
-    is_network = url.lower().startswith(("rtsp://", "rtsps://", "http://", "https://"))
-    prefer = () if is_network else (
-        (cv2.CAP_MSMF, cv2.CAP_DSHOW) if os.name == "nt" else ())
-    for api in prefer:
-        try:
-            cap = cv2.VideoCapture(url, api)
-            if cap.isOpened():
-                return cap
-            cap.release()
-        except Exception:
-            pass
-    # RTSP sobre TCP evita perda de frames em Wi-Fi; não afeta webcam local.
-    if url.lower().startswith("rtsp://"):
-        os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
-    params = []
-    open_prop = getattr(cv2, "CAP_PROP_OPEN_TIMEOUT_MSEC", None)
-    read_prop = getattr(cv2, "CAP_PROP_READ_TIMEOUT_MSEC", None)
-    if open_prop is not None:
-        params.extend([open_prop, timeout_ms])
-    if read_prop is not None:
-        params.extend([read_prop, read_ms])
-    backend = getattr(cv2, "CAP_FFMPEG", 0)
-    if is_network:
-        # Never silently fall back to an unbounded RTSP/HTTP open: some OpenCV
-        # builds lack FFmpeg timeout properties or reject the params overload.
-        # A clear failure is safer than freezing a worker indefinitely.
-        if not params:
-            raise RuntimeError(
-                "OpenCV/FFmpeg não oferece propriedades de timeout para fluxo de rede."
-            )
-        try:
-            return cv2.VideoCapture(url, backend, params)
-        except (TypeError, ValueError) as exc:
-            raise RuntimeError(
-                "Backend FFmpeg não aceitou timeouts de abertura/leitura."
-            ) from exc
-    if params:
-        try:
-            return cv2.VideoCapture(url, backend, params)
-        except (TypeError, ValueError):
-            pass
-    return cv2.VideoCapture(url)
-
-
-def test_camera(cam: dict, timeout: float = 3.0) -> dict:
-    """Testa conexão e captura de 1 frame. Nunca devolve URL nem senha."""
-    import cv2
-    url = camera_url(cam)
-    validate_target(url, cam.get("allowed_subnets"))
-    limit_ms = max(250, min(60000, int(float(timeout) * 1000)))
-    started = time.monotonic()
-    cap = None
-    try:
-        cap = _open_capture(url, limit_ms, limit_ms, cam.get("allowed_subnets"))
-        if not cap.isOpened():
-            return {"ok": False, "error": "Não foi possível abrir o fluxo da câmera."}
-        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-        ok, frame = cap.read()
-        if not ok or frame is None:
-            return {"ok": False, "error": "Câmera aberta, mas sem imagem (verifique RTSP/usuário)."}
-        if (time.monotonic() - started) > float(timeout) + 0.5:
-            return {"ok": False, "error": "Tempo limite excedido ao aguardar a câmera."}
-        return {
-            "ok": True,
-            "width": int(frame.shape[1]),
-            "height": int(frame.shape[0]),
-            "fps": round(float(cap.get(cv2.CAP_PROP_FPS) or 0), 1),
-            "latency_ms": int((time.monotonic() - started) * 1000),
-            "backend": hardware_info()["backend"],
-            "error": "",
-        }
-    except Exception as e:
-        return {"ok": False, "error": redact(str(e), [str(cam.get("password") or "")])}
-    finally:
-        if cap is not None:
-            try:
-                cap.release()
-            except Exception:
-                pass
 
 
 def capture_snapshot(cam: dict, save: bool = True) -> tuple[Optional[bytes], dict]:
