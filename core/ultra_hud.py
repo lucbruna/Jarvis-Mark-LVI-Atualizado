@@ -355,7 +355,7 @@ class _SystemStatusDialog(QDialog):
 class _NeuralReactorDialog(QDialog):
     """Interactive reactor view; reports observable app/host telemetry, not invented model internals."""
 
-    def __init__(self, command_callback=None, security_callback=None, parent=None):
+    def __init__(self, command_callback=None, parent=None, security_callback=None):
         super().__init__(parent)
         self.command_callback = command_callback
         self.security_callback = security_callback
