@@ -22,6 +22,7 @@ args = [
     "--include-package=plugins", "--include-package=providers",
     "--include-package=memory", "--include-package=dashboard",
     "--include-data-file=core/prompt.txt=core/prompt.txt",
+    "--include-data-file=core/face_model.obj=core/face_model.obj",
     "--include-data-dir=dashboard/static=dashboard/static",
     "--include-data-dir=config/i18n=config/i18n",
     "--output-dir=dist_nuitka",
