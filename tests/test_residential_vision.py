@@ -532,3 +532,39 @@ def test_onvif_discovery_ui_fills_host_not_soap_management_url():
     assert "não é o URI RTSP de vídeo" in body
     assert "O teste usará RTSP padrão" in body
 
+def test_camera_module_has_no_shadowed_capture_implementations():
+    source = (ROOT / "core" / "residential_vision.py").read_text(
+        encoding="utf-8", errors="replace")
+    assert len([line for line in source.splitlines()
+                if line.startswith("def _open_capture(")]) == 1
+    assert len([line for line in source.splitlines()
+                if line.startswith("def test_camera(")]) == 1
+    active_test = source[source.index("def test_camera("):
+                         source.index("\ndef capture_snapshot(", source.index("def test_camera("))]
+    assert "_bounded_timeout(timeout" in active_test
+
+
+def test_open_capture_normalizes_non_finite_timeout_values(monkeypatch):
+    import types
+
+    calls = []
+    class FakeCapture:
+        def isOpened(self):
+            return False
+        def release(self):
+            pass
+
+    fake_cv2 = types.SimpleNamespace(
+        CAP_MSMF=1400, CAP_DSHOW=700, CAP_PROP_OPEN_TIMEOUT_MSEC=53,
+        CAP_PROP_READ_TIMEOUT_MSEC=54, CAP_FFMPEG=1900,
+        VideoCapture=lambda *args: (calls.append(args) or FakeCapture()),
+    )
+    monkeypatch.setitem(sys.modules, "cv2", fake_cv2)
+    monkeypatch.setattr(rv, "validate_target", lambda url, allowed=(): "192.168.1.10")
+    monkeypatch.setattr(rv, "_replace_host", lambda url, host: url)
+    with pytest.raises(RuntimeError, match="Backend FFmpeg"):
+        rv._open_capture("rtsp://192.168.1.10/stream", float("inf"), float("nan"))
+    assert calls
+    assert calls[0][2][1] == 5000
+    assert calls[0][2][3] == 5000
+
