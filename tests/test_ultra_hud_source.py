@@ -605,3 +605,13 @@ def test_avatar_eyes_have_layered_iris_halo_rim_and_specular_catchlight():
     assert "rad * 0.42" in avatar
     assert "Off-axis catchlight" in avatar
     assert "QColor(230, 255, 255)" in avatar
+
+
+def test_avatar_has_cinematic_forehead_and_cheek_light_layers():
+    avatar = (ROOT / "core" / "avatar.py").read_text(encoding="utf-8")
+    assert "Soft key/fill lighting across the forehead and cheek planes" in avatar
+    assert "(-0.02, -0.30, 0.30, 0.62)" in avatar
+    assert "(-0.29, 0.12, 0.24, 0.48)" in avatar
+    assert "(0.29, 0.12, 0.24, 0.48)" in avatar
+    assert "QRadialGradient(face_cx + ox * r, face_cy + oy * r, light_r)" in avatar
+    assert "p.restore()" in avatar
