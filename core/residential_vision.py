@@ -1093,6 +1093,9 @@ class ResidentialMonitor:
         self._listeners: list[Callable[[dict], None]] = []
         self._captures: dict[str, dict] = {}
         self._status: dict[str, dict] = {}
+        # Small, in-memory preview frames copied from the existing monitor
+        # capture. ULTRA reads this cache; it never opens another RTSP stream.
+        self._latest_frames: dict[str, object] = {}
         # Serializa start/stop inclusive durante o join: sem isso, um start
         # imediato após stop poderia limpar o Event enquanto a thread antiga
         # ainda está viva e criar dois loops de captura simultâneos.
@@ -1120,6 +1123,12 @@ class ResidentialMonitor:
         """Estado atual (online/offline/retry) de cada câmera monitorada."""
         with self._captures_lock:
             return dict(self._status)
+
+    def latest_frame(self, camera_id: str):
+        """Return a detached preview frame from the existing monitor capture."""
+        with self._captures_lock:
+            frame = self._latest_frames.get(str(camera_id))
+            return frame.copy() if frame is not None else None
 
     def start(self) -> bool:
         # start/stop são transações: nunca rearmar o Event enquanto uma thread
@@ -1162,6 +1171,7 @@ class ResidentialMonitor:
                         self._release_entry(entry)
                     self._captures.clear()
                     self._status.clear()
+                    self._latest_frames.clear()
                 self._online.clear()
 
     @staticmethod
@@ -1215,6 +1225,7 @@ class ResidentialMonitor:
                             self._release_entry(self._captures.pop(cid))
                             self._online.discard(cid)
                             self._status.pop(cid, None)
+                            self._latest_frames.pop(cid, None)
                 for cid, cam in enabled.items():
                     if self._stop.is_set():
                         break
@@ -1246,6 +1257,8 @@ class ResidentialMonitor:
                         ok, frame = False, None
                     if not ok or frame is None:
                         self._release_entry(entry)
+                        with self._captures_lock:
+                            self._latest_frames.pop(cid, None)
                         entry["failures"] += 1
                         backoff = min(300.0,
                                       5.0 * (2 ** min(entry["failures"] - 1, 6)))
@@ -1262,11 +1275,26 @@ class ResidentialMonitor:
                                         "kind": "connection_lost", "detail": ""})
                         continue
                     entry["failures"] = 0
+                    try:
+                        import cv2
+                        preview = frame
+                        height, width = frame.shape[:2]
+                        if width > 480 or height > 360:
+                            scale = min(480.0 / width, 360.0 / height)
+                            preview = cv2.resize(
+                                frame, (max(1, int(width * scale)), max(1, int(height * scale))),
+                                interpolation=cv2.INTER_AREA,
+                            )
+                        preview = preview.copy()
+                    except Exception:
+                        preview = None
                     with self._captures_lock:
                         self._status[cid] = {
                             "name": cam.get("name", ""), "state": "online",
                             "retry_in": 0.0,
                         }
+                        if preview is not None:
+                            self._latest_frames[cid] = preview
                     if cid not in self._online:
                         self._online.add(cid)
                         self._emit({"camera_id": cid,
@@ -1280,4 +1308,5 @@ class ResidentialMonitor:
                 for entry in self._captures.values():
                     self._release_entry(entry)
                 self._captures.clear()
+                self._latest_frames.clear()
             self._online.clear()
