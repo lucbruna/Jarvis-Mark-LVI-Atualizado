@@ -260,6 +260,42 @@ class _HandWorker(QThread):
 
 
 
+class _ExecutionSnapshotWorker(QThread):
+    """Collect process and task snapshots off the Qt UI thread."""
+    completed = pyqtSignal(object)
+
+    def run(self):
+        result = {"processes": None, "tasks": None, "errors": []}
+        try:
+            from plugins import process_manager
+            rows = process_manager._snapshot(with_cpu=False)
+            rows.sort(key=lambda row: float(row.get("mem_mb") or 0), reverse=True)
+            result["processes"] = {
+                "count": len(rows),
+                "top": [
+                    {
+                        "pid": int(row.get("pid") or 0),
+                        "name": str(row.get("name") or "?")[:32],
+                        "cpu": float(row.get("cpu") or 0.0),
+                        "mem_mb": float(row.get("mem_mb") or 0.0),
+                        "status": str(row.get("status") or "?")[:20],
+                    }
+                    for row in rows[:10]
+                ],
+            }
+        except Exception as exc:
+            result["errors"].append(f"processes:{type(exc).__name__}")
+        try:
+            from core import task_store
+            result["tasks"] = {
+                "summary": task_store.summarize_tasks(),
+                "recent": task_store.list_tasks(limit=20),
+            }
+        except Exception as exc:
+            result["errors"].append(f"tasks:{type(exc).__name__}")
+        self.completed.emit(result)
+
+
 class _SystemStatusDialog(QDialog):
     """Live, non-blocking hardware and OS telemetry for the ULTRA dashboard."""
 
@@ -298,31 +334,26 @@ class _SystemStatusDialog(QDialog):
         self._note.setWordWrap(True)
         self._note.setStyleSheet("color:#568b9d;padding:8px;")
         layout.addWidget(self._note)
-        self._tasks_button = QPushButton("OPEN TASK HISTORY")
+        self._tasks_button = QPushButton("OPEN EXECUTION CENTER")
         self._tasks_button.setStyleSheet(
             "QPushButton{color:#aaf5ff;background:#08283a;border:1px solid #19728c;"
             "padding:9px;font:bold 10px Consolas;} QPushButton:hover{background:#10435a;}"
         )
-        self._tasks_button.clicked.connect(self._show_task_history)
+        self._tasks_button.clicked.connect(self._show_execution_center)
         layout.addWidget(self._tasks_button)
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.refresh_metrics)
         self._timer.start(1500)
+        self._execution_worker = None
+        self._execution_snapshot = None
+        self._execution_timer = QTimer(self)
+        self._execution_timer.timeout.connect(self._request_execution_snapshot)
+        self._execution_timer.start(5000)
+        self._request_execution_snapshot()
         self.refresh_metrics()
 
     def refresh_metrics(self):
-        # Task telemetry is independent of psutil and remains available even
-        # when hardware monitoring is unavailable.
-        try:
-            from core import task_store
-            summary = task_store.summarize_tasks()
-            self._values["tasks"].setText(
-                f'{summary["total"]} total · {summary["scheduled"]} scheduled · '
-                f'{summary["pending"]} pending · {summary["due_unverified"]} unverified · '
-                f'{summary["failed"]} failed'
-            )
-        except Exception as exc:
-            self._values["tasks"].setText(f"Ledger unavailable · {type(exc).__name__}")
+        # Process and task snapshots are collected asynchronously below.
         if psutil is None:
             self._values["cpu"].setText("psutil unavailable")
             self._values["memory"].setText("psutil unavailable")
@@ -354,27 +385,97 @@ class _SystemStatusDialog(QDialog):
         except Exception as exc:
             self._note.setText(f"Telemetry error: {type(exc).__name__}: {exc}")
 
-    def _show_task_history(self):
-        try:
-            from core import task_store
-            tasks = task_store.list_tasks(limit=50)
-        except Exception as exc:
-            QMessageBox.warning(
-                self, "JARVIS TASK HISTORY",
-                f"Não foi possível ler o histórico local: {type(exc).__name__}.",
-            )
+    def _request_execution_snapshot(self):
+        worker = self._execution_worker
+        if worker is not None and worker.isRunning():
             return
-        if not tasks:
-            body = "Nenhuma tarefa registrada no histórico local do JARVIS."
+        worker = _ExecutionSnapshotWorker(self)
+        self._execution_worker = worker
+        worker.completed.connect(self._apply_execution_snapshot)
+        worker.finished.connect(self._execution_worker_finished)
+        worker.start()
+
+    def _execution_worker_finished(self):
+        worker = self._execution_worker
+        if worker is not None and not worker.isRunning():
+            self._execution_worker = None
+            worker.deleteLater()
+
+    def _apply_execution_snapshot(self, snapshot):
+        self._execution_snapshot = snapshot
+        processes = snapshot.get("processes")
+        if processes is None:
+            self._values["processes"].setText("Process snapshot unavailable")
         else:
-            lines = ["HISTÓRICO LOCAL · até 50 tarefas mais próximas"]
-            for item in tasks:
-                due = str(item.get("due_at") or "horário desconhecido")
-                status = str(item.get("status") or "unknown").upper()
-                message = str(item.get("message") or "")[:100]
-                lines.append(f"• {due}  |  {status}\n  {message}")
-            body = "\n\n".join(lines)
-        QMessageBox.information(self, "JARVIS TASK HISTORY", body)
+            top = processes.get("top") or []
+            leaders = ", ".join(
+                f'{row["name"]} {row["mem_mb"]:.0f}MB' for row in top[:2]
+            ) or "no process details"
+            self._values["processes"].setText(
+                f'{processes["count"]} active · {leaders}'
+            )
+        tasks = snapshot.get("tasks")
+        if tasks is None:
+            self._values["tasks"].setText("Task ledger unavailable")
+        else:
+            summary = tasks["summary"]
+            self._values["tasks"].setText(
+                f'{summary["total"]} total · {summary["scheduled"]} scheduled · '
+                f'{summary["pending"]} pending · {summary["due_unverified"]} unverified · '
+                f'{summary["failed"]} failed'
+            )
+        errors = snapshot.get("errors") or []
+        if errors:
+            self._note.setText("Execution snapshot partial · " + ", ".join(errors))
+        else:
+            self._note.setText(
+                "Execution snapshot refreshed in background · process command lines and credentials are not exposed."
+            )
+
+    def _show_execution_center(self):
+        snapshot = self._execution_snapshot or {}
+        lines = ["JARVIS ULTRA · EXECUTION CENTER", ""]
+        processes = snapshot.get("processes")
+        if processes is None:
+            lines.append("PROCESSES: unavailable")
+        else:
+            lines.append(f'PROCESSES: {processes["count"]} active')
+            for row in processes.get("top", []):
+                lines.append(
+                    f'  PID {row["pid"]} · {row["name"]} · '
+                    f'{row["cpu"]:.1f}% CPU · {row["mem_mb"]:.1f} MB · {row["status"]}'
+                )
+        lines.append("")
+        tasks = snapshot.get("tasks")
+        if tasks is None:
+            lines.append("TASKS: local ledger unavailable")
+        else:
+            summary = tasks["summary"]
+            lines.append(
+                f'TASKS: {summary["total"]} total · {summary["scheduled"]} scheduled · '
+                f'{summary["pending"]} pending · {summary["due_unverified"]} due/unverified · '
+                f'{summary["failed"]} failed · {summary["cancelled"]} cancelled · '
+                f'{summary["missing"]} missing'
+            )
+            lines.append("RECENT TASKS:")
+            for item in tasks.get("recent", []):
+                lines.append(
+                    f'  {str(item.get("due_at") or "?")} · '
+                    f'{str(item.get("status") or "unknown").upper()} · '
+                    f'{str(item.get("message") or "")[:90]}'
+                )
+        QMessageBox.information(self, "JARVIS EXECUTION CENTER", "\n".join(lines))
+
+    def closeEvent(self, event):
+        self._timer.stop()
+        self._execution_timer.stop()
+        worker = self._execution_worker
+        if worker is not None and worker.isRunning():
+            if not worker.wait(1500):
+                worker.finished.connect(self.close)
+                event.ignore()
+                return
+        super().closeEvent(event)
 
     @classmethod
     def _gpu_status(cls):
