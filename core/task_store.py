@@ -60,7 +60,7 @@ def list_tasks(limit: int = 50) -> list[dict]:
     with _lock:
         tasks = list(_read()["tasks"])
     tasks.sort(key=lambda item: (item.get("due_at", ""), item.get("created_at", "")))
-    return tasks[-max(1, min(int(limit), 200)):]
+    return tasks[:max(1, min(int(limit), 200))]
 
 
 def find_task(task_id: str) -> dict | None:
