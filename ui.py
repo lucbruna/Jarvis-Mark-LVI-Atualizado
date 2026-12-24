@@ -2977,10 +2977,14 @@ class ResidentialVisionOverlay(_HudOverlay):
         for c in cams:
             st = status.get(c["id"], {}).get("state", "")
             flag = "  ●" if c.get("enabled") else ""
+            camera_status = status.get(c["id"], {})
             if st == "offline":
-                flag += "  ⚠ offline"
+                retry = max(0, int(camera_status.get("retry_in", 0) + 0.5))
+                attempts = int(camera_status.get("retry_count", 0) or 0)
+                reason = str(camera_status.get("last_error") or "Sem sinal")
+                flag += f"  ⚠ offline · {reason} · tentativa {attempts} · retry {retry}s"
             elif st == "online":
-                flag += "  ✓"
+                flag += "  ✓ online"
             item = QListWidgetItem(
                 f"{c.get('name', '?')}  [{c['id']}]  {c['kind']} {c['host']}{flag}")
             item.setData(Qt.ItemDataRole.UserRole, c["id"])
