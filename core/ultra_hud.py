@@ -1250,13 +1250,31 @@ class UltraHudOverlay(QWidget):
         p.drawEllipse(int(cx-radius*.79), int(cy-radius*.79),
                       int(radius*1.58), int(radius*1.58))
 
+        # A vertical portrait rim gives the face a distinct holographic
+        # silhouette instead of letting it disappear into the reactor rings.
+        portrait_rx = radius * 0.77
+        portrait_ry = radius * 0.96
+        p.save()
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(activity_accent.red(), activity_accent.green(),
+                             activity_accent.blue(), int(38 + 42 * energy_strength)), 1.15))
+        p.drawArc(int(cx - portrait_rx), int(cy - portrait_ry),
+                  int(portrait_rx * 2), int(portrait_ry * 2),
+                  28 * 16, 124 * 16)
+        p.setPen(QPen(QColor(activity_primary.red(), activity_primary.green(),
+                             activity_primary.blue(), int(28 + 38 * energy_strength)), 1.0))
+        p.drawArc(int(cx - portrait_rx), int(cy - portrait_ry),
+                  int(portrait_rx * 2), int(portrait_ry * 2),
+                  208 * 16, 124 * 16)
+        p.restore()
+
         # The measured human face is the foreground centrepiece. The original
         # reactor rings remain behind it as a holographic frame.
         if self._avatar is not None:
             p.save()
             try:
                 self._avatar.paint(
-                    p, cx, cy, radius * 0.72,
+                    p, cx, cy, radius * 0.82,
                     activity_primary, activity_accent, QColor(4, 15, 30),
                 )
             finally:
