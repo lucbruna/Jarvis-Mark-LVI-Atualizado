@@ -31,6 +31,7 @@ from __future__ import annotations
 import base64
 import ipaddress
 import json
+import math
 import os
 import re
 import socket
@@ -765,7 +766,565 @@ def parse_probe_matches(xml_text: str) -> list[dict]:
     return found
 
 
+def _bounded_timeout(value, default: float = 3.0,
+                     minimum: float = 0.25, maximum: float = 60.0) -> float:
+    """Normaliza timeouts externos e impede espera infinita ou excessiva."""
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError, OverflowError):
+        seconds = float(default)
+    if not math.isfinite(seconds):
+        seconds = float(default)
+    return max(float(minimum), min(float(maximum), seconds))
+
+
 def discover_onvif(timeout: float = 2.0,
+                   allowed_subnets: Iterable = ()) -> list[dict]:
+    """Descobre câmeras ONVIF na LAN por WS-Discovery multicast (opt-in)."""
+    nets = _parse_cidrs(allowed_subnets)
+    discovery_timeout = _bounded_timeout(timeout, default=2.0, minimum=0.2, maximum=5.0)
+    packet = _PROBE_XML.format(uid=uuid.uuid4()).encode("utf-8")
+    results: list[dict] = []
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
+        sock.settimeout(discovery_timeout)
+        sock.sendto(packet, (_ONVIF_MULTICAST, _ONVIF_PORT))
+        deadline = time.monotonic() + discovery_timeout
+        while time.monotonic() < deadline:
+            try:
+                data, addr = sock.recvfrom(65535)
+            except socket.timeout:
+                break
+            if not is_lan_address(addr[0], nets):
+                continue
+            for item in parse_probe_matches(data.decode("utf-8", "replace")):
+                if not is_lan_address(item["host"], nets):
+                    continue
+                if all(x["host"] != item["host"] for x in results):
+                    results.append(item)
+    except OSError:
+        return results
+    finally:
+        try:
+            sock.close()
+        except Exception:
+            pass
+    return results
+
+
+# ── Captura com OpenCV (lazy, CPU-first, aceleração opcional) ────────────────
+
+def hardware_info() -> dict:
+    """Relata backend e aceleração disponível sem exigir GPU."""
+    try:
+        import cv2
+    except ImportError:
+        return {"opencv": False, "cuda": False, "backend": "none"}
+    cuda = False
+    try:
+        cuda = cv2.cuda.getCudaEnabledDeviceCount() > 0
+    except Exception:
+        pass
+    return {
+        "opencv": True,
+        "cuda": cuda,
+        "backend": "CUDA (opcional)" if cuda else "CPU (OpenCV)",
+        "version": getattr(cv2, "__version__", ""),
+    }
+
+
+def _open_capture(url: str, open_timeout_ms: int = 5000,
+                  read_timeout_ms: int = 5000,
+                  allowed_subnets: Iterable = ()):
+    """Valida/pina o IP e abre o stream com timeouts para RTSP offline.
+
+    A validação acontece imediatamente antes da abertura e o hostname é
+    substituído pelo IP validado, fechando a janela de DNS rebinding. OpenCV
+    aceita ``CAP_PROP_OPEN_TIMEOUT_MSEC`` / ``READ_TIMEOUT_MSEC`` no backend
+    FFmpeg; câmeras inacessíveis falham em vez de bloquear a thread.
+    """
+    import cv2
+    pinned = validate_target(url, allowed_subnets)
+    url = _replace_host(url, pinned)
+    timeout_ms = max(250, min(60000, int(open_timeout_ms)))
+    read_ms = max(250, min(60000, int(read_timeout_ms)))
+    # Windows MSMF/DSHOW backends ignore FFmpeg's network timeouts; network
+    # streams go straight to FFmpeg with bounded open/read timeouts.
+    is_network = url.lower().startswith(("rtsp://", "rtsps://", "http://", "https://"))
+    prefer = () if is_network else (
+        (cv2.CAP_MSMF, cv2.CAP_DSHOW) if os.name == "nt" else ())
+    for api in prefer:
+        try:
+            cap = cv2.VideoCapture(url, api)
+            if cap.isOpened():
+                return cap
+            cap.release()
+        except Exception:
+            pass
+    # RTSP sobre TCP evita perda de frames em Wi-Fi; não afeta webcam local.
+    if url.lower().startswith("rtsp://"):
+        os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
+    params = []
+    open_prop = getattr(cv2, "CAP_PROP_OPEN_TIMEOUT_MSEC", None)
+    read_prop = getattr(cv2, "CAP_PROP_READ_TIMEOUT_MSEC", None)
+    if open_prop is not None:
+        params.extend([open_prop, timeout_ms])
+    if read_prop is not None:
+        params.extend([read_prop, read_ms])
+    backend = getattr(cv2, "CAP_FFMPEG", 0)
+    if is_network:
+        # Never silently fall back to an unbounded RTSP/HTTP open: some OpenCV
+        # builds lack FFmpeg timeout properties or reject the params overload.
+        # A clear failure is safer than freezing a worker indefinitely.
+        if not params:
+            raise RuntimeError(
+                "OpenCV/FFmpeg não oferece propriedades de timeout para fluxo de rede."
+            )
+        try:
+            return cv2.VideoCapture(url, backend, params)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(
+                "Backend FFmpeg não aceitou timeouts de abertura/leitura."
+            ) from exc
+    if params:
+        try:
+            return cv2.VideoCapture(url, backend, params)
+        except (TypeError, ValueError):
+            pass
+    return cv2.VideoCapture(url)
+
+
+def test_camera(cam: dict, timeout: float = 3.0) -> dict:
+    """Testa conexão e captura de 1 frame. Nunca devolve URL nem senha."""
+    import cv2
+    url = camera_url(cam)
+    validate_target(url, cam.get("allowed_subnets"))
+    timeout_s = _bounded_timeout(timeout, default=3.0, minimum=0.25, maximum=60.0)
+    limit_ms = int(timeout_s * 1000)
+    started = time.monotonic()
+    cap = None
+    try:
+        cap = _open_capture(url, limit_ms, limit_ms, cam.get("allowed_subnets"))
+        if not cap.isOpened():
+            return {"ok": False, "error": "Não foi possível abrir o fluxo da câmera."}
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            return {"ok": False, "error": "Câmera aberta, mas sem imagem (verifique RTSP/usuário)."}
+        if (time.monotonic() - started) > timeout_s + 0.5:
+            return {"ok": False, "error": "Tempo limite excedido ao aguardar a câmera."}
+        return {
+            "ok": True,
+            "width": int(frame.shape[1]),
+            "height": int(frame.shape[0]),
+            "fps": round(float(cap.get(cv2.CAP_PROP_FPS) or 0), 1),
+            "latency_ms": int((time.monotonic() - started) * 1000),
+            "backend": hardware_info()["backend"],
+            "error": "",
+        }
+    except Exception as e:
+        return {"ok": False, "error": redact(str(e), [str(cam.get("password") or "")])}
+    finally:
+        if cap is not None:
+            try:
+                cap.release()
+            except Exception:
+                pass
+
+
+def capture_snapshot(cam: dict, save: bool = True) -> tuple[Optional[bytes], dict]:
+    """Captura um JPEG; valida a política LAN antes de abrir o stream."""
+    url = camera_url(cam)
+    allowed = cam.get("allowed_subnets")
+    validate_target(url, allowed)
+    cap = None
+    try:
+        cap = _open_capture(url, allowed_subnets=allowed)
+        if not cap.isOpened():
+            return None, {"ok": False, "error": "Câmera indisponível."}
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            return None, {"ok": False, "error": "Sem imagem da câmera."}
+        import cv2
+        ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
+        if not ok:
+            return None, {"ok": False, "error": "Falha ao codificar imagem."}
+        data = buf.tobytes()
+        path = ""
+        if save:
+            SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
+            safe = re.sub(r"[^a-zA-Z0-9_-]", "_", str(cam.get("id") or "cam"))[:24]
+            unique = f"{int(time.time())}_{uuid.uuid4().hex[:6]}"
+            path = str(SNAPSHOT_DIR / f"{safe}_{unique}.jpg")
+            Path(path).write_bytes(data)
+            _restrict_permissions(Path(path))
+        return data, {"ok": True, "width": int(frame.shape[1]),
+                      "height": int(frame.shape[0]), "path": path}
+    except Exception as e:
+        return None, {"ok": False, "error": redact(str(e), [str(cam.get("password") or "")])}
+    finally:
+        if cap is not None:
+            try:
+                cap.release()
+            except Exception:
+                pass
+
+
+# ── Detecção leve de eventos ─────────────────────────────────────────────────
+
+@dataclass
+class _CameraState:
+    subtractor: object = None
+    hog: object = None
+    warmup: int = 0
+    last_person_check: float = 0.0
+    last_event: dict = field(default_factory=dict)
+    last_seen: float = 0.0
+
+
+class EventDetector:
+    """MOG2 para movimento + HOG para pessoas — CPU leve, sem rede."""
+
+    def __init__(self):
+        self._states: dict[str, _CameraState] = {}
+
+    def _state(self, camera_id: str) -> _CameraState:
+        return self._states.setdefault(camera_id, _CameraState())
+
+    def analyze(self, cam: dict, frame) -> list[dict]:
+        import cv2
+        import numpy as np
+        st = self._state(str(cam.get("id")))
+        small = cv2.resize(frame, (320, 240))
+        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+        gray = cv2.GaussianBlur(gray, (5, 5), 0)
+        now = time.time()
+        events = []
+
+        if cam.get("detect_motion", True):
+            if st.subtractor is None:
+                st.subtractor = cv2.createBackgroundSubtractorMOG2(
+                    history=300, varThreshold=36, detectShadows=False)
+            mask = st.subtractor.apply(gray)
+            # MOG2's first frames are still building the background model and
+            # report spurious motion; skip the first few frames.
+            st.warmup += 1
+            ratio = float(np.count_nonzero(mask) / mask.size)
+            if st.warmup > 3 and ratio > 0.035 and self._allowed(cam, "motion"):
+                events.append(self._make_event(cam, "motion", round(ratio, 3)))
+
+        if cam.get("detect_person", True) and now - st.last_person_check >= 2.0:
+            st.last_person_check = now
+            if st.hog is None:
+                st.hog = cv2.HOGDescriptor()
+                st.hog.setSVMDetector(cv2.HOGDescriptor_getDefaultPeopleDetector())
+            try:
+                rects, _ = st.hog.detectMultiScale(
+                    small, winStride=(8, 8), padding=(4, 4), scale=1.05)
+                if len(rects) and self._allowed(cam, "person"):
+                    events.append(self._make_event(cam, "person", len(rects)))
+            except Exception:
+                pass
+        return events
+
+    def _allowed(self, cam: dict, kind: str) -> bool:
+        st = self._state(str(cam.get("id")))
+        last = st.last_event.get(kind, 0.0)
+        cooldown = float(cam.get("cooldown_s") or _DEFAULT_COOLDOWN)
+        if time.time() - last < cooldown:
+            return False
+        st.last_event[kind] = time.time()
+        return True
+
+    @staticmethod
+    def _make_event(cam: dict, kind: str, detail) -> dict:
+        return {
+            "id": uuid.uuid4().hex[:12],
+            "camera_id": str(cam.get("id") or ""),
+            "camera_name": str(cam.get("name") or ""),
+            "kind": kind,
+            "detail": detail,
+            "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "ts": time.time(),
+        }
+
+
+def load_events(limit: int = 50) -> list[dict]:
+    """Eventos do mais recente para o mais antigo (lê também legados antigos)."""
+    with _IO_LOCK:
+        if not EVENTS_PATH.exists():
+            return []
+        try:
+            data = json.loads(EVENTS_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        items = data.get("events", []) if isinstance(data, dict) else []
+        if not isinstance(items, list):
+            return []
+        items = [e for e in items if isinstance(e, dict)]
+        items.sort(key=lambda e: float(e.get("ts") or 0.0), reverse=True)
+        return items[:max(1, int(limit))]
+
+
+def record_event(event: dict) -> dict:
+    with _IO_LOCK:
+        events = load_events(limit=MAX_EVENTS)
+        clean = {k: v for k, v in event.items()
+                 if k not in ("password", "url", "url_enc", "password_enc")}
+        clean.setdefault("id", uuid.uuid4().hex[:12])
+        clean.setdefault("time", time.strftime("%Y-%m-%d %H:%M:%S"))
+        clean.setdefault("ts", time.time())
+        events.insert(0, clean)
+        _atomic_json(EVENTS_PATH, {"version": 2, "events": events[:MAX_EVENTS]})
+        return clean
+
+
+class ResidentialMonitor:
+    """Thread única de vigilância opt-in, compartilhada entre HUD e plugin."""
+
+    _shared_instance = None
+    _shared_lock = threading.Lock()
+
+    @classmethod
+    def shared(cls, on_event: Optional[Callable[[dict], None]] = None,
+               interval: float = 1.5) -> "ResidentialMonitor":
+        """Instância única do processo; HUD e plugin sempre usam a mesma."""
+        with cls._shared_lock:
+            if cls._shared_instance is None:
+                cls._shared_instance = cls(on_event=on_event, interval=interval)
+            elif on_event is not None:
+                cls._shared_instance.add_listener(on_event)
+            return cls._shared_instance
+
+    def __init__(self, on_event: Optional[Callable[[dict], None]] = None,
+                 interval: float = 1.5):
+        self.interval = max(0.3, float(interval))
+        self.detector = EventDetector()
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._online: set[str] = set()
+        self._listeners: list[Callable[[dict], None]] = []
+        self._captures: dict[str, dict] = {}
+        self._status: dict[str, dict] = {}
+        # Small, in-memory preview frames copied from the existing monitor
+        # capture. ULTRA reads this cache; it never opens another RTSP stream.
+        self._latest_frames: dict[str, object] = {}
+        # Serializa start/stop inclusive durante o join: sem isso, um start
+        # imediato após stop poderia limpar o Event enquanto a thread antiga
+        # ainda está viva e criar dois loops de captura simultâneos.
+        self._lifecycle_lock = threading.Lock()
+        self._ctrl_lock = threading.RLock()
+        self._captures_lock = threading.RLock()
+        if on_event is not None:
+            self.add_listener(on_event)
+
+    @property
+    def running(self) -> bool:
+        return bool(self._thread and self._thread.is_alive() and not self._stop.is_set())
+
+    def add_listener(self, cb: Callable[[dict], None]) -> None:
+        with self._ctrl_lock:
+            if cb is not None and cb not in self._listeners:
+                self._listeners.append(cb)
+
+    def remove_listener(self, cb: Callable[[dict], None]) -> None:
+        with self._ctrl_lock:
+            if cb in self._listeners:
+                self._listeners.remove(cb)
+
+    def camera_status(self) -> dict[str, dict]:
+        """Estado atual (online/offline/retry) de cada câmera monitorada."""
+        with self._captures_lock:
+            return dict(self._status)
+
+    def latest_frame(self, camera_id: str):
+        """Return a detached preview frame from the existing monitor capture."""
+        with self._captures_lock:
+            frame = self._latest_frames.get(str(camera_id))
+            return frame.copy() if frame is not None else None
+
+    def start(self) -> bool:
+        # start/stop são transações: nunca rearmar o Event enquanto uma thread
+        # anterior ainda executa _loop. O retorno informa se a vigilância está
+        # efetivamente ativa, para que a interface não anuncie falso sucesso.
+        with self._lifecycle_lock:
+            with self._ctrl_lock:
+                th = self._thread
+                if th and th.is_alive() and not self._stop.is_set():
+                    return True
+                if th and th.is_alive():
+                    self._stop.set()
+            if th and th.is_alive() and th is not threading.current_thread():
+                th.join(timeout=8.0)
+            # Se o backend ainda estiver bloqueado, falha fechado: não cria um
+            # segundo loop concorrente. Uma nova tentativa poderá iniciar depois.
+            if th and th.is_alive():
+                return False
+            with self._ctrl_lock:
+                self._stop.clear()
+                self._thread = threading.Thread(
+                    target=self._loop, name="JarvisResidentialVision",
+                    daemon=True)
+                self._thread.start()
+                return self._thread.is_alive()
+
+    def stop(self) -> None:
+        with self._lifecycle_lock:
+            with self._ctrl_lock:
+                self._stop.set()
+                th = self._thread
+            # Aguarda o loop liberar as capturas na própria thread (evita release
+            # concorrente de decodificador FFmpeg). O timeout cobre o read timeout.
+            if (th and th.is_alive()
+                    and th is not threading.current_thread()):
+                th.join(timeout=8.0)
+            if th is None or not th.is_alive():
+                with self._captures_lock:
+                    for entry in self._captures.values():
+                        self._release_entry(entry)
+                    self._captures.clear()
+                    self._status.clear()
+                    self._latest_frames.clear()
+                self._online.clear()
+
+    @staticmethod
+    def _release_entry(entry: dict) -> None:
+        cap = entry.get("cap")
+        if cap is not None:
+            try:
+                cap.release()
+            except Exception:
+                pass
+        entry["cap"] = None
+
+    def _emit(self, event: dict) -> None:
+        err = ""
+        try:
+            record_event(event)
+        except Exception as e:
+            err = redact(str(e))
+            print(f"[ResidentialVision] Falha ao salvar histórico: {err}")
+        with self._ctrl_lock:
+            listeners = list(self._listeners)
+        for cb in listeners:
+            try:
+                cb(event)
+            except Exception:
+                pass
+        if err:
+            alert = {
+                "camera_id": str(event.get("camera_id") or ""),
+                "camera_name": str(event.get("camera_name") or "Histórico"),
+                "kind": "persistence_error",
+                "detail": err[:120],
+                "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "ts": time.time(),
+            }
+            for cb in listeners:
+                try:
+                    cb(alert)
+                except Exception:
+                    pass
+
+    def _loop(self) -> None:
+        try:
+            while not self._stop.is_set():
+                with _IO_LOCK:
+                    cams = load_cameras(include_secrets=True)
+                enabled = {str(c["id"]): c for c in cams if c.get("enabled")}
+                with self._captures_lock:
+                    for cid in list(self._captures):
+                        if cid not in enabled:
+                            self._release_entry(self._captures.pop(cid))
+                            self._online.discard(cid)
+                            self._status.pop(cid, None)
+                            self._latest_frames.pop(cid, None)
+                for cid, cam in enabled.items():
+                    if self._stop.is_set():
+                        break
+                    now = time.monotonic()
+                    url = camera_url(cam)
+                    with self._captures_lock:
+                        entry = self._captures.get(cid)
+                        if entry is None or entry["url"] != url:
+                            if entry is not None:
+                                self._release_entry(entry)
+                            entry = {"cap": None, "url": url, "next_try": 0.0,
+                                     "failures": 0}
+                            self._captures[cid] = entry
+                    if now < entry["next_try"]:
+                        with self._captures_lock:
+                            self._status[cid] = {
+                                "name": cam.get("name", ""), "state": "offline",
+                                "retry_in": round(entry["next_try"] - now, 1),
+                            }
+                        continue
+                    ok, frame = False, None
+                    try:
+                        if entry["cap"] is None or not entry["cap"].isOpened():
+                            entry["cap"] = _open_capture(
+                                url, 4000, 4000, cam.get("allowed_subnets"))
+                        if entry["cap"] is not None and entry["cap"].isOpened():
+                            ok, frame = entry["cap"].read()
+                    except Exception:
+                        ok, frame = False, None
+                    if not ok or frame is None:
+                        self._release_entry(entry)
+                        with self._captures_lock:
+                            self._latest_frames.pop(cid, None)
+                        entry["failures"] += 1
+                        backoff = min(300.0,
+                                      5.0 * (2 ** min(entry["failures"] - 1, 6)))
+                        entry["next_try"] = now + backoff
+                        with self._captures_lock:
+                            self._status[cid] = {
+                                "name": cam.get("name", ""), "state": "offline",
+                                "retry_in": round(backoff, 1),
+                            }
+                        if cid in self._online:
+                            self._online.discard(cid)
+                            self._emit({"camera_id": cid,
+                                        "camera_name": cam.get("name", ""),
+                                        "kind": "connection_lost", "detail": ""})
+                        continue
+                    entry["failures"] = 0
+                    try:
+                        import cv2
+                        preview = frame
+                        height, width = frame.shape[:2]
+                        if width > 480 or height > 360:
+                            scale = min(480.0 / width, 360.0 / height)
+                            preview = cv2.resize(
+                                frame, (max(1, int(width * scale)), max(1, int(height * scale))),
+                                interpolation=cv2.INTER_AREA,
+                            )
+                        preview = preview.copy()
+                    except Exception:
+                        preview = None
+                    with self._captures_lock:
+                        self._status[cid] = {
+                            "name": cam.get("name", ""), "state": "online",
+                            "retry_in": 0.0,
+                        }
+                        if preview is not None:
+                            self._latest_frames[cid] = preview
+                    if cid not in self._online:
+                        self._online.add(cid)
+                        self._emit({"camera_id": cid,
+                                    "camera_name": cam.get("name", ""),
+                                    "kind": "connection_restored", "detail": ""})
+                    for event in self.detector.analyze(cam, frame):
+                        self._emit(event)
+                self._stop.wait(self.interval)
+        finally:
+            with self._captures_lock:
+                for entry in self._captures.values():
+                    self._release_entry(entry)
+                self._captures.clear()
+                self._latest_frames.clear()
+            self._online.clear()
                    allowed_subnets: Iterable = ()) -> list[dict]:
     """Descobre câmeras ONVIF na LAN por WS-Discovery multicast (opt-in)."""
     nets = _parse_cidrs(allowed_subnets)
