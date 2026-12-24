@@ -707,10 +707,20 @@ class HoloAvatar:
                 p.drawEllipse(cpt, rad, rad * vis)                 # iris
                 p.setBrush(QBrush(_c(accent, 245 * face * vis)))
                 p.drawEllipse(cpt, rad * 0.42, rad * 0.42 * vis)  # pupil
-                # Off-axis catchlight suggests a curved, illuminated surface.
+                # Primary catchlight drifts subtly with gaze, so the lens
+                # appears to turn under a fixed studio light rather than carry
+                # a painted-on white dot.
+                catch_x = gx - rad * (0.30 - self._gaze[0] * 0.035)
+                catch_y = gy - rad * (0.34 - self._gaze[1] * 0.025)
                 p.setBrush(QBrush(_c(QColor(230, 255, 255), 205 * face * vis)))
-                p.drawEllipse(QPointF(gx - rad * 0.30, gy - rad * 0.34),
+                p.drawEllipse(QPointF(catch_x, catch_y),
                               max(0.8, rad * 0.16), max(0.8, rad * 0.16 * vis))
+                # A smaller secondary reflection gives the iris a glass
+                # surface highlight; keep it faint to avoid a cartoon sparkle.
+                p.setBrush(QBrush(_c(QColor(190, 245, 255), 72 * face * vis)))
+                p.drawEllipse(QPointF(gx + rad * 0.34, gy + rad * 0.22),
+                              max(0.5, rad * 0.065),
+                              max(0.5, rad * 0.065 * vis))
 
         # ── brows ───────────────────────────────────────────────────────────
         p.setBrush(Qt.BrushStyle.NoBrush)
