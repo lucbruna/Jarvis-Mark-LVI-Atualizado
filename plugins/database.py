@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 from pathlib import Path
 
@@ -28,22 +27,43 @@ PLUGIN = {
     "tier": "extra",
 }
 
+DATA_DIR = Path(__file__).resolve().parents[1] / "memory"
+
+# SQLite authorizer callbacks expose function names separately from read/write
+# opcodes. Only deterministic, side-effect-free built-ins are accepted.
+_SAFE_SQL_FUNCTIONS = {
+    "abs", "avg", "char", "coalesce", "concat", "concat_ws", "count",
+    "date", "datetime", "glob", "group_concat", "hex", "ifnull", "iif",
+    "instr", "julianday", "length", "like", "likelihood", "likely",
+    "lower", "ltrim", "max", "min", "nullif", "printf", "quote",
+    "replace", "round", "rtrim", "sign", "soundex", "sqlite_source_id",
+    "sqlite_version", "substr", "substring", "sum", "time", "total",
+    "trim", "typeof", "unicode", "upper", "zeroblob",
+}
 _READ_ACTIONS = {
     sqlite3.SQLITE_SELECT,
     sqlite3.SQLITE_READ,
-    sqlite3.SQLITE_FUNCTION,
     getattr(sqlite3, "SQLITE_RECURSIVE", -1),
 }
-_FORBIDDEN_FUNCTIONS = {"load_extension"}
+
+
+def _inside_data_dir(path: Path) -> bool:
+    """Resolve symlinks before deciding whether a database is app-owned."""
+    try:
+        path.resolve().relative_to(DATA_DIR.resolve())
+        return True
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 def _sqlite_authorizer(state):
     def authorize(action, arg1, arg2, database, trigger):
         if action == sqlite3.SQLITE_FUNCTION:
             function = (arg2 or arg1 or "").lower()
-            if function in _FORBIDDEN_FUNCTIONS:
-                state["forbidden"] = function
+            if function not in _SAFE_SQL_FUNCTIONS:
+                state["forbidden"] = function or "unknown"
                 return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
         if action in _READ_ACTIONS:
             return sqlite3.SQLITE_OK
         state["write_attempt"] = True
@@ -98,12 +118,53 @@ def _remote_query(conn_str: str, sql: str):
         engine.dispose()
 
 
+def _run_sqlite(params: dict, action: str, db_path: Path) -> str:
+    db_path = str(db_path)
+    conn = sqlite3.connect(db_path)
+    try:
+        cur = conn.cursor()
+        if action == "tables":
+            rows = [r[0] for r in cur.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()]
+            return outcome.done("database", note="\n".join(rows) or "no tables", tables=rows)
+        if action == "schema":
+            table = str(params.get("table") or "")
+            if "\x00" in table:
+                return outcome.failed("database", "invalid table name")
+            quoted = '"' + table.replace('"', '""') + '"'
+            rows = [f"{r[1]}: {r[2]}" for r in cur.execute(
+                f"PRAGMA table_info({quoted})"
+            ).fetchall()]
+            return outcome.done("database", note="\n".join(rows), columns=rows)
+    finally:
+        conn.close()
+
+    sql = str(params.get("sql") or "").strip()
+    if not sql:
+        return outcome.failed("database", "sql required")
+    state = {"write_attempt": False, "forbidden": ""}
+    try:
+        return _sqlite_read(db_path, sql, state)
+    except sqlite3.DatabaseError as exc:
+        if state["forbidden"]:
+            return outcome.failed(
+                "database", f"SQLite function '{state['forbidden']}' is not allowed"
+            )
+        # The read-only authorizer denies mutations before they execute.
+        if "not authorized" not in str(exc).lower():
+            raise
+        return gate(
+            "database_sqlite_write", "Modify local SQLite database",
+            f"Database: {Path(db_path).name}\nSQL: {sql}",
+            lambda: _sqlite_write(db_path, sql),
+        )
+
+
 def run(parameters: dict, player=None, session_memory=None) -> str:
     params = parameters or {}
     action = str(params.get("action") or "").strip().lower()
-    db_path = params.get("db_path") or str(
-        Path(__file__).resolve().parents[1] / "memory" / "data.db"
-    )
+    db_path = Path(params.get("db_path") or (DATA_DIR / "data.db")).expanduser()
     conn_str = str(params.get("connection_string") or "")
 
     if action not in {"query", "tables", "schema"}:
@@ -132,55 +193,24 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                         return outcome.done("database", note="\n".join(rows), columns=rows)
             finally:
                 engine.dispose()
+
             sql = str(params.get("sql") or "").strip()
             if not sql:
                 return outcome.failed("database", "sql required")
             return gate(
                 "database_remote_sql", "Execute remote database SQL",
-                f"Connection: {conn_str.split('@')[-1][:180]}\nSQL: {sql[:1000]}",
+                f"Remote database operation\nSQL: {sql}",
                 lambda: _remote_query(conn_str, sql),
             )
 
-        conn = sqlite3.connect(db_path)
-        try:
-            cur = conn.cursor()
-            if action == "tables":
-                rows = [r[0] for r in cur.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table'"
-                ).fetchall()]
-                return outcome.done("database", note="\n".join(rows) or "no tables", tables=rows)
-            if action == "schema":
-                table = str(params.get("table") or "")
-                if "\x00" in table:
-                    return outcome.failed("database", "invalid table name")
-                quoted = '"' + table.replace('"', '""') + '"'
-                rows = [f"{r[1]}: {r[2]}" for r in cur.execute(
-                    f"PRAGMA table_info({quoted})"
-                ).fetchall()]
-                return outcome.done("database", note="\n".join(rows), columns=rows)
-        finally:
-            conn.close()
-
-        sql = str(params.get("sql") or "").strip()
-        if not sql:
-            return outcome.failed("database", "sql required")
-        if re.search(r"\bload_extension\s*\(", sql, re.IGNORECASE):
-            return outcome.failed("database", "load_extension is forbidden")
-        state = {"write_attempt": False, "forbidden": ""}
-        try:
-            return _sqlite_read(db_path, sql, state)
-        except sqlite3.DatabaseError as exc:
-            if state["forbidden"]:
-                return outcome.failed("database", "load_extension is forbidden")
-            # A read-only authorizer denies writes at prepare time, before
-            # execution. Retry only after an explicit human approval.
-            if "not authorized" not in str(exc).lower():
-                raise
+        resolved_db = db_path.resolve()
+        if not _inside_data_dir(resolved_db):
             return gate(
-                "database_sqlite_write", "Modify local SQLite database",
-                f"Database: {Path(db_path).name}\nSQL: {sql[:1000]}",
-                lambda: _sqlite_write(db_path, sql),
+                "database_external_path", "Access external SQLite database",
+                f"Database path: {resolved_db}",
+                lambda: _run_sqlite(params, action, resolved_db),
             )
+        return _run_sqlite(params, action, resolved_db)
     except ImportError:
         return outcome.failed("database", "sqlalchemy not installed")
     except Exception as exc:
