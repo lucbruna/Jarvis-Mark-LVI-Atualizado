@@ -9,7 +9,7 @@ Este aplicativo é uma implementação separada do desktop PyQt6. O Android mant
 - Reconhecimento de fala do Android em português (serviço de reconhecimento do dispositivo).
 - Síntese de voz Android em português quando disponível.
 - Nenhum comando de terminal arbitrário é executado pelo app.
-- Agendamento nativo em `AlarmManager`, notificação local e restauração após reinicialização por `BOOT_COMPLETED` (implementação adicionada; ainda depende de build e teste físico).
+- Agendamento nativo em `AlarmManager`, notificação local e restauração após reinicialização por `BOOT_COMPLETED` (implementação adicionada; ainda depende de build e teste físico). O agendamento usa `setAndAllowWhileIdle`, portanto o Android pode atrasar a entrega em economia de bateria.
 
 ## Construção
 
