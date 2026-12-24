@@ -1062,6 +1062,29 @@ class JarvisLive:
         except Exception as exc:
             print(f"[Dashboard] state publish skipped: {exc}")
 
+
+    def _publish_dashboard_mouth(self, openness: float, width: float,
+                                 level: float) -> None:
+        """Send compact, derived mouth motion; never forwards PCM or transcripts."""
+        dashboard = self._dashboard
+        loop = self._loop
+        if dashboard is None or loop is None or loop.is_closed():
+            return
+        try:
+            payload = {
+                "type": "mouth_motion",
+                "openness": round(max(0.0, min(1.0, float(openness))), 3),
+                "width": round(max(-1.0, min(1.0, float(width))), 3),
+                "level": round(max(0.0, min(1.0, float(level))), 3),
+                "ts": datetime.now().isoformat(),
+            }
+            if asyncio.get_running_loop() is loop:
+                loop.create_task(dashboard.broadcast(payload))
+            else:
+                asyncio.run_coroutine_threadsafe(dashboard.broadcast(payload), loop)
+        except Exception as exc:
+            print(f"[Dashboard] mouth telemetry skipped: {exc}")
+
     def set_speaking(self, value: bool):
         with self._speaking_lock:
             self._is_speaking = value
@@ -2141,6 +2164,13 @@ class JarvisLive:
                         frames = self._visemes.frames(frames, hop)
                         self.ui.push_visemes(frames, hop, at)
                         self.ui.push_ultra_visemes(frames, hop, at)
+                        # Derived 20 ms visemes are averaged into one compact
+                        # browser update per audio batch; raw PCM stays local.
+                        self._publish_dashboard_mouth(
+                            sum(f[1] for f in frames) / len(frames),
+                            sum(f[2] for f in frames) / len(frames),
+                            max(f[0] for f in frames),
+                        )
                         # Barge-in needs to know what we are playing, not just
                         # how loud: the guard subtracts this from the microphone.
                         self._out_level = max(f[0] for f in frames)
