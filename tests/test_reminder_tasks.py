@@ -65,10 +65,27 @@ class ReminderLedgerIntegrationTests(unittest.TestCase):
             reminder.subprocess, "run"
         ) as run:
             run.return_value.returncode = 1
+            run.return_value.stdout = ""
+            run.return_value.stderr = "ERROR: The system cannot find the file specified."
             result = reminder.reminder({"action": "reconcile"})
         self.assertIn("1 ausente", result)
         self.assertIn("não significa que a notificação foi entregue", result)
         self.assertEqual(task_store.find_task(task_id)["status"], "missing")
+
+
+    def test_reconcile_does_not_mark_access_denied_as_missing(self):
+        task_id = "20261226_1030_abcdef123456"
+        task_store.create_task(task_id, "2026-12-26T10:30", "Acesso negado", "windows")
+        task_store.update_task(task_id, "scheduled")
+        with patch.object(reminder, "_get_os", return_value="windows"), patch.object(
+            reminder.subprocess, "run"
+        ) as run:
+            run.return_value.returncode = 1
+            run.return_value.stdout = ""
+            run.return_value.stderr = "Access is denied."
+            result = reminder.reminder({"action": "reconcile"})
+        self.assertIn("1 sem diagnóstico conclusivo", result)
+        self.assertEqual(task_store.find_task(task_id)["status"], "scheduled")
 
     def test_cancel_deletes_windows_task_and_preserves_history(self):
         task_id = "20261226_1030_abcdef123456"
