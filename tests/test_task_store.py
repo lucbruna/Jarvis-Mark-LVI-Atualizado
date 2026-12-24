@@ -45,6 +45,17 @@ class DurableTaskStoreTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             task_store.list_tasks()
 
+
+    def test_elapsed_scheduled_task_is_reported_as_unverified(self):
+        from datetime import datetime, timedelta
+        due = (datetime.now() - timedelta(minutes=1)).isoformat(timespec="minutes")
+        task_store.create_task("past", due, "Past reminder", "windows")
+        task_store.update_task("past", "scheduled")
+        item = task_store.list_tasks()[0]
+        self.assertEqual(item["status"], "due_unverified")
+        # The ledger remains truthful: no completion is written without proof.
+        self.assertEqual(task_store.find_task("past")["status"], "scheduled")
+
     def test_remove_task_only_removes_matching_id(self):
         task_store.create_task("keep", "2026-12-25T10:00", "Keep", "windows")
         task_store.create_task("remove", "2026-12-25T11:00", "Remove", "windows")
