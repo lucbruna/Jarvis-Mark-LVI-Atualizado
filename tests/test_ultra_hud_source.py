@@ -297,3 +297,17 @@ def test_reactor_activity_labels_do_not_claim_microphone_or_model_internal_data(
     overlay = source[overlay_start:]
     assert "observable UI events" in overlay
     assert "not presented as microphone amplitude or model thoughts" in overlay
+
+
+
+def test_ultra_command_transmission_reports_missing_or_failed_bridge():
+    source = MODULE.read_text(encoding="utf-8")
+    start = source.index("    def _dispatch(self, command) -> bool:")
+    end = source.index("    def _animate(self):", start)
+    body = source[start:end]
+    assert 'self._on_status("COMMAND BRIDGE UNAVAILABLE")' in body
+    assert "return False" in body
+    assert "self.command_callback(command)" in body
+    assert "return True" in body
+    assert 'self._status = "COMMAND SUBMITTED TO ASSISTANT"' in body
+    assert '"COMMAND TRANSMITTED"' not in body
