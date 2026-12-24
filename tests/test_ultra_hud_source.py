@@ -410,3 +410,16 @@ def test_camera_worker_releases_capture_for_every_exit_path():
     assert "if cap is not None:" in body
     assert "cap.release()" in body
     assert "Unhandled camera/vision worker failure" in body
+
+
+def test_camera_worker_does_not_overwrite_failure_status_with_standby():
+    source = MODULE.read_text(encoding="utf-8")
+    start = source.index("    def run(self):", source.index("class _HandWorker"))
+    end = source.index("\n\n\nclass _SystemStatusDialog", start)
+    body = source[start:end]
+    assert "terminal_status_sent = False" in body
+    assert 'self.status.emit("CAMERA UNAVAILABLE · check Windows camera permission")' in body
+    assert 'self.status.emit(f"VISION ERROR · {type(exc).__name__}: {exc}")' in body
+    assert "if not terminal_status_sent:" in body
+    assert body.index("terminal_status_sent = True", body.index("CAMERA UNAVAILABLE")) < body.index("finally:")
+    assert body.index("terminal_status_sent = True", body.index("VISION ERROR")) < body.index("finally:")
