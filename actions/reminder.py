@@ -287,6 +287,30 @@ def _schedule_linux(target_dt: datetime, task_name: str,
     print("[Reminder] ❌ Neither systemd-run nor at found on this Linux system.")
     return ""
 
+
+def _cancel_windows(task_id: str) -> tuple[bool, str]:
+    """Delete only a JARVIS-owned task with a validated generated identifier."""
+    import re
+    if not re.fullmatch(r"\\d{8}_\\d{4}_[a-f0-9]{12}", task_id):
+        return False, "ID de lembrete inválido."
+    task_name = f"JARVISReminder_{task_id}"
+    result = subprocess.run(
+        ["schtasks", "/Delete", "/TN", task_name, "/F"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        **_CNW,
+    )
+    if result.returncode != 0:
+        # Keep the ledger unchanged when the OS scheduler did not confirm deletion.
+        return False, "O Agendador do Windows não confirmou o cancelamento."
+    script_path = _scripts_dir() / f"{task_name}.py"
+    try:
+        script_path.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return True, "cancelled"
+
+
+
 def reminder(
     parameters: dict,
     response=None,
@@ -295,6 +319,20 @@ def reminder(
 ) -> str:
 
     action = str(parameters.get("action") or "set").strip().lower()
+    if action == "cancel":
+        task_id = str(parameters.get("task_id") or "").strip()
+        record = task_store.find_task(task_id)
+        if not record:
+            return "Não encontrei esse lembrete no histórico do Jarvis."
+        if record.get("status") == "cancelled":
+            return "Esse lembrete já está marcado como cancelado."
+        if _get_os() != "windows":
+            return "O cancelamento automático está disponível nesta versão apenas no Agendador do Windows."
+        ok, result = _cancel_windows(task_id)
+        if not ok:
+            return result
+        task_store.update_task(task_id, "cancelled")
+        return f"Lembrete cancelado: {record.get('message', '')}."
     if action == "list":
         tasks = task_store.list_tasks(limit=50)
         if not tasks:
@@ -304,7 +342,8 @@ def reminder(
             due = str(item.get("due_at", "horário desconhecido"))
             status = str(item.get("status", "unknown"))
             message_text = str(item.get("message", ""))[:100]
-            lines.append(f"- {due} | {status} | {message_text}")
+            task_id = str(item.get("task_id", ""))
+            lines.append(f"- ID: {task_id} | {due} | {status} | {message_text}")
         return "\n".join(lines)
     if action != "set":
         return "Ação inválida. Use 'set' para criar ou 'list' para consultar lembretes."
@@ -384,11 +423,12 @@ def reminder(
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────
 TOOL = {
     "name": "reminder",
-    "description": "Sets a timed reminder using the OS scheduler, prevents duplicate registration, and lists reminders previously registered by JARVIS. Use action=set or action=list.",
+    "description": "Sets a timed reminder using the OS scheduler, prevents duplicate registration, and lists reminders previously registered by JARVIS. Use action=set, action=list or action=cancel. For cancellation, pass the task_id returned by list.",
     "parameters": {
         "type": "OBJECT",
         "properties": {
-            "action": {"type": "STRING", "description": "set (default) or list"},
+            "action": {"type": "STRING", "description": "set (default), list or cancel"},
+            "task_id": {"type": "STRING", "description": "Exact task ID returned by action=list, required for cancel"},
             "date": {
                 "type": "STRING",
                 "description": "Date in YYYY-MM-DD format"
