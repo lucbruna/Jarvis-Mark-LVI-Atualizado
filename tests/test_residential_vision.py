@@ -539,6 +539,10 @@ def test_camera_module_has_no_shadowed_capture_implementations():
                 if line.startswith("def _open_capture(")]) == 1
     assert len([line for line in source.splitlines()
                 if line.startswith("def test_camera(")]) == 1
+    assert len([line for line in source.splitlines()
+                if line.startswith("class ResidentialMonitor:")]) == 1
+    assert len([line for line in source.splitlines()
+                if line.startswith("def discover_onvif(")]) == 1
     active_test = source[source.index("def test_camera("):
                          source.index("\ndef capture_snapshot(", source.index("def test_camera("))]
     assert "_bounded_timeout(timeout" in active_test
