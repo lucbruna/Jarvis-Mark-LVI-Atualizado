@@ -477,11 +477,20 @@ def test_ultra_prefers_residential_monitor_frame_and_keeps_gesture_feed_distinct
     assert 'label = f"HOME SECURITY · CAM {self._security_camera_index+1:02d}/{max(1, self._security_online_count):02d} · ←/→"' in hud
     assert "security_frame_callback=self._security_frame_snapshot" in ui
     assert "security_thumbnails_callback=self._security_thumbnail_snapshots" in ui
+    assert "security_events_callback=self._security_event_snapshot" in ui
+    assert "def _attach_security_event_listener(self)" in ui
+    assert "def _queue_security_event(self, event: dict)" in ui
+    assert "def _security_event_snapshot(self) -> list[dict]" in ui
+    assert "remove_listener(listener)" in ui
     assert "def _security_thumbnail_snapshots(self, selected_index: int = 0)" in ui
     assert "window = online[start:start + 4]" in ui
     assert "camera is online[selected]" in ui
     assert "thumb_name, thumb_image, selected = item" in hud
     assert "self.security_thumbnails_callback(self._security_camera_index)" in hud
+    assert "self.security_events_callback()" in hud
+    assert "PESSOA DETECTADA" in hud
+    assert "MOVIMENTO DETECTADO" in hud
+    assert "SECURITY EVENT" in hud
     assert "thumb_items = self._security_thumbnails[:4]" in hud
     assert "monitor.latest_frame(camera_id)" in ui
     assert "def _security_frame_snapshot(self, selected_index: int = 0)" in ui
