@@ -569,3 +569,58 @@ def test_open_capture_normalizes_non_finite_timeout_values(monkeypatch):
     assert calls[0][2][1] == 5000
     assert calls[0][2][3] == 5000
 
+def test_onvif_media_resolves_rtsp_uri_without_embedded_credentials(monkeypatch):
+    import xml.etree.ElementTree as ET
+
+    calls = []
+    def fake_soap(endpoint, action, body_xml, username="", password="", timeout=4.0):
+        calls.append((endpoint, action, body_xml, username, password, timeout))
+        if action.endswith("GetCapabilities"):
+            return ET.fromstring(
+                '<Envelope><Body><Capabilities><Media>'
+                '<XAddr>http://192.168.1.50/onvif/media</XAddr>'
+                '</Media></Capabilities></Body></Envelope>')
+        if action.endswith("GetProfiles"):
+            return ET.fromstring(
+                '<Envelope><Body><Profiles token="profile_1"/></Body></Envelope>')
+        if action.endswith("GetStreamUri"):
+            return ET.fromstring(
+                '<Envelope><Body><Uri>rtsp://admin:secret@192.168.1.50:554/live</Uri>'
+                '</Body></Envelope>')
+        raise AssertionError(action)
+
+    monkeypatch.setattr(rv, "_onvif_soap", fake_soap)
+    result = rv.get_onvif_stream_uri(
+        "192.168.1.50", "admin", "secret", timeout=3.0)
+    assert result["ok"] is True
+    assert result["url"] == "rtsp://192.168.1.50:554/live"
+    assert "secret" not in result["url"]
+    assert len(calls) == 3
+    assert all(call[3] == "admin" and call[4] == "secret" for call in calls)
+    assert "profile_1" in calls[-1][2]
+
+
+def test_onvif_media_rejects_service_endpoint_on_different_host(monkeypatch):
+    import xml.etree.ElementTree as ET
+
+    def fake_soap(endpoint, action, body_xml, username="", password="", timeout=4.0):
+        return ET.fromstring(
+            '<Envelope><Body><Capabilities><Media>'
+            '<XAddr>http://192.168.1.99/onvif/media</XAddr>'
+            '</Media></Capabilities></Body></Envelope>')
+
+    monkeypatch.setattr(rv, "_onvif_soap", fake_soap)
+    result = rv.get_onvif_stream_uri("192.168.1.50")
+    assert result["ok"] is False
+    assert "outro dispositivo" in result["error"]
+
+
+def test_onvif_media_returns_safe_error_without_credentials(monkeypatch):
+    def fail(*args, **kwargs):
+        raise RuntimeError("authentication failed: secret-password")
+    monkeypatch.setattr(rv, "_onvif_soap", fail)
+    result = rv.get_onvif_stream_uri(
+        "192.168.1.50", "admin", "secret-password")
+    assert result["ok"] is False
+    assert "secret-password" not in result["error"]
+
