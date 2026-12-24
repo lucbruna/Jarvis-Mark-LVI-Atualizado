@@ -483,12 +483,15 @@ class UltraHudOverlay(QWidget):
     """Immersive full-screen command centre; gestures are local UI controls."""
 
     def __init__(self, command_callback=None, parent=None, security_callback=None,
-                 security_status_callback=None, security_frame_callback=None):
+                 security_status_callback=None, security_frame_callback=None,
+                 security_thumbnails_callback=None):
         super().__init__(parent)
         self.command_callback = command_callback
         self.security_callback = security_callback
         self.security_status_callback = security_status_callback
         self.security_frame_callback = security_frame_callback
+        self.security_thumbnails_callback = security_thumbnails_callback
+        self._security_thumbnails = []
         self._security_camera_image = None
         self._security_camera_index = 0
         self._security_online_count = 0
@@ -615,6 +618,12 @@ class UltraHudOverlay(QWidget):
             if callable(self.security_frame_callback):
                 image = self.security_frame_callback(self._security_camera_index)
                 self._security_camera_image = image if image is not None and not image.isNull() else None
+            if callable(self.security_thumbnails_callback):
+                self._security_thumbnails = self.security_thumbnails_callback(
+                    self._security_camera_index
+                ) or []
+            else:
+                self._security_thumbnails = []
             if total:
                 state = "VIGILÂNCIA ATIVA" if watching else "EM ESPERA"
                 self._security_status = f"{online:02d}/{total:02d} ONLINE · {state}"
@@ -1234,7 +1243,9 @@ class UltraHudOverlay(QWidget):
             ix, iy = w-target.width()-42, 82
             p.setPen(QPen(QColor(78, 224, 250, 220), 1.4))
             p.setBrush(QColor(2, 15, 29, 242))
-            p.drawRoundedRect(ix-9, iy-9, target.width()+18, target.height()+43, 13, 13)
+            thumb_items = self._security_thumbnails[:4] if self._security_camera_image is not None else []
+            thumb_height = 58 if thumb_items else 0
+            p.drawRoundedRect(ix-9, iy-9, target.width()+18, target.height()+43+thumb_height, 13, 13)
             p.setPen(QPen(QColor(78, 224, 250, 70), 1))
             p.drawLine(ix, iy-3, ix+target.width(), iy-3)
             p.drawImage(ix, iy, target)
@@ -1245,6 +1256,30 @@ class UltraHudOverlay(QWidget):
             else:
                 label = "GESTURE CAMERA · LOCAL"
             p.drawText(ix, iy+target.height()+22, label)
+            if thumb_items:
+                thumb_gap = 7
+                thumb_w = max(42, int((target.width() - thumb_gap*3) / 4))
+                thumb_y = iy + target.height() + 34
+                for thumb_index, item in enumerate(thumb_items):
+                    thumb_name, thumb_image = item
+                    if thumb_image is None or thumb_image.isNull():
+                        continue
+                    thumb_x = ix + thumb_index*(thumb_w+thumb_gap)
+                    thumb = thumb_image.scaled(
+                        thumb_w, 38, Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                    selected = thumb_index == 0
+                    p.setPen(QPen(
+                        QColor(91, 239, 255, 230 if selected else 75),
+                        1.5 if selected else 1,
+                    ))
+                    p.setBrush(QColor(3, 18, 31, 235))
+                    p.drawRoundedRect(thumb_x-2, thumb_y-2, thumb_w+4, 50, 5, 5)
+                    p.drawImage(thumb_x, thumb_y, thumb)
+                    p.setPen(QColor("#a9f7ff" if selected else "#6b9aa9"))
+                    p.setFont(QFont("Consolas", 7, QFont.Weight.Bold))
+                    p.drawText(thumb_x, thumb_y+47, str(thumb_name)[:10].upper())
 
         # Hand cursor with a soft halo and crosshair.
         if self._worker is not None and not self._paused:
