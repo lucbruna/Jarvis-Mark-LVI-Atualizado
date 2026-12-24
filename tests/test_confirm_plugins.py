@@ -92,4 +92,4 @@ def test_external_database_requires_approval_before_open(tmp_path, monkeypatch):
     result = database.run({"action": "tables", "db_path": str(outside)})
     assert result == "pending"
     assert not outside.exists()
-    assert callable(captured["kwargs"]["run"])
+    assert callable(captured["args"][3])
