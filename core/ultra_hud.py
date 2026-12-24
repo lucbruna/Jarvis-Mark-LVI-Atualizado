@@ -1069,6 +1069,55 @@ class UltraHudOverlay(QWidget):
             p.drawArc(int(-rr), int(-rr*.72), int(rr*2), int(rr*1.44), start_angle, int((105+idx*18)*16))
         p.restore()
 
+        # Twin orbital rails: separate angular velocities and tilted planes
+        # create a restrained 3D depth illusion without a GPU scene engine.
+        orbit_palette = {
+            "VOICE": (QColor(85, 238, 255), QColor(174, 255, 255)),
+            "LISTEN": (QColor(72, 230, 190), QColor(150, 255, 222)),
+            "TRANSMIT": (QColor(166, 116, 255), QColor(220, 190, 255)),
+            "ATTENTION": (QColor(255, 150, 86), QColor(255, 215, 150)),
+            "VISION": (QColor(90, 238, 170), QColor(175, 255, 210)),
+            "GESTURE": (QColor(105, 175, 255), QColor(190, 225, 255)),
+            "IDLE": (QColor(83, 222, 255), QColor(145, 166, 255)),
+        }
+        orbit_primary, orbit_accent = orbit_palette.get(
+            self._activity_mode, orbit_palette["IDLE"]
+        )
+        orbit_energy = max(0.0, min(1.0, self._activity_level))
+        for rail, scale, tilt, speed, direction in (
+            (0, 1.42, -24, 0.31, 1),
+            (1, 1.29, 31, 0.47, -1),
+        ):
+            orbit_r = radius * scale
+            phase = math.degrees(self._rotation * speed * direction
+                                  + self._pulse * (0.12 + rail * 0.05))
+            p.save()
+            p.translate(cx, cy)
+            p.rotate(tilt)
+            p.scale(1.0, 0.43 if rail == 0 else 0.34)
+            p.rotate(phase)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            rail_color = orbit_primary if rail == 0 else orbit_accent
+            rail_alpha = int(48 + orbit_energy * 75) if rail == 0 else int(35 + orbit_energy * 58)
+            p.setPen(QPen(QColor(rail_color.red(), rail_color.green(),
+                                 rail_color.blue(), rail_alpha), 1.4 if rail == 0 else 1.0))
+            p.drawEllipse(int(-orbit_r), int(-orbit_r), int(orbit_r * 2), int(orbit_r * 2))
+            p.setPen(QPen(QColor(rail_color.red(), rail_color.green(),
+                                 rail_color.blue(), min(235, rail_alpha + 80)), 2.2))
+            p.drawArc(int(-orbit_r), int(-orbit_r), int(orbit_r * 2),
+                      int(orbit_r * 2), int((self._pulse * 130 + rail * 145) * 16),
+                      (82 + rail * 24) * 16)
+            node_angle = math.radians(phase + (rail * 155))
+            node_x = math.cos(node_angle) * orbit_r
+            node_y = math.sin(node_angle) * orbit_r
+            node_radius = 3.0 + orbit_energy * 1.8
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(orbit_accent.red(), orbit_accent.green(),
+                              orbit_accent.blue(), 205))
+            p.drawEllipse(int(node_x - node_radius), int(node_y - node_radius),
+                          int(node_radius * 2), int(node_radius * 2))
+            p.restore()
+
         # Cinematic targeting reticle: four separated corner brackets and a
         # rotating sweep arc make the reactor feel suspended in a real HUD.
         reticle_r = radius * 1.72
