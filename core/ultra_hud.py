@@ -263,6 +263,13 @@ class _HandWorker(QThread):
 class _SystemStatusDialog(QDialog):
     """Live, non-blocking hardware and OS telemetry for the ULTRA dashboard."""
 
+    # NVML is a process-level client. Initializing it on every 1.5s UI refresh
+    # can leak driver resources and eventually destabilize telemetry.
+    _nvml_lock = threading.Lock()
+    _nvml_initialized = False
+    _nvml_handle = None
+    _nvml_module = None
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("JARVIS ULTRA · SYSTEM STATUS")
@@ -328,17 +335,25 @@ class _SystemStatusDialog(QDialog):
         except Exception as exc:
             self._note.setText(f"Telemetry error: {type(exc).__name__}: {exc}")
 
-    @staticmethod
-    def _gpu_status():
+    @classmethod
+    def _gpu_status(cls):
         try:
-            import pynvml
-            pynvml.nvmlInit()
-            handle = pynvml.nvmlDeviceGetHandleByIndex(0)
-            name = pynvml.nvmlDeviceGetName(handle)
-            if isinstance(name, bytes):
-                name = name.decode("utf-8", "replace")
-            util = pynvml.nvmlDeviceGetUtilizationRates(handle).gpu
-            mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
+            with cls._nvml_lock:
+                if not cls._nvml_initialized:
+                    import pynvml
+                    pynvml.nvmlInit()
+                    cls._nvml_module = pynvml
+                    cls._nvml_handle = pynvml.nvmlDeviceGetHandleByIndex(0)
+                    cls._nvml_initialized = True
+                pynvml = cls._nvml_module
+                handle = cls._nvml_handle
+                name = pynvml.nvmlDeviceGetName(handle)
+                if isinstance(name, bytes):
+                    name = name.decode("utf-8", "replace")
+                util = pynvml.nvmlDeviceGetUtilizationRates(handle).gpu
+                mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
+            if not mem.total:
+                return f"{name} · {util}% · VRAM unavailable"
             return f"{name} · {util}% · VRAM {mem.used / mem.total * 100:.0f}%"
         except Exception:
             return "NVIDIA telemetry unavailable (driver/NVML)"
