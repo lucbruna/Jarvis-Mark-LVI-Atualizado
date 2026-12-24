@@ -194,19 +194,6 @@ class _HandWorker(QThread):
                 write_ultra_diagnostic(f"Camera device {camera_index} could not be opened")
                 return
 
-            # Backends that support these properties can bound blocking camera
-            # operations, allowing the QThread to respond to a close request.
-            for prop_name, timeout_ms in (
-                ("CAP_PROP_OPEN_TIMEOUT_MSEC", 3000),
-                ("CAP_PROP_READ_TIMEOUT_MSEC", 1500),
-            ):
-                prop = getattr(cv2, prop_name, None)
-                if prop is not None:
-                    try:
-                        cap.set(prop, timeout_ms)
-                    except Exception as exc:
-                        write_ultra_diagnostic(f"Camera backend ignored {prop_name}", exc)
-
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
             cap.set(cv2.CAP_PROP_FPS, 24)
