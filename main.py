@@ -1514,7 +1514,7 @@ class JarvisLive:
                 # real result (including failure) is returned to the model.
                 from core.voice_dispatch import execute_custom_voice_command
                 phrase = str(args.get("phrase", ""))
-                target_args = args.get("arguments", {})
+                target_args = args.get("arguments_json", "{}")
                 target_name, r = await loop.run_in_executor(
                     None,
                     lambda: execute_custom_voice_command(
