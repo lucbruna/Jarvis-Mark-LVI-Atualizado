@@ -1082,6 +1082,10 @@ class ResidentialMonitor:
         self._listeners: list[Callable[[dict], None]] = []
         self._captures: dict[str, dict] = {}
         self._status: dict[str, dict] = {}
+        # Serializa start/stop inclusive durante o join: sem isso, um start
+        # imediato após stop poderia limpar o Event enquanto a thread antiga
+        # ainda está viva e criar dois loops de captura simultâneos.
+        self._lifecycle_lock = threading.Lock()
         self._ctrl_lock = threading.RLock()
         self._captures_lock = threading.RLock()
         if on_event is not None:
@@ -1107,30 +1111,45 @@ class ResidentialMonitor:
             return dict(self._status)
 
     def start(self) -> None:
-        with self._ctrl_lock:
-            if self.running:
+        # start/stop são transações: nunca rearmar o Event enquanto uma thread
+        # anterior ainda executa _loop.
+        with self._lifecycle_lock:
+            with self._ctrl_lock:
+                th = self._thread
+                if th and th.is_alive() and not self._stop.is_set():
+                    return
+                if th and th.is_alive():
+                    self._stop.set()
+            if th and th.is_alive() and th is not threading.current_thread():
+                th.join(timeout=8.0)
+            # Se o backend ainda estiver bloqueado, falha fechado: não cria um
+            # segundo loop concorrente. Uma nova tentativa poderá iniciar depois.
+            if th and th.is_alive():
                 return
-            self._stop.clear()
-            self._thread = threading.Thread(target=self._loop,
-                                            name="JarvisResidentialVision",
-                                            daemon=True)
-            self._thread.start()
+            with self._ctrl_lock:
+                self._stop.clear()
+                self._thread = threading.Thread(
+                    target=self._loop, name="JarvisResidentialVision",
+                    daemon=True)
+                self._thread.start()
 
     def stop(self) -> None:
-        with self._ctrl_lock:
-            self._stop.set()
-            th = self._thread
-        # Aguarda o loop liberar as capturas na própria thread (evita release
-        # concorrente de decodificador FFmpeg). O timeout cobre o read timeout.
-        if th and th.is_alive():
-            th.join(timeout=8.0)
-        if th is None or not th.is_alive():
-            with self._captures_lock:
-                for entry in self._captures.values():
-                    self._release_entry(entry)
-                self._captures.clear()
-                self._status.clear()
-            self._online.clear()
+        with self._lifecycle_lock:
+            with self._ctrl_lock:
+                self._stop.set()
+                th = self._thread
+            # Aguarda o loop liberar as capturas na própria thread (evita release
+            # concorrente de decodificador FFmpeg). O timeout cobre o read timeout.
+            if (th and th.is_alive()
+                    and th is not threading.current_thread()):
+                th.join(timeout=8.0)
+            if th is None or not th.is_alive():
+                with self._captures_lock:
+                    for entry in self._captures.values():
+                        self._release_entry(entry)
+                    self._captures.clear()
+                    self._status.clear()
+                self._online.clear()
 
     @staticmethod
     def _release_entry(entry: dict) -> None:
