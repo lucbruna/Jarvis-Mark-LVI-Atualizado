@@ -635,18 +635,32 @@ class UltraHudOverlay(QWidget):
             self._set_activity("IDLE", 0.05)
 
     def set_viseme_schedule(self, frames, hop: float, at: float):
-        """Schedule measured phonetic articulation against the playback clock."""
+        """Schedule bounded, finite phonetic frames against the playback clock.
+
+        A malformed or unexpectedly large batch must never create an
+        unbounded animation workload in the optional HUD.
+        """
         try:
             clean = []
-            for frame in frames:
-                if len(frame) >= 3:
-                    clean.append(tuple(max(0.0, min(1.0, float(v))) for v in frame[:3]))
+            for index, frame in enumerate(frames):
+                if index >= 1500:  # 30 seconds at the normal 20 ms hop
+                    break
+                if len(frame) < 3:
+                    continue
+                values = tuple(float(v) for v in frame[:3])
+                if not all(math.isfinite(v) for v in values):
+                    continue
+                clean.append(tuple(max(0.0, min(1.0, v)) for v in values))
             step = max(0.005, min(0.1, float(hop)))
             start = float(at)
             if clean and math.isfinite(start):
                 self._viseme_schedule = (clean, step, start)
+            else:
+                self._viseme_shape = (0.0, 0.0, 0.0)
+                self._viseme_schedule = None
         except (TypeError, ValueError, OverflowError):
-            return
+            self._viseme_shape = (0.0, 0.0, 0.0)
+            self._viseme_schedule = None
 
     def _on_status(self, status):
         self._status = status
