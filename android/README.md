@@ -20,7 +20,11 @@ cd android
 buildozer android debug
 ```
 
-O artefato esperado será criado em `android/bin/`. A compilação e a execução em aparelho real ainda precisam ser validadas; não considerar este scaffold como APK testado.
+O artefato esperado será criado em `android/bin/`. O workflow `Android APK` também compila o APK em pull requests que alteram `android/` e publica o arquivo como artefato por 14 dias quando a compilação passa. A compilação e a execução em aparelho real ainda precisam ser validadas; não considerar este scaffold como APK testado.
+
+## Build automatizado
+
+No GitHub, abra a execução `Android APK` na aba Actions. Se os testes e a compilação passarem, baixe o artefato `jarvis-mobile-debug-apk`. O APK é de depuração e não é uma versão assinada para distribuição pública.
 
 ## Limites desta etapa
 
