@@ -1,4 +1,10 @@
-from android.jarvis_mobile.engine import MobileEngine
+import sys
+from pathlib import Path
+
+ANDROID_ROOT = Path(__file__).resolve().parents[1] / "android"
+sys.path.insert(0, str(ANDROID_ROOT))
+
+from jarvis_mobile.engine import MobileEngine
 
 
 def test_mobile_engine_saves_lists_and_completes_tasks(tmp_path):
