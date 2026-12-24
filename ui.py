@@ -3022,7 +3022,7 @@ class ResidentialVisionOverlay(_HudOverlay):
                 f"[{level}] {event.get('time', '?')} · "
                 f"{rv_safe(event.get('camera_name') or 'Câmera')} · {label}"
             )
-        self._events.setPlainText("\\n".join(history) or "Nenhum evento registrado.")
+        self._events.setPlainText("\n".join(history) or "Nenhum evento registrado.")
 
     def _on_pick(self, item, _prev=None):
         if item is None:
