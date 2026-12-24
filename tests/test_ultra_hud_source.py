@@ -442,3 +442,23 @@ def test_ultra_home_security_tile_routes_mouse_and_gesture_to_main_camera_panel(
     assert '("HOME SECURITY", "RESIDENTIAL  /  CAMERA NETWORK", "OPEN SECURITY CENTRE", "04"' in hud
     assert "panel_w = min(int(w*.215), 310)" in hud
     assert "security_callback=self._open_residential_vision" in ui
+
+
+def test_ultra_home_security_tile_displays_live_camera_telemetry_without_paint_io():
+    hud = MODULE.read_text(encoding="utf-8")
+    ui = UI.read_text(encoding="utf-8")
+    assert "security_status_callback=None" in hud
+    assert "self._security_timer.setInterval(2500)" in hud
+    assert "self._security_timer.timeout.connect(self._refresh_security_status)" in hud
+    refresh_start = hud.index("    def _refresh_security_status(self):")
+    refresh_end = hud.index("    def _open_module(", refresh_start)
+    refresh_body = hud[refresh_start:refresh_end]
+    assert "self.security_status_callback()" in refresh_body
+    assert "ONLINE" in refresh_body
+    paint_start = hud.index("    def _paint_canvas(self, event):")
+    paint_end = hud.index("    def keyPressEvent", paint_start)
+    paint_body = hud[paint_start:paint_end]
+    assert "self._security_status" in paint_body
+    assert "security_status_callback()" not in paint_body
+    assert "security_status_callback=self._security_status_snapshot" in ui
+    assert 'return {"total": len(cameras), "online": online, "watching": monitor.running}' in ui
