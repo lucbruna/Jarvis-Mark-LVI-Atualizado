@@ -562,8 +562,9 @@ def test_open_capture_normalizes_non_finite_timeout_values(monkeypatch):
     monkeypatch.setitem(sys.modules, "cv2", fake_cv2)
     monkeypatch.setattr(rv, "validate_target", lambda url, allowed=(): "192.168.1.10")
     monkeypatch.setattr(rv, "_replace_host", lambda url, host: url)
-    with pytest.raises(RuntimeError, match="Backend FFmpeg"):
-        rv._open_capture("rtsp://192.168.1.10/stream", float("inf"), float("nan"))
+    cap = rv._open_capture(
+        "rtsp://192.168.1.10/stream", float("inf"), float("nan"))
+    assert isinstance(cap, FakeCapture)
     assert calls
     assert calls[0][2][1] == 5000
     assert calls[0][2][3] == 5000
