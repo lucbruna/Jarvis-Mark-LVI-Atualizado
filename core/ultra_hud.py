@@ -831,9 +831,25 @@ class UltraHudOverlay(QWidget):
         p.setPen(QPen(QColor(52, 210, 240, 100), 1))
         p.setBrush(QColor(4, 28, 44, 185))
         p.drawRoundedRect(w-250, 16, 224, 42, 12, 12)
-        p.setPen(QColor("#7df4d4" if self._worker else "#74cce0"))
+        # The top-right chip reports the current observable interaction mode,
+        # not a generic always-on "active" label.
+        mode = getattr(self, "_activity_mode", "IDLE")
+        mode_labels = {
+            "VOICE": ("VOICE OUTPUT", "#8df5ff"),
+            "LISTEN": ("LISTENING", "#8debd0"),
+            "TRANSMIT": ("COMMAND LINK", "#ffd98a"),
+            "GESTURE": ("GESTURE CONTROL", "#b9a4ff"),
+            "VISION": ("VISION LINK ACTIVE", "#7df4d4"),
+            "ATTENTION": ("SYSTEM ATTENTION", "#ff9c9c"),
+            "IDLE": ("VISION STANDBY" if not self._worker else "VISION LINK ACTIVE",
+                     "#74cce0" if not self._worker else "#7df4d4"),
+        }
+        mode_label, mode_color = mode_labels.get(
+            mode, ("SYSTEM " + str(mode)[:14], "#74cce0")
+        )
+        p.setPen(QColor(mode_color))
         p.setFont(QFont("Consolas", max(8, int(h*.013)), QFont.Weight.Bold))
-        p.drawText(w-232, 42, "●  " + ("VISION LINK ACTIVE" if self._worker else "SYSTEM STANDBY"))
+        p.drawText(w-232, 42, "●  " + mode_label)
 
         # Reactor pedestal and volumetric glow.
         cx, cy = w*.50, h*.405
