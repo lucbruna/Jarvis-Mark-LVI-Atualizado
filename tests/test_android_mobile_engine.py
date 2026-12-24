@@ -49,3 +49,28 @@ def test_mobile_memory_can_search_saved_notes(tmp_path):
 
     missing = engine.handle("buscar na memória viagem")
     assert "Não encontrei" in missing.message
+
+
+def test_mobile_reminders_are_persisted_listed_and_cancelled(tmp_path):
+    first = MobileEngine(tmp_path)
+    created = first.handle("lembrete 2099-05-10 09:30 renovar documento")
+    assert "Lembrete 1 salvo" in created.message
+    assert "não gera notificação automática" in created.message
+
+    second = MobileEngine(tmp_path)
+    listed = second.handle("listar lembretes")
+    assert "renovar documento" in listed.message
+    assert "10/05/2099 09:30" in listed.message
+
+    cancelled = second.handle("cancelar lembrete 1")
+    assert "cancelado" in cancelled.message
+    assert "não tem lembretes ativos" in second.handle("listar lembretes").message
+
+
+def test_mobile_rejects_past_or_invalid_reminder_dates(tmp_path):
+    engine = MobileEngine(tmp_path)
+    past = engine.handle("lembrete 2000-01-01 09:00 ligar para alguém")
+    invalid = engine.handle("lembrete 2099-02-30 09:00 data impossível")
+    assert "precisa estar no futuro" in past.message
+    assert "Data inválida" in invalid.message
+    assert "não tem lembretes ativos" in engine.handle("listar lembretes").message
