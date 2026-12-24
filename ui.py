@@ -756,7 +756,7 @@ class HudCanvas(QWidget):
         # two thirds leaves it a body of light with somewhere to fall off to,
         # which is what makes it look lit rather than tinted.
         lift = 1.0 + 0.55 * amp + (0.18 if self.speaking else 0.0)
-        p.setPen(Qt.PenStyle.NoPen)
+        p.setPen(QPen(Qt.PenStyle.NoPen))
         for gr, a0, a1 in ((r * 0.70, 0.30, 0.0), (r * 0.34, 0.34, 0.0)):
             g = QRadialGradient(cx, cy, gr)
             g.setColorAt(0.00, blend(main, min(0.95, a0 * lift)))
