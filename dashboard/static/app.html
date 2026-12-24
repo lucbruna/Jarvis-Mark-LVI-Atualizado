@@ -145,6 +145,26 @@ footer{padding:15px clamp(12px,2vw,24px) calc(15px + env(safe-area-inset-bottom)
 @media(max-width:760px){header{height:62px}.workspace{gap:10px}.core-orb{width:164px;height:164px}.core-mark{width:74px;height:74px;font-size:31px}footer{padding:10px 9px calc(10px + env(safe-area-inset-bottom))}#inp{min-height:42px}.btn-send{min-width:0}}
 @media(prefers-reduced-motion:reduce){.core-orb,.core-orb:before,.core-orb:after{animation:none!important}}
 
+
+/* ── Mobile core: keep the hologram present without sacrificing chat space ── */
+@media(max-width:760px){
+  .workspace{height:calc(100dvh - 62px - 76px - env(safe-area-inset-bottom));min-height:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:94px minmax(0,1fr);gap:9px;overflow:hidden}
+  .side-shell{display:grid;grid-template-columns:minmax(0,1fr) 72px;grid-template-rows:1fr auto;align-items:center;gap:3px 10px;padding:8px 12px;border-radius:13px;overflow:hidden;transform:none}
+  .side-title{grid-column:1;grid-row:1;font-size:9px;align-self:end;letter-spacing:2px}
+  .core-orb{grid-column:2;grid-row:1 / span 2;width:66px;height:66px;min-width:66px;margin:0;align-self:center}
+  .core-orb:before{inset:4px}.core-orb:after{inset:10px}
+  .core-mark{width:34px;height:34px;font-size:17px;transform:translateZ(12px)}
+  .core-mark:after{inset:-6px}
+  .core-caption{grid-column:1;grid-row:2;text-align:left;font-size:8px;letter-spacing:2px;align-self:start}
+  .side-shell .status-card,.side-shell .side-foot{display:none}
+  .chat-shell{grid-column:1;grid-row:2;height:auto;min-height:0}
+}
+@media(max-width:390px){
+  .workspace{grid-template-rows:86px minmax(0,1fr);gap:7px}
+  .side-shell{padding:7px 10px}.core-orb{width:58px;height:58px;min-width:58px}
+  .core-mark{width:30px;height:30px;font-size:15px}
+}
+
 </style>
 </head>
 <body>
