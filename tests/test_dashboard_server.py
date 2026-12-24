@@ -5,7 +5,10 @@ from dashboard.server import DashboardServer
 
 
 class _Client:
-    pass
+    closed_with = None
+
+    async def close(self, code=1000, reason=""):
+        self.closed_with = code
 
 
 def _server_with_client(queue_size=100):
@@ -43,7 +46,12 @@ def test_broadcast_drops_a_client_whose_outbound_queue_is_full():
     pending = {"type": "status", "state": "old"}
     server._client_queues[client].put_nowait(pending)
 
-    asyncio.run(server.broadcast({"type": "status", "state": "new"}))
+    async def exercise():
+        await server.broadcast({"type": "status", "state": "new"})
+        await asyncio.sleep(0)  # deixa o close agendado rodar
+
+    asyncio.run(exercise())
+    assert client.closed_with == 1013
 
     assert client not in server._clients
     assert client not in server._client_queues
