@@ -1328,11 +1328,15 @@ class UltraHudOverlay(QWidget):
         self._tile_rects = []
         for i, (title, subtitle, action, number, accent) in enumerate(tiles):
             x = left + i*(panel_w+gap)
-            self._tile_rects.append((x, panel_y, panel_w, panel_h))
+            # Each glass module floats on its own phase. The hit rectangle uses
+            # the same offset as the rendered card, keeping mouse/gesture focus exact.
+            float_y = math.sin(self._pulse * 0.72 + i * 1.17) * 2.4
+            self._tile_rects.append((x, int(panel_y + float_y), panel_w, panel_h))
             reveal = max(0.0, min(1.0, (self._panel_intro - i*0.13) / 0.42))
             if reveal <= 0.0:
                 continue
             p.save()
+            p.translate(0.0, float_y)
             p.setOpacity(reveal)
             # Hover response: a restrained volumetric halo and lifted edge make
             # each module feel like an interactive holographic surface.
