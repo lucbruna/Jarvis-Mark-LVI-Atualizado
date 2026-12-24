@@ -79,6 +79,25 @@ class MobileEngine:
                 )
             return EngineResult("Guardei essa informação na memória deste celular.")
 
+        search_match = re.match(
+            r"^(?:buscar|pesquisar|procurar) (?:na )?memória\s+(.+)$",
+            text, re.I,
+        )
+        if search_match:
+            term = search_match.group(1).strip()
+            if not term:
+                return EngineResult("Diga o que devo procurar na memória.")
+            with self._connect() as db:
+                rows = db.execute(
+                    "SELECT id, content FROM notes WHERE instr(lower(content), lower(?)) > 0 ORDER BY id DESC LIMIT 20",
+                    (term,),
+                ).fetchall()
+            if not rows:
+                return EngineResult("Não encontrei essa informação na memória deste celular.")
+            return EngineResult("Encontrei na memória: " + "; ".join(
+                f"{row['id']}: {row['content']}" for row in rows
+            ))
+
         if normalized in {"minha memória", "o que você lembra", "o que voce lembra", "listar memória", "listar memoria"}:
             with self._connect() as db:
                 rows = db.execute(
