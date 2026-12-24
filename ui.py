@@ -2738,6 +2738,7 @@ class ResidentialVisionOverlay(_HudOverlay):
     """
 
     event_announced = pyqtSignal(str)   # frase curta para voz / HUD
+    _event_received = pyqtSignal(object)  # evento cru: worker -> thread Qt
     _status = pyqtSignal(str)
     _fill_host = pyqtSignal(str)
     _preview = pyqtSignal(object, str)  # (QImage ou None, mensagem)
@@ -2917,6 +2918,7 @@ class ResidentialVisionOverlay(_HudOverlay):
         lay.addLayout(cols)
 
         self._status.connect(self._set_status)
+        self._event_received.connect(self._handle_security_event)
         self._fill_host.connect(self._on_fill_host)
         self._preview.connect(self._show_preview)
         self._timer = QTimer(self)
@@ -3138,9 +3140,36 @@ class ResidentialVisionOverlay(_HudOverlay):
         self._refresh()
 
     def _on_event(self, event: dict):
-        msg = (f"ALERTA: {event.get('camera_name', 'Câmera')} — "
-               f"{event.get('kind', 'evento')}.")
+        # Chamado pela thread do monitor: somente emite sinais; nunca toca widgets.
+        safe_event = dict(event) if isinstance(event, dict) else {}
+        msg = (f"ALERTA: {safe_event.get('camera_name', 'Câmera')} — "
+               f"{safe_event.get('kind', 'evento')}.")
+        self._event_received.emit(safe_event)
         self.event_announced.emit(msg)
+
+    def _handle_security_event(self, event: dict):
+        """Aplica alerta na thread Qt, destaca a câmera e atualiza o radar."""
+        if not isinstance(event, dict):
+            return
+        camera_id = str(event.get("camera_id") or "")
+        camera = next(
+            (c for c in self._rv.public_cameras()
+             if str(c.get("id")) == camera_id),
+            None,
+        )
+        if camera:
+            self._selected_id = camera_id
+            for index in range(self._list.count()):
+                item = self._list.item(index)
+                if str(item.data(Qt.ItemDataRole.UserRole)) == camera_id:
+                    self._list.setCurrentItem(item)
+                    break
+        camera_name = rv_safe(event.get("camera_name") or "Câmera")
+        kind = rv_safe(event.get("kind") or "evento")
+        stamp = rv_safe(event.get("time") or time.strftime("%H:%M:%S"))
+        self._events.append(f"⚠ {stamp}  {camera_name}: {kind}")
+        self._set_status(f"ALERTA DE SEGURANÇA · {camera_name} · {kind}")
+        self._refresh()
 
     def _toggle_preview(self):
         self._preview_on = not self._preview_on
