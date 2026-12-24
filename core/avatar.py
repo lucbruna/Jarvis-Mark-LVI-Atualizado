@@ -647,6 +647,29 @@ class HoloAvatar:
         lm = self._lm
         vis = 1.0 - self._blink
 
+        # Soft key/fill lighting across the forehead and cheek planes. These
+        # translucent pools sit over the shaded mesh but beneath the features,
+        # adding facial volume without changing the tracked geometry.
+        face_cx = float((xs.min() + xs.max()) * 0.5)
+        face_cy = float((ys.min() + ys.max()) * 0.5)
+        p.save()
+        p.setPen(Qt.PenStyle.NoPen)
+        for ox, oy, scale, strength in (
+            (-0.02, -0.30, 0.30, 0.16),   # forehead key light
+            (-0.29, 0.12, 0.24, 0.13),    # left cheek fill
+            (0.29, 0.12, 0.24, 0.13),     # right cheek fill
+        ):
+            light_r = r * scale
+            light = QRadialGradient(face_cx + ox * r, face_cy + oy * r, light_r)
+            light.setColorAt(0.0, _c(accent, (34 + 28 * amp) * face * strength))
+            light.setColorAt(0.52, _c(primary, (20 + 18 * amp) * face * strength))
+            light.setColorAt(1.0, _c(primary, 0))
+            p.setBrush(QBrush(light))
+            p.drawEllipse(QRectF(face_cx + ox * r - light_r,
+                                 face_cy + oy * r - light_r,
+                                 light_r * 2, light_r * 2))
+        p.restore()
+
         # ── eyes ────────────────────────────────────────────────────────────
         for key in ("eye_l", "eye_r"):
             idx = lm[key]
