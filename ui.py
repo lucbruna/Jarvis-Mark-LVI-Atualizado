@@ -2973,7 +2973,13 @@ class ResidentialVisionOverlay(_HudOverlay):
             if not changed:
                 self._set_status("Nenhuma câmera disponível para monitorar.")
                 return
-            mon.start()
+            if not mon.start():
+                rv.set_monitoring(None, False)
+                self._set_status(
+                    "Não foi possível iniciar: a captura anterior ainda está encerrando. "
+                    "Tente novamente em alguns segundos.")
+                self._refresh()
+                return
             self._set_status(
                 f"Vigilância residencial ativa em {changed} câmera(s) (detecção em CPU).")
         self._refresh()
@@ -2988,7 +2994,13 @@ class ResidentialVisionOverlay(_HudOverlay):
         rv.set_monitoring(cam["id"], enabled)
         mon = rv.ResidentialMonitor.shared(on_event=self._on_event)
         if enabled:
-            mon.start()
+            if not mon.start():
+                rv.set_monitoring(cam["id"], False)
+                self._set_status(
+                    "Não foi possível iniciar: a captura anterior ainda está encerrando. "
+                    "Tente novamente em alguns segundos.")
+                self._refresh()
+                return
             self._set_status(f"Câmera '{cam['name']}' monitorada.")
         else:
             remaining = [c for c in rv.public_cameras() if c.get("enabled")]
