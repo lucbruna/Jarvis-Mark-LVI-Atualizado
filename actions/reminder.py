@@ -300,7 +300,7 @@ def reminder(
         if not tasks:
             return "Não há lembretes registrados no histórico local do Jarvis."
         lines = ["Lembretes registrados:"]
-        for item in tasks[-20:]:
+        for item in tasks[:20]:
             due = str(item.get("due_at", "horário desconhecido"))
             status = str(item.get("status", "unknown"))
             message_text = str(item.get("message", ""))[:100]
