@@ -70,6 +70,15 @@ def _save(d):
     _STORE.write_text(json.dumps(d, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
+
+def resolve_command(phrase: str) -> tuple[str, str] | None:
+    """Resolve a phrase against the persisted map without executing anything."""
+    commands = _load().get("commands", {})
+    if not isinstance(commands, dict):
+        return None
+    return _match_command(phrase, commands)
+
+
 def run(parameters: dict, player=None, session_memory=None) -> str:
     params = parameters or {}
     action = (params.get("action") or "").lower()
