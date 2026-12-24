@@ -35,8 +35,8 @@ def _match_command(phrase: str, commands: dict) -> tuple[str, str] | None:
                 # short window so "não quero abrir..." and "do not open..."
                 # are rejected after accent normalization.
                 if re.search(
-                    r"(?:^|\\s)(?:nao|nunca|jamais|don t|do not|never)"
-                    r"(?:\\s+[a-z0-9_]+){0,3}$",
+                    r"(?:^|\s)(?:nao|nunca|jamais|dont|do not|never)"
+                    r"(?:\s+[a-z0-9_]+){0,3}$",
                     prefix,
                 ):
                     continue
