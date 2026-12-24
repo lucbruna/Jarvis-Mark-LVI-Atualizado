@@ -680,3 +680,11 @@ def test_avatar_has_balanced_holographic_temple_rim_lights():
     assert "(0.43, 0.02, 0.16, 0.30),     # right temple rim" in avatar
     assert "QRadialGradient(face_cx + ox * r, face_cy + oy * r, light_r)" in avatar
     assert "light.setColorAt(1.0, _c(primary, 0))" in avatar
+
+
+def test_avatar_iris_catchlights_follow_gaze_with_subtle_secondary_reflection():
+    avatar = (ROOT / "core" / "avatar.py").read_text(encoding="utf-8")
+    assert "catch_x = gx - rad * (0.30 - self._gaze[0] * 0.035)" in avatar
+    assert "catch_y = gy - rad * (0.34 - self._gaze[1] * 0.025)" in avatar
+    assert "QColor(190, 245, 255), 72 * face * vis" in avatar
+    assert "max(0.5, rad * 0.065)" in avatar
