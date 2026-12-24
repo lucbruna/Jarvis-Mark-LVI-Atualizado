@@ -648,3 +648,17 @@ def test_glass_modules_have_animated_clipped_specular_reflections():
     assert "sheen_x = x - panel_h + ((self._pulse * 0.34 + i * 0.23) % 1.0)" in hud
     assert "QLinearGradient(sheen_x, panel_y, sheen_x + panel_h*.62, panel_y + panel_h)" in hud
     assert "p.fillRect(x+2, panel_y+2, panel_w-4, panel_h-4, sheen)" in hud
+
+
+def test_energy_conduits_react_to_voice_activity_with_two_light_packets():
+    hud = MODULE.read_text(encoding="utf-8")
+    start = hud.index("# Four animated energy conduits")
+    end = hud.index("self._tile_rects = []", start)
+    block = hud[start:end]
+    assert 'getattr(self, "_activity_level", 0.0)' in block
+    assert "conduit_energy = max(0.0, min(1.0, conduit_energy))" not in block
+    assert "underglow_alpha = int(16 + conduit_energy * 18)" in block
+    assert "filament_alpha = int(58 + conduit_energy * 48)" in block
+    assert "for packet_offset, packet_size in ((0.0, 1.0), (0.17, 0.68)):" in block
+    assert "conduit.pointAtPercent(packet_progress)" in block
+    assert "QTimer(" not in block
