@@ -226,11 +226,7 @@ def run(parameters, player=None, session_memory=None) -> str:
             if target is not None and not any(c["id"] == target for c in cams):
                 return "Câmera não encontrada; informe um camera_id cadastrado."
             # Preserve câmeras que já estavam ativas antes desta chamada.
-            newly_enabled = [
-                str(c["id"]) for c in cams
-                if not c.get("enabled")
-                and (target is None or str(c["id"]) == str(target))
-            ]
+            newly_enabled = rv.newly_enabled_camera_ids(cams, target)
             changed = rv.set_monitoring(target, True)
             if not changed:
                 return "Nenhuma câmera foi ativada."
