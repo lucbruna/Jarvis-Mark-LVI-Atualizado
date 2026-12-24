@@ -615,3 +615,10 @@ def test_avatar_has_cinematic_forehead_and_cheek_light_layers():
     assert "(0.29, 0.12, 0.24, 0.48)" in avatar
     assert "QRadialGradient(face_cx + ox * r, face_cy + oy * r, light_r)" in avatar
     assert "p.restore()" in avatar
+
+
+def test_glass_modules_float_with_hit_rectangles_following_the_same_offset():
+    hud = MODULE.read_text(encoding="utf-8")
+    assert "float_y = math.sin(self._pulse * 0.72 + i * 1.17) * 2.4" in hud
+    assert "self._tile_rects.append((x, int(panel_y + float_y), panel_w, panel_h))" in hud
+    assert "p.translate(0.0, float_y)" in hud
