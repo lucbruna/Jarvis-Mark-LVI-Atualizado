@@ -618,6 +618,20 @@ class UltraHudOverlay(QWidget):
         self._activity_target = max(0.0, min(1.0, float(level)))
         self._canvas.update()
 
+    def set_voice_activity(self, state: str, level: float = 0.0):
+        """Drive the reactor from measured assistant playback, never guessed audio."""
+        state = str(state).upper()
+        try:
+            level = max(0.0, min(1.0, float(level)))
+        except (TypeError, ValueError):
+            level = 0.0
+        if state == "SPEAKING":
+            self._set_activity("VOICE", 0.22 + 0.78 * level if level > 0.015 else 0.18)
+        elif state == "LISTENING":
+            self._set_activity("LISTEN", 0.12)
+        else:
+            self._set_activity("IDLE", 0.05)
+
     def _on_status(self, status):
         self._status = status
         self._status_label.setText(status)
