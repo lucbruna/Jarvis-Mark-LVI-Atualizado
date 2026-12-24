@@ -768,7 +768,7 @@ class UltraHudOverlay(QWidget):
             avatar_state = {
                 "VOICE": "SPEAKING", "LISTEN": "LISTENING",
                 "TRANSMIT": "THINKING", "ATTENTION": "THINKING",
-                "IDLE": "STANDBY", "VISION": "LISTENING",
+                "IDLE": "IDLE", "VISION": "LISTENING",
                 "GESTURE": "LISTENING",
             }.get(self._activity_mode, "STANDBY")
             speaking = self._activity_mode == "VOICE"
