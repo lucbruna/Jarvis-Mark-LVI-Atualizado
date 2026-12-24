@@ -3168,8 +3168,10 @@ class ResidentialVisionOverlay(_HudOverlay):
         kind = rv_safe(event.get("kind") or "evento")
         stamp = rv_safe(event.get("time") or time.strftime("%H:%M:%S"))
         self._events.append(f"⚠ {stamp}  {camera_name}: {kind}")
-        self._set_status(f"ALERTA DE SEGURANÇA · {camera_name} · {kind}")
         self._refresh()
+        # _refresh recompõe a telemetria normal; o alerta fica por último
+        # para permanecer visível até a próxima atualização periódica.
+        self._set_status(f"ALERTA DE SEGURANÇA · {camera_name} · {kind}")
 
     def _toggle_preview(self):
         self._preview_on = not self._preview_on
