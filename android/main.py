@@ -12,6 +12,7 @@ from kivy.uix.textinput import TextInput
 
 from jarvis_mobile.engine import MobileEngine
 from jarvis_mobile.voice import AndroidVoice
+from jarvis_mobile.notifications import AndroidReminderScheduler
 
 
 class JarvisMobileApp(App):
@@ -19,6 +20,8 @@ class JarvisMobileApp(App):
 
     def build(self):
         self.engine = MobileEngine(self.user_data_dir)
+        self.reminder_scheduler = AndroidReminderScheduler()
+        self.reminder_scheduler.sync(self.engine.all_reminders())
         self.voice = AndroidVoice(
             on_text=lambda value: Clock.schedule_once(lambda _dt: self._on_voice(value), 0),
             on_status=lambda value: Clock.schedule_once(lambda _dt: self._status(value), 0),
@@ -94,6 +97,7 @@ class JarvisMobileApp(App):
             return
         self.entry.text = ""
         result = self.engine.handle(command)
+        self.reminder_scheduler.sync(self.engine.all_reminders())
         self.feed.text = f"[b]VOCÊ[/b]\n{command}\n\n[b]JARVIS[/b]\n{result.message}"
         self.voice.speak(result.message)
 
