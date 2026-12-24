@@ -513,3 +513,19 @@ def test_avatar_glances_toward_the_glass_module_that_receives_pointer_focus():
     assert "canvas_h = max(1, self._canvas.height())" in body
     assert "if hovered != self._hover_tile:" in body
     assert "ULTRA avatar module-glance animation failed" in body
+
+
+def test_hand_tracking_updates_same_hover_focus_as_mouse_and_avatar():
+    source = MODULE.read_text(encoding="utf-8")
+    hand_start = source.index("    def _on_hand(self, gesture, x, y):")
+    hand_end = source.index("    def _activate_at", hand_start)
+    hand_body = source[hand_start:hand_end]
+    assert "px = float(x) * max(1, self._canvas.width())" in hand_body
+    assert "py = float(y) * max(1, self._canvas.height())" in hand_body
+    assert "self._set_hover_tile(hovered, hovered_rect)" in hand_body
+    focus_start = source.index("    def _set_hover_tile(self, hovered: int, hovered_rect=None):")
+    focus_end = source.index("    def _on_canvas_click", focus_start)
+    focus_body = source[focus_start:focus_end]
+    assert "self._avatar.glance(dx, dy, hold=1.6)" in focus_body
+    assert "if hovered == self._hover_tile:" in focus_body
+    assert "self._canvas.update()" in focus_body
