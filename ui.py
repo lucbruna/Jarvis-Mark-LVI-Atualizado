@@ -3102,8 +3102,11 @@ class ResidentialVisionOverlay(_HudOverlay):
             return "Falha: " + rv_safe(res["error"])
         self._run_bg(_work)
 
-    def _on_fill_host(self, url: str):
-        self._host.setText(url)
+    def _on_fill_host(self, host: str):
+        # WS-Discovery retorna o endpoint SOAP de gerenciamento ONVIF
+        # (/onvif/device_service), não o URI RTSP de vídeo. Preenche somente
+        # o host; camera_url monta o stream RTSP padrão para teste inicial.
+        self._host.setText(host)
         self._kind.setCurrentIndex(2)
 
     def _discover(self):
@@ -3111,8 +3114,13 @@ class ResidentialVisionOverlay(_HudOverlay):
             found = self._rv.discover_onvif(timeout=2.0)
             if not found:
                 return "Nenhuma câmera ONVIF encontrada na LAN."
-            self._fill_host.emit(found[0]["onvif_url"])
-            return f"{len(found)} câmera(s) ONVIF descoberta(s); primeira preenchida."
+            self._fill_host.emit(found[0]["host"])
+            return (
+                f"{len(found)} câmera(s) ONVIF descoberta(s); IP preenchido. "
+                "O endereço ONVIF é de gerenciamento, não de vídeo. "
+                "O teste usará RTSP padrão (porta 554, caminho /stream); "
+                "ajuste porta/caminho conforme o modelo se necessário."
+            )
         self._run_bg(_work)
 
     def _toggle_watch(self):
