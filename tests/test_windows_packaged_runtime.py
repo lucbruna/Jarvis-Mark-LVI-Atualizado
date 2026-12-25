@@ -43,4 +43,7 @@ def test_packaged_wake_word_installer_uses_external_python():
     assert "shutil.which(\"py\")" in wake
     assert 'candidates.append([launcher, "-3.11", "-m", "pip"])' in wake
     assert "No external Python interpreter was found" in wake
+    assert '"--target", str(target), "openwakeword"' in wake
+    assert 'return root / "MarkLVI" / "optional-python"' in wake
+    assert "sys.path.insert(0, value)" in wake
     assert 'command = [sys.executable, "-m", "pip", "install", "openwakeword"]' in wake
