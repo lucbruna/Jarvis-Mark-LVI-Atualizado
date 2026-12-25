@@ -131,16 +131,19 @@ jobs:
           python - <<'PY'
           import xml.etree.ElementTree as ET
           from pathlib import Path
-          paths = [
-              Path("android/src/android/manifest_application.xml"),
-          ]
-          for path in paths:
-              ET.fromstring(
-                  '<application xmlns:android="http://schemas.android.com/apk/res/android">'
-                  + path.read_text(encoding="utf-8")
-                  + "</application>"
-              )
-          print("Android manifest fragments: valid XML")
+          spec = Path("android/buildozer.spec").read_text(encoding="utf-8")
+          expected = "android.extra_manifest_application_xml = src/android/manifest_application.xml"
+          if expected not in spec:
+              raise SystemExit("Buildozer must inject receivers with android.extra_manifest_application_xml")
+          if "android.extra_manifest_xml = src/android/manifest_application.xml" in spec:
+              raise SystemExit("Receivers must not be injected at the manifest root")
+          fragment = Path("android/src/android/manifest_application.xml")
+          ET.fromstring(
+              '<application xmlns:android="http://schemas.android.com/apk/res/android">'
+              + fragment.read_text(encoding="utf-8")
+              + "</application>"
+          )
+          print("Android application manifest fragment: valid XML and correct Buildozer insertion point")
           PY
       - name: Prepare python-for-android ThorVG PNG compatibility
         shell: bash
