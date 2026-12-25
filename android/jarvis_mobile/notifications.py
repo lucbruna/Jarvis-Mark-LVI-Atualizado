@@ -3,6 +3,33 @@ from __future__ import annotations
 from datetime import datetime
 
 
+def build_reminder_alarm_plan(reminders: list[dict], now: datetime | None = None):
+    """Return native alarm operations without requiring an Android runtime.
+
+    Invalid or expired rows are cancelled so stale alarms cannot outlive their
+    corresponding reminder records.
+    """
+    current = (now or datetime.now().astimezone()).astimezone()
+    schedules = []
+    cancellations = []
+    for reminder in reminders:
+        reminder_id = int(reminder["id"])
+        try:
+            due = datetime.fromisoformat(reminder["due_at"]).astimezone()
+        except (TypeError, ValueError):
+            cancellations.append(reminder_id)
+            continue
+        if reminder.get("dismissed") or due <= current:
+            cancellations.append(reminder_id)
+            continue
+        schedules.append((
+            reminder_id,
+            int(due.timestamp() * 1000),
+            str(reminder["message"]),
+        ))
+    return schedules, cancellations
+
+
 class AndroidReminderScheduler:
     """Bridge from the offline SQLite reminder store to native Android alarms."""
 
@@ -34,17 +61,11 @@ class AndroidReminderScheduler:
         if not self._load():
             return False
 
-        now = datetime.now().astimezone()
-        for reminder in reminders:
-            reminder_id = int(reminder["id"])
-            due = datetime.fromisoformat(reminder["due_at"]).astimezone()
-            if reminder["dismissed"] or due <= now:
-                self._receiver.cancel(self._context, reminder_id)
-                continue
+        schedules, cancellations = build_reminder_alarm_plan(reminders)
+        for reminder_id in cancellations:
+            self._receiver.cancel(self._context, reminder_id)
+        for reminder_id, trigger_at, message in schedules:
             self._receiver.schedule(
-                self._context,
-                reminder_id,
-                int(due.timestamp() * 1000),
-                str(reminder["message"]),
+                self._context, reminder_id, trigger_at, message
             )
         return True
