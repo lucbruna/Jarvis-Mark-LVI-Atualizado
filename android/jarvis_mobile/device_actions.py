@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 
 class AndroidDeviceActions:
@@ -10,21 +11,26 @@ class AndroidDeviceActions:
         "whatsapp": ("whatsapp",),
         "youtube": ("youtube",),
         "chrome": ("chrome", "navegador"),
-        "configurações": ("configurações", "configuracoes", "settings"),
-        "câmera": ("câmera", "camera"),
+        "navegador": ("chrome", "navegador"),
+        "configuracoes": ("configuracoes", "settings"),
+        "camera": ("camera",),
         "telefone": ("telefone", "phone"),
         "mensagens": ("mensagens", "messages"),
     }
 
     SETTINGS = {
         "wifi": "wifi",
-        "wi-fi": "wifi",
         "bluetooth": "bluetooth",
         "tela": "display",
         "display": "display",
         "som": "sound",
         "bateria": "battery",
     }
+
+    @staticmethod
+    def _fold(value: str) -> str:
+        decomposed = unicodedata.normalize("NFKD", str(value or "").casefold())
+        return "".join(char for char in decomposed if not unicodedata.combining(char))
 
     def __init__(self, android=None):
         # Injectable adapter keeps command parsing testable outside Android.
@@ -43,9 +49,9 @@ class AndroidDeviceActions:
 
     def handle(self, command: str) -> str | None:
         text = " ".join(str(command or "").strip().split())
-        normalized = text.casefold()
+        normalized = self._fold(text)
 
-        if normalized in {"nível da bateria", "nivel da bateria", "porcentagem da bateria", "status da bateria", "como está a bateria", "como esta a bateria"}:
+        if normalized in {"nivel da bateria", "porcentagem da bateria", "status da bateria", "como esta a bateria"}:
             adapter = self._adapter()
             if adapter is None:
                 return "A consulta de bateria só está disponível no aplicativo Android."
@@ -58,7 +64,7 @@ class AndroidDeviceActions:
                 return "Não consegui consultar o nível da bateria neste aparelho."
 
         settings_match = re.match(
-            r"^(?:abrir|abra|mostrar|mostre) (?:as? )?(?:configurações|configuracoes)(?: de)? (wifi|wi-fi|bluetooth|tela|display|som|bateria)$",
+            r"^(?:abrir|abra|mostrar|mostre) (?:as? )?configuracoes(?: de)? (wifi|bluetooth|tela|display|som|bateria)$",
             normalized,
         )
         if settings_match:
@@ -85,7 +91,8 @@ class AndroidDeviceActions:
                 return "A abertura de aplicativos só está disponível no Android."
             try:
                 if adapter.launch_app(self.APP_ALIASES[requested]):
-                    return f"Abri {requested}."
+                    display_names = {"chrome": "Chrome", "navegador": "navegador", "camera": "câmera", "configuracoes": "configurações"}
+                return f"Abri {display_names.get(requested, requested)}."
                 return f"Não encontrei {requested} instalado neste aparelho."
             except Exception:
                 return f"Não consegui abrir {requested} neste aparelho."
