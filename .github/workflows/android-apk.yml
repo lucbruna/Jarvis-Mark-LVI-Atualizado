@@ -113,7 +113,7 @@ jobs:
               )
           print("Android manifest fragments: valid XML")
           PY
-      - name: Prepare python-for-android ThorVG linker compatibility
+      - name: Prepare python-for-android ThorVG PNG compatibility
         shell: bash
         run: |
           set -euo pipefail
@@ -121,21 +121,37 @@ jobs:
           mkdir -p "$(dirname "$P4A_DIR")"
           git clone --filter=blob:none https://github.com/kivy/python-for-android.git "$P4A_DIR"
           git -C "$P4A_DIR" checkout bb42398b3eb7cf4d8c156b0612d98dd46e76e43b
-          python - "$P4A_DIR/pythonforandroid/recipes/libthorvg/__init__.py" <<'PY'
+          python - "$P4A_DIR/pythonforandroid/recipes/libthorvg/__init__.py" "$GITHUB_WORKSPACE/android/buildozer.spec" "$P4A_DIR" <<'PY'
           import sys
           from pathlib import Path
-          path = Path(sys.argv[1])
-          source = path.read_text(encoding="utf-8")
-          needle = '        "-Dextra=opengl_es,lottie_exp,openmp",\n'
-          replacement = needle + '        "-Db_lundef=false",\n'
-          if replacement not in source:
+
+          recipe = Path(sys.argv[1])
+          spec = Path(sys.argv[2])
+          p4a_dir = Path(sys.argv[3]).resolve()
+
+          source = recipe.read_text(encoding="utf-8")
+          needle = '        "-Dextra=opengl_es,lottie_exp,openmp",\\n'
+          static_option = needle + '        "-Dstatic=true",\\n'
+          source = source.replace('        "-Db_lundef=false",\\n', "")
+          if static_option not in source:
               if needle not in source:
                   raise SystemExit("ThorVG recipe config marker not found")
-              source = source.replace(needle, replacement, 1)
-              path.write_text(source, encoding="utf-8")
-          if '"-Db_lundef=false"' not in path.read_text(encoding="utf-8"):
-              raise SystemExit("ThorVG linker compatibility option was not applied")
-          print("ThorVG Meson linker compatibility prepared")
+              source = source.replace(needle, static_option, 1)
+              recipe.write_text(source, encoding="utf-8")
+          if '"-Dstatic=true"' not in recipe.read_text(encoding="utf-8"):
+              raise SystemExit("ThorVG internal-loader option was not applied")
+
+          config = spec.read_text(encoding="utf-8")
+          setting = f"p4a.source_dir = {p4a_dir}"
+          if "p4a.source_dir =" in config:
+              config = "\\n".join(
+                  setting if line.startswith("p4a.source_dir =") else line
+                  for line in config.splitlines()
+              ) + "\\n"
+          else:
+              config = config.replace("[app]\\n", f"[app]\\n{setting}\\n", 1)
+          spec.write_text(config, encoding="utf-8")
+          print("Pinned python-for-android source prepared with ThorVG's bundled PNG loader")
           PY
       - name: Build debug APK
         working-directory: android
