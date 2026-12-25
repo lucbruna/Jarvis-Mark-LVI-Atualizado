@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import threading
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.graphics import Color, Ellipse, Line, Rectangle
@@ -11,10 +12,12 @@ from kivy.uix.label import Label
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 from kivy.uix.widget import Widget
+from kivy.uix.popup import Popup
 
 from jarvis_mobile.engine import MobileEngine
 from jarvis_mobile.voice import AndroidVoice
 from jarvis_mobile.notifications import AndroidReminderScheduler
+from jarvis_mobile.online import OnlineAssistant, OnlineAssistantError
 
 
 class ReactorCore(Widget):
@@ -72,6 +75,10 @@ class JarvisMobileApp(App):
 
     def build(self):
         self.engine = MobileEngine(self.user_data_dir)
+        self.online_assistant = None
+        self.online_endpoint = OnlineAssistant.DEFAULT_ENDPOINT
+        self.online_model = "gpt-4o-mini"
+        self.online_history = []
         self.reminder_scheduler = AndroidReminderScheduler()
         self.reminder_scheduler.sync(self.engine.all_reminders())
         self.voice = AndroidVoice(
@@ -146,8 +153,15 @@ class JarvisMobileApp(App):
             font_size="13sp",
         )
         mic.bind(on_release=lambda *_: self.voice.listen())
+        online = Button(
+            text="IA ONLINE", background_normal="", background_down="",
+            background_color=(0.08, 0.24, 0.31, 1), color=(0.45, 0.94, 1, 1),
+            font_size="12sp",
+        )
+        online.bind(on_release=lambda *_: self._open_online_settings())
         actions.add_widget(send)
         actions.add_widget(mic)
+        actions.add_widget(online)
         root.add_widget(actions)
 
         root.add_widget(Label(
@@ -168,6 +182,110 @@ class JarvisMobileApp(App):
         self.entry.text = value
         self._send()
 
+    def _append_exchange(self, command, answer):
+        self.feed.text += (
+            f"\\n\\n[b][color=67dfff]VOCÊ[/color][/b]\\n{command}"
+            f"\\n\\n[b][color=42d9ff]JARVIS[/color][/b]\\n{answer}"
+        )
+        Clock.schedule_once(lambda _dt: self._scroll_history(), 0.05)
+
+    def _open_online_settings(self):
+        panel = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(8))
+        panel.add_widget(Label(
+            text="CONFIGURAR INTELIGÊNCIA ONLINE",
+            size_hint_y=None, height=dp(30), color=(0.45, 0.9, 1, 1),
+        ))
+        endpoint = TextInput(
+            text=self.online_endpoint, multiline=False, size_hint_y=None,
+            height=dp(43), hint_text="Endpoint HTTPS compatível com Chat Completions",
+        )
+        model = TextInput(
+            text=self.online_model, multiline=False, size_hint_y=None,
+            height=dp(43), hint_text="Nome do modelo",
+        )
+        api_key = TextInput(
+            text="", multiline=False, password=True, size_hint_y=None,
+            height=dp(43), hint_text="Chave API (não será salva no aparelho)",
+        )
+        panel.add_widget(Label(text="ENDPOINT HTTPS", size_hint_y=None, height=dp(18)))
+        panel.add_widget(endpoint)
+        panel.add_widget(Label(text="MODELO", size_hint_y=None, height=dp(18)))
+        panel.add_widget(model)
+        panel.add_widget(Label(text="CHAVE DE API", size_hint_y=None, height=dp(18)))
+        panel.add_widget(api_key)
+        panel.add_widget(Label(
+            text="A chave fica apenas na memória desta sessão. Use somente um provedor confiável.",
+            size_hint_y=None, height=dp(34), font_size="10sp",
+        ))
+        buttons = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
+        cancel = Button(text="CANCELAR")
+        activate = Button(text="CONECTAR", background_color=(0.02, 0.42, 0.68, 1))
+        buttons.add_widget(cancel)
+        buttons.add_widget(activate)
+        panel.add_widget(buttons)
+        popup = Popup(
+            title="JARVIS / CONEXÃO IA", content=panel,
+            size_hint=(0.94, 0.78), auto_dismiss=False,
+        )
+        cancel.bind(on_release=lambda *_: popup.dismiss())
+
+        def activate_online(*_):
+            try:
+                assistant = OnlineAssistant(endpoint.text, model.text, api_key.text)
+            except OnlineAssistantError as exc:
+                self._status(str(exc).upper())
+                return
+            self.online_assistant = assistant
+            self.online_endpoint = endpoint.text.strip()
+            self.online_model = model.text.strip()
+            api_key.text = ""
+            self.online_history.clear()
+            popup.dismiss()
+            self._status("IA ONLINE CONFIGURADA • CHAVE SOMENTE EM MEMÓRIA")
+
+        activate.bind(on_release=activate_online)
+        popup.open()
+
+    def _finish_online(self, command, answer=None, error=None):
+        if error:
+            self._status("IA ONLINE INDISPONÍVEL")
+            response = error
+        else:
+            response = answer
+            self.online_history.extend([
+                {"role": "user", "content": command},
+                {"role": "assistant", "content": response},
+            ])
+            self.online_history = self.online_history[-8:]
+            self._status("IA ONLINE PRONTA")
+        self._append_exchange(command, response)
+        self.voice.speak(response)
+
+    def _ask_online(self, command):
+        assistant = self.online_assistant
+        history = list(self.online_history)
+        self._status("CONSULTANDO IA ONLINE…")
+
+        def worker():
+            try:
+                answer = assistant.ask(command, history)
+                Clock.schedule_once(
+                    lambda _dt: self._finish_online(command, answer=answer), 0
+                )
+            except OnlineAssistantError as exc:
+                Clock.schedule_once(
+                    lambda _dt: self._finish_online(command, error=str(exc)), 0
+                )
+            except Exception as exc:
+                print(f"[Jarvis Mobile] online assistant failure: {exc}")
+                Clock.schedule_once(
+                    lambda _dt: self._finish_online(
+                        command, error="Ocorreu uma falha inesperada na conexão com a IA."
+                    ), 0
+                )
+
+        threading.Thread(target=worker, daemon=True, name="jarvis-online-ai").start()
+
     def _send(self):
         command = self.entry.text.strip()
         if not command:
@@ -175,11 +293,11 @@ class JarvisMobileApp(App):
         self.entry.text = ""
         result = self.engine.handle(command)
         self.reminder_scheduler.sync(self.engine.all_reminders())
-        self.feed.text += (
-            f"\n\n[b][color=67dfff]VOCÊ[/color][/b]\n{command}"
-            f"\n\n[b][color=42d9ff]JARVIS[/color][/b]\n{result.message}"
-        )
-        Clock.schedule_once(lambda _dt: self._scroll_history(), 0.05)
+        if result.message.startswith("Esse comando ainda não está disponível") and self.online_assistant:
+            self._append_exchange(command, "Consultando a inteligência online…")
+            self._ask_online(command)
+            return
+        self._append_exchange(command, result.message)
         self.voice.speak(result.message)
 
     def _scroll_history(self):
