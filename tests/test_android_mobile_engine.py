@@ -201,6 +201,7 @@ def test_android_device_actions_only_allowlisted_app_names():
     assert adapter.launched == [("whatsapp",)]
     assert actions.handle("abrir aplicativo desconhecido") is None
     assert actions.handle("abrir navegador") == "Abri navegador."
+    assert actions.handle("abra o navegador") == "Abri navegador."
     assert actions.handle("abrir câmera") == "Abri câmera."
 
 
