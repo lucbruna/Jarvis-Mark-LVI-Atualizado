@@ -36,3 +36,11 @@ def test_missing_gemini_key_is_a_configuration_state_not_keyerror():
     assert 'config.get("gemini_api_key")' in main
     assert "Gemini API key is not configured" in main
     assert 'self.ui.write_log("SYS: Gemini key detected — connecting.")' in main
+
+
+def test_packaged_wake_word_installer_uses_external_python():
+    wake = (ROOT / "core" / "wake_word.py").read_text(encoding="utf-8")
+    assert "shutil.which(\"py\")" in wake
+    assert 'candidates.append([launcher, "-3.11", "-m", "pip"])' in wake
+    assert "No external Python interpreter was found" in wake
+    assert 'command = [sys.executable, "-m", "pip", "install", "openwakeword"]' in wake
