@@ -81,8 +81,8 @@ except Exception:      # pragma: no cover — HUD must never die over cosmetics
 
 
 def _base_dir() -> Path:
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).parent
+    if getattr(sys, "frozen", False) or "__compiled__" in globals():
+        return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent
 
 BASE_DIR   = _base_dir()
