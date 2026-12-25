@@ -97,8 +97,8 @@ from core.wake_word            import (
 WAKE_SLEEP_TIMEOUT = 120.0   # seconds (2 minutes)
 
 def get_base_dir():
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).parent
+    if getattr(sys, "frozen", False) or "__compiled__" in globals():
+        return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent
 
 BASE_DIR        = get_base_dir()
@@ -331,7 +331,13 @@ def _render_prompt(template: str, values: dict) -> str:
 
 def _get_api_key() -> str:
     from core.secure_config import read_config
-    return read_config(API_CONFIG_PATH)["gemini_api_key"]
+    config = read_config(API_CONFIG_PATH)
+    key = str(config.get("gemini_api_key") or "").strip()
+    if not key:
+        raise RuntimeError(
+            "Gemini API key is not configured. Open Settings > API and save your Gemini key."
+        )
+    return key
 
 
 def _load_system_prompt() -> str:
@@ -688,7 +694,7 @@ class JarvisLive:
         self._enhanced_live = True  # proactive audio; auto-disabled if the server rejects it
         self._tuned_live    = True  # turn-taking / media / thinking knobs; same fallback
 
-        _base_dir = Path(__file__).resolve().parent
+        _base_dir = BASE_DIR
         _inline_names = {t["name"] for t in TOOL_DECLARATIONS}
 
         # File-backed tools: every actions/*.py with a TOOL dict, discovered the
@@ -721,7 +727,7 @@ class JarvisLive:
 
         # Hot-reload: watch actions/ and plugins/ for changes and rediscover.
         try:
-            _base = Path(__file__).resolve().parent
+            _base = BASE_DIR
             self._tools_lock = threading.Lock()
 
             def _reload_tools():
@@ -2869,6 +2875,32 @@ class JarvisLive:
                 err_str = str(e)
                 print(f"[JARVIS] Error ({type(e).__name__}): {e}")
                 traceback.print_exc()
+
+                # Missing credentials are a setup state, not a network failure.
+                # Wait quietly for the user to save the key instead of reconnecting
+                # every few seconds and flooding the console with KeyError traces.
+                if "gemini api key is not configured" in err_str.lower():
+                    self.ui.write_log(
+                        "SETUP: Gemini API key missing. Open Settings > API, save the key, "
+                        "and JARVIS will connect automatically."
+                    )
+                    self.ui.set_state("SLEEPING")
+                    while True:
+                        await asyncio.sleep(2)
+                        try:
+                            _get_api_key()
+                            break
+                        except RuntimeError as _missing:
+                            if "gemini api key is not configured" in str(_missing).lower():
+                                continue
+                            raise
+                    try:
+                        _gemini.api_key(refresh=True)
+                    except Exception:
+                        pass
+                    self.ui.write_log("SYS: Gemini key detected — connecting.")
+                    self._conn_backoff = 0
+                    continue
 
                 # Out of quota, or this model is not available to this key —
                 # step down the ladder and reconnect straight away. This is the
