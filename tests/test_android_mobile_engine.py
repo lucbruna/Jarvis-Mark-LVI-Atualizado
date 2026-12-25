@@ -287,3 +287,69 @@ def test_reminder_alarm_plan_handles_empty_list():
     from jarvis_mobile.notifications import build_reminder_alarm_plan
 
     assert build_reminder_alarm_plan([], now=datetime(2030, 1, 1, tzinfo=timezone.utc)) == ([], [])
+
+
+def test_desktop_link_requires_https_and_valid_pairing_pin():
+    from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
+
+    with pytest.raises(DesktopLinkError, match="HTTPS"):
+        DesktopLink("http://192.168.1.10:8000")
+    link = DesktopLink("https://192.168.1.10:8001", opener=lambda *_a, **_k: None,
+                       crypto=object())
+    with pytest.raises(DesktopLinkError, match="8 caracteres"):
+        link.pair("1234")
+
+
+def test_desktop_link_pairs_and_sends_only_encrypted_commands():
+    import json
+    from jarvis_mobile.desktop_link import DesktopLink
+
+    calls = []
+
+    class Response:
+        def __init__(self, payload):
+            self.payload = payload
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return None
+        def read(self, _limit):
+            return json.dumps(self.payload).encode("utf-8")
+
+    def opener(request, timeout):
+        body = json.loads(request.data.decode("utf-8"))
+        calls.append((request.full_url, dict(request.header_items()), body, timeout))
+        if request.full_url.endswith("/login"):
+            return Response({"ok": True, "token": "session-token"})
+        return Response({"ok": True})
+
+    class Crypto:
+        def encrypt(self, key, message):
+            assert key == "ABCDEFGH"
+            assert message == "abrir navegador"
+            return "ciphertext"
+
+    link = DesktopLink("https://192.168.1.10:8001", opener=opener, crypto=Crypto())
+    link.pair("abcdefgh")
+    link.send_command("  abrir   navegador  ")
+
+    assert calls[0][0].endswith("/login")
+    assert calls[1][0].endswith("/api/command")
+    assert calls[1][2] == {"enc": "ciphertext"}
+    assert calls[1][1]["Authorization"] == "Bearer session-token"
+    link.close()
+    assert link.token == ""
+    assert link.pairing_key == ""
+
+
+def test_desktop_link_rejects_commands_without_session_or_over_limit():
+    from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
+
+    link = DesktopLink("https://localhost:8001", opener=lambda *_a, **_k: None,
+                       crypto=object())
+    with pytest.raises(DesktopLinkError, match="Conecte"):
+        link.send_command("status")
+    link.token = "token"
+    link.pairing_key = "ABCDEFGH"
+    with pytest.raises(DesktopLinkError, match="longo"):
+        link.send_command("x" * (link.MAX_COMMAND_CHARS + 1))
