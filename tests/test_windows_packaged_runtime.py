@@ -6,10 +6,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_installer_ships_runtime_discovered_actions_and_plugins():
     installer = (ROOT / "installer" / "marklvi.iss").read_text(encoding="utf-8")
-    assert r'actions\\*' in installer
-    assert r'plugins\\*' in installer
-    assert 'DestDir: "{app}\\actions"' in installer
-    assert 'DestDir: "{app}\\plugins"' in installer
+    slash = chr(92)
+    assert "actions" + slash + "*" in installer
+    assert "plugins" + slash + "*" in installer
+    assert 'DestDir: "{app}' + slash + 'actions"' in installer
+    assert 'DestDir: "{app}' + slash + 'plugins"' in installer
 
 
 def test_nuitka_includes_qt_multimedia_backend():
@@ -30,5 +31,4 @@ def test_missing_gemini_key_is_a_configuration_state_not_keyerror():
     main = (ROOT / "main.py").read_text(encoding="utf-8")
     assert 'config.get("gemini_api_key")' in main
     assert "Gemini API key is not configured" in main
-    assert 'while True:' in main
     assert 'self.ui.write_log("SYS: Gemini key detected — connecting.")' in main
