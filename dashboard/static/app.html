@@ -568,19 +568,19 @@
     const clock = document.getElementById('local-clock');
     const tickClock = () => { if (clock) clock.textContent = new Intl.DateTimeFormat('pt-BR',{hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(new Date()); };
     tickClock(); setInterval(tickClock,1000);
+    // Encryption badge updates asynchronously after PBKDF2 initialization.
+    // Do not derive transport connectivity from the assistant's active/sleeping pill.
     const stateObserver = new MutationObserver(() => {
-      const pill = document.getElementById('pill');
-      const ws = document.getElementById('ws-state');
       const crypto = document.getElementById('crypto-state');
       const enc = document.getElementById('enc');
-      if (ws && pill) ws.textContent = pill.classList.contains('on') ? 'CONECTADO' : 'DESCONECTADO';
-      const linkLabel = document.getElementById('link-state-label');
-      if (linkLabel && pill) linkLabel.textContent = pill.classList.contains('on') ? '● LINK CONECTADO' : '● LINK DESCONECTADO';
-      if (crypto && enc) crypto.textContent = enc.classList.contains('on') ? 'AES-GCM' : (enc.classList.contains('off') ? 'INDISPONÍVEL' : 'VERIFICANDO');
+      if (crypto && enc) {
+        crypto.textContent = enc.classList.contains('on')
+          ? 'AES-GCM ATIVO'
+          : (enc.classList.contains('off') ? 'INDISPONÍVEL' : 'VERIFICANDO');
+      }
     });
-    const pillNode=document.getElementById('pill'), encNode=document.getElementById('enc');
-    if(pillNode)stateObserver.observe(pillNode,{attributes:true,childList:true,subtree:true});
-    if(encNode)stateObserver.observe(encNode,{attributes:true,childList:true,subtree:true});
+    const encNode = document.getElementById('enc');
+    if (encNode) stateObserver.observe(encNode, { attributes: true, childList: true, subtree: true });
   </script>
 </body>
 </html>
