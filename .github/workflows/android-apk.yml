@@ -77,26 +77,49 @@ jobs:
           fi
           test -x "$SDK_ROOT/tools/bin/sdkmanager"
           "$SDKMANAGER" --version
-      - name: Accept licenses and install stable Android SDK packages
+      - name: Verify and install required Android SDK packages
         shell: bash
         run: |
           set -euo pipefail
           SDKMANAGER="$JARVIS_SDKMANAGER"
 
-          # sdkmanager exits after consuming its prompts; the producer (yes)
-          # may then receive SIGPIPE. Ignore that producer status, but preserve
-          # the actual sdkmanager exit code so real installation failures fail CI.
-          run_sdkmanager_with_yes() {
-            set +o pipefail
-            yes | "$SDKMANAGER" "$@"
-            local sdk_status=$?
-            set -o pipefail
-            return "$sdk_status"
-          }
+          # Do not run "sdkmanager --licenses" globally: it can request
+          # unrelated preview/emulator licenses (including MIPS images).
+          # Only inspect/install the three packages required for this ARM64 APK.
+          installed="$("$SDKMANAGER" --list_installed 2>&1)"
+          printf '%s\n' "$installed"
 
-          run_sdkmanager_with_yes --licenses
-          run_sdkmanager_with_yes --install \
-            "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          required=(
+            "platform-tools"
+            "platforms;android-36"
+            "build-tools;36.0.0"
+          )
+          missing=()
+          for package in "${required[@]}"; do
+            if ! grep -Fq "$package" <<< "$installed"; then
+              missing+=("$package")
+            fi
+          done
+
+          if [ "${#missing[@]}" -eq 0 ]; then
+            echo "All required Android SDK packages are already installed."
+          else
+            printf 'Installing missing SDK packages: %s\n' "${missing[*]}"
+            # If a required package needs a license, answer only the prompts
+            # raised by this targeted installation, not every SDK license.
+            set +o pipefail
+            yes | "$SDKMANAGER" --install "${missing[@]}"
+            sdk_status=$?
+            set -o pipefail
+            if [ "$sdk_status" -ne 0 ]; then
+              echo "::error::sdkmanager failed installing required packages (exit $sdk_status)."
+              exit "$sdk_status"
+            fi
+          fi
+
+          test -d "$ANDROID_HOME/platform-tools"
+          test -d "$ANDROID_HOME/platforms/android-36"
+          test -d "$ANDROID_HOME/build-tools/36.0.0"
       - name: Validate Android manifest fragments
         run: |
           python - <<'PY'
