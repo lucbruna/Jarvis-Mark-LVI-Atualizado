@@ -1,0 +1,523 @@
+from __future__ import annotations
+
+import math
+import threading
+from kivy.app import App
+from kivy.clock import Clock
+from kivy.graphics import Color, Ellipse, Line, Rectangle
+from kivy.metrics import dp
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.button import Button
+from kivy.uix.label import Label
+from kivy.uix.scrollview import ScrollView
+from kivy.uix.textinput import TextInput
+from kivy.uix.widget import Widget
+from kivy.uix.popup import Popup
+
+from jarvis_mobile.engine import MobileEngine
+from jarvis_mobile.voice import AndroidVoice
+from jarvis_mobile.notifications import AndroidReminderScheduler
+from jarvis_mobile.online import OnlineAssistant, OnlineAssistantError
+from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
+
+
+class ReactorCore(Widget):
+    """Lightweight animated HUD core drawn with Kivy primitives (no GPU assets)."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.phase = 0.0
+        self._animation_event = None
+        self.bind(pos=self.redraw, size=self.redraw)
+        self.resume_animation()
+
+    def pause_animation(self):
+        if self._animation_event is not None:
+            self._animation_event.cancel()
+            self._animation_event = None
+
+    def resume_animation(self):
+        if self._animation_event is None:
+            self._animation_event = Clock.schedule_interval(self._tick, 1 / 30)
+
+    def _tick(self, dt):
+        self.phase = (self.phase + dt * 42.0) % 360.0
+        self.redraw()
+
+    def redraw(self, *_):
+        self.canvas.clear()
+        cx, cy = self.center
+        radius = min(self.width, self.height) * 0.37
+        pulse = 1.0 + 0.035 * math.sin(math.radians(self.phase * 2.0))
+        with self.canvas:
+            Color(0.04, 0.62, 0.92, 0.08)
+            Ellipse(pos=(cx - radius * 1.35, cy - radius * 1.35),
+                    size=(radius * 2.7, radius * 2.7))
+            Color(0.08, 0.72, 1.0, 0.72)
+            Line(circle=(cx, cy, radius * 1.18, self.phase, self.phase + 235), width=1.15)
+            Color(0.18, 0.9, 1.0, 0.5)
+            Line(circle=(cx, cy, radius * 0.96, -self.phase * 0.7,
+                         270 - self.phase * 0.7), width=1.0)
+            Color(0.08, 0.55, 0.9, 0.75)
+            Line(circle=(cx, cy, radius * 0.72), width=1.0)
+            for index in range(12):
+                angle = math.radians(self.phase + index * 30)
+                inner = radius * 0.82
+                outer = radius * (0.91 if index % 3 == 0 else 0.87)
+                Line(points=[
+                    cx + math.cos(angle) * inner, cy + math.sin(angle) * inner,
+                    cx + math.cos(angle) * outer, cy + math.sin(angle) * outer,
+                ], width=1.1)
+            Color(0.12, 0.72, 1.0, 0.22)
+            Ellipse(pos=(cx - radius * 0.53 * pulse, cy - radius * 0.53 * pulse),
+                    size=(radius * 1.06 * pulse, radius * 1.06 * pulse))
+            Color(0.22, 0.88, 1.0, 0.95)
+            Ellipse(pos=(cx - radius * 0.34, cy - radius * 0.34),
+                    size=(radius * 0.68, radius * 0.68))
+            Color(0.02, 0.12, 0.22, 1)
+            Ellipse(pos=(cx - radius * 0.27, cy - radius * 0.27),
+                    size=(radius * 0.54, radius * 0.54))
+            Color(0.42, 0.94, 1.0, 0.95)
+            Line(circle=(cx, cy, radius * 0.2), width=1.1)
+
+
+class JarvisMobileApp(App):
+    title = "JARVIS MOBILE"
+
+    def build(self):
+        self.engine = MobileEngine(self.user_data_dir)
+        self.online_assistant = None
+        self.online_endpoint = OnlineAssistant.DEFAULT_ENDPOINT
+        self.online_model = "gpt-4o-mini"
+        self.online_history = []
+        self.online_busy = False
+        self.online_generation = 0
+        self.desktop_link = None
+        self.desktop_url = ""
+        self.desktop_busy = False
+        self.reminder_scheduler = None
+        self.voice = AndroidVoice(
+            on_text=lambda value: Clock.schedule_once(lambda _dt: self._on_voice(value), 0),
+            on_status=lambda value: Clock.schedule_once(lambda _dt: self._status(value), 0),
+        )
+
+        root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(9))
+        with root.canvas.before:
+            Color(0.012, 0.022, 0.052, 1)
+            self._bg = Rectangle(pos=root.pos, size=root.size)
+        root.bind(pos=self._sync_bg, size=self._sync_bg)
+
+        header = BoxLayout(size_hint_y=None, height=dp(54), orientation="vertical", spacing=0)
+        header.add_widget(Label(
+            text="[b]J A R V I S[/b]", markup=True, font_size="25sp",
+            color=(0.78, 0.94, 1, 1), halign="center",
+        ))
+        header.add_widget(Label(
+            text="[color=36cfff]M O B I L E   / /   A U T O N O M O[/color]",
+            markup=True, font_size="9sp", halign="center",
+        ))
+        root.add_widget(header)
+
+        self.status = Label(
+            text="● NÚCLEO LOCAL PRONTO", color=(0.2, 0.9, 1, 1),
+            size_hint_y=None, height=dp(25), font_size="11sp",
+        )
+        root.add_widget(self.status)
+        self.reminder_scheduler = AndroidReminderScheduler(
+            on_status=lambda value: Clock.schedule_once(
+                lambda _dt: self._status(value), 0
+            )
+        )
+
+        self.reactor_core = ReactorCore(size_hint_y=None, height=dp(178))
+        root.add_widget(self.reactor_core)
+
+        self.feed = Label(
+            text="[b][color=42d9ff]JARVIS[/color][/b]\nSistema móvel iniciado. Posso executar tarefas locais sem conexão com o PC.",
+            markup=True, halign="left", valign="top", size_hint_y=None,
+            color=(0.82, 0.91, 1, 1), font_size="14sp",
+        )
+        self.feed.bind(
+            width=lambda instance, value: setattr(instance, "text_size", (value, None)),
+            texture_size=lambda instance, value: setattr(instance, "height", value[1] + dp(20)),
+        )
+        history = ScrollView(
+            size_hint=(1, 1), do_scroll_x=False, bar_width=dp(3),
+            scroll_type=["bars", "content"],
+        )
+        history.add_widget(self.feed)
+        root.add_widget(history)
+
+        self.entry = TextInput(
+            hint_text="Fale ou digite um comando…", multiline=False,
+            size_hint_y=None, height=dp(49), font_size="15sp",
+            background_normal="", background_active="",
+            background_color=(0.035, 0.075, 0.13, 1),
+            foreground_color=(0.9, 0.97, 1, 1),
+            hint_text_color=(0.38, 0.58, 0.7, 1),
+            cursor_color=(0.2, 0.85, 1, 1), padding=(dp(12), dp(13)),
+        )
+        self.entry.bind(on_text_validate=lambda *_: self._send())
+        root.add_widget(self.entry)
+
+        actions = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(9))
+        send = Button(
+            text="EXECUTAR", background_normal="", background_down="",
+            background_color=(0.02, 0.42, 0.68, 1), color=(0.92, 0.98, 1, 1),
+            font_size="13sp",
+        )
+        send.bind(on_release=lambda *_: self._send())
+        mic = Button(
+            text="◉  VOZ", background_normal="", background_down="",
+            background_color=(0.055, 0.16, 0.27, 1), color=(0.35, 0.88, 1, 1),
+            font_size="13sp",
+        )
+        mic.bind(on_release=lambda *_: self.voice.listen())
+        online = Button(
+            text="IA ONLINE", background_normal="", background_down="",
+            background_color=(0.08, 0.24, 0.31, 1), color=(0.45, 0.94, 1, 1),
+            font_size="12sp",
+        )
+        online.bind(on_release=lambda *_: self._open_online_settings())
+        pc = Button(
+            text="PC", background_normal="", background_down="",
+            background_color=(0.08, 0.24, 0.31, 1), color=(0.45, 0.94, 1, 1),
+            font_size="12sp",
+        )
+        pc.bind(on_release=lambda *_: self._open_desktop_settings())
+        actions.add_widget(send)
+        actions.add_widget(mic)
+        actions.add_widget(online)
+        actions.add_widget(pc)
+        root.add_widget(actions)
+
+        root.add_widget(Label(
+            text="[color=32718d]MODO INDEPENDENTE  •  PC OPCIONAL[/color]",
+            markup=True, size_hint_y=None, height=dp(18), font_size="9sp",
+        ))
+        return root
+
+    def on_start(self):
+        # Ask for notification consent only after the Android activity has started.
+        self.reminder_scheduler.sync(self.engine.all_reminders())
+
+    def on_pause(self):
+        # Voice capture and speech output are foreground-only; never keep the
+        # microphone open after the user leaves the Jarvis screen.
+        self.voice.pause()
+        self.reactor_core.pause_animation()
+        return True
+
+    def on_resume(self):
+        # Recreate the recognizer lazily on the next explicit VOZ tap.
+        self.voice.resume()
+        self.reactor_core.resume_animation()
+        self._status("NÚCLEO LOCAL RETOMADO")
+
+    def _sync_bg(self, widget, _value):
+        # Use a rectangle so the background covers the complete responsive layout.
+        self._bg.pos = widget.pos
+        self._bg.size = widget.size
+
+    def _status(self, value):
+        self.status.text = "● " + value
+
+    def _on_voice(self, value):
+        self.entry.text = value
+        self._send()
+
+    def _append_exchange(self, command, answer):
+        self.feed.text += (
+            f"\n\n[b][color=67dfff]VOCÊ[/color][/b]\n{command}"
+            f"\n\n[b][color=42d9ff]JARVIS[/color][/b]\n{answer}"
+        )
+        Clock.schedule_once(lambda _dt: self._scroll_history(), 0.05)
+
+    def _open_online_settings(self):
+        panel = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(8))
+        panel.add_widget(Label(
+            text="CONFIGURAR INTELIGÊNCIA ONLINE",
+            size_hint_y=None, height=dp(30), color=(0.45, 0.9, 1, 1),
+        ))
+        endpoint = TextInput(
+            text=self.online_endpoint, multiline=False, size_hint_y=None,
+            height=dp(43), hint_text="Endpoint HTTPS compatível com Chat Completions",
+        )
+        model = TextInput(
+            text=self.online_model, multiline=False, size_hint_y=None,
+            height=dp(43), hint_text="Nome do modelo",
+        )
+        api_key = TextInput(
+            text="", multiline=False, password=True, size_hint_y=None,
+            height=dp(43), hint_text="Chave API (não será salva no aparelho)",
+        )
+        panel.add_widget(Label(text="ENDPOINT HTTPS", size_hint_y=None, height=dp(18)))
+        panel.add_widget(endpoint)
+        panel.add_widget(Label(text="MODELO", size_hint_y=None, height=dp(18)))
+        panel.add_widget(model)
+        panel.add_widget(Label(text="CHAVE DE API", size_hint_y=None, height=dp(18)))
+        panel.add_widget(api_key)
+        panel.add_widget(Label(
+            text="A chave fica apenas na memória desta sessão. Use somente um provedor confiável.",
+            size_hint_y=None, height=dp(34), font_size="10sp",
+        ))
+        buttons = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
+        cancel = Button(text="CANCELAR")
+        activate = Button(text="CONECTAR", background_color=(0.02, 0.42, 0.68, 1))
+        buttons.add_widget(cancel)
+        buttons.add_widget(activate)
+        panel.add_widget(buttons)
+        popup = Popup(
+            title="JARVIS / CONEXÃO IA", content=panel,
+            size_hint=(0.94, 0.78), auto_dismiss=False,
+        )
+        cancel.bind(on_release=lambda *_: popup.dismiss())
+
+        def activate_online(*_):
+            try:
+                assistant = OnlineAssistant(endpoint.text, model.text, api_key.text)
+            except OnlineAssistantError as exc:
+                self._status(str(exc).upper())
+                return
+            previous_assistant = self.online_assistant
+            self.online_generation += 1
+            self.online_busy = False
+            if previous_assistant is not None:
+                previous_assistant.close()
+            self.online_assistant = assistant
+            self.online_endpoint = endpoint.text.strip()
+            self.online_model = model.text.strip()
+            api_key.text = ""
+            self.online_history.clear()
+            popup.dismiss()
+            self._status("IA ONLINE CONFIGURADA • CHAVE SOMENTE EM MEMÓRIA")
+
+        activate.bind(on_release=activate_online)
+        popup.open()
+
+
+    def _open_desktop_settings(self):
+        panel = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(8))
+        panel.add_widget(Label(
+            text="CONECTAR AO JARVIS DESKTOP",
+            size_hint_y=None, height=dp(30), color=(0.45, 0.9, 1, 1),
+        ))
+        address = TextInput(
+            text=self.desktop_url, multiline=False, size_hint_y=None,
+            height=dp(43), hint_text="https://IP-DO-PC:8001",
+        )
+        pin = TextInput(
+            text="", multiline=False, password=True, size_hint_y=None,
+            height=dp(43), hint_text="Código temporário de 8 caracteres",
+        )
+        panel.add_widget(Label(text="ENDEREÇO HTTPS DO PC", size_hint_y=None, height=dp(18)))
+        panel.add_widget(address)
+        panel.add_widget(Label(text="CÓDIGO DE PAREAMENTO", size_hint_y=None, height=dp(18)))
+        panel.add_widget(pin)
+        panel.add_widget(Label(
+            text="Gere o código em Remote Control no PC. O certificado HTTPS precisa ser confiável no Android.",
+            size_hint_y=None, height=dp(48), font_size="10sp",
+        ))
+        buttons = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
+        cancel = Button(text="FECHAR")
+        connect = Button(text="PAREAR", background_color=(0.02, 0.42, 0.68, 1))
+        disconnect = Button(text="DESCONECTAR")
+        buttons.add_widget(cancel)
+        if self.desktop_link is not None:
+            buttons.add_widget(disconnect)
+        buttons.add_widget(connect)
+        panel.add_widget(buttons)
+        popup = Popup(
+            title="JARVIS / LINK LOCAL", content=panel,
+            size_hint=(0.94, 0.66), auto_dismiss=False,
+        )
+        cancel.bind(on_release=lambda *_: popup.dismiss())
+
+        def disconnect_pc(*_):
+            if self.desktop_link is not None:
+                self.desktop_link.close()
+            self.desktop_link = None
+            self._status("PC DESCONECTADO • MODO MÓVEL INDEPENDENTE")
+            popup.dismiss()
+
+        disconnect.bind(on_release=disconnect_pc)
+
+        def pair_pc(*_):
+            if self.desktop_busy:
+                self._status("AGUARDE A CONEXÃO ATUAL")
+                return
+            self.desktop_busy = True
+            self.desktop_url = address.text.strip()
+            pairing_code = pin.text
+            pin.text = ""
+            connect.disabled = True
+            self._status("PAREANDO COM O PC…")
+
+            def worker():
+                link = None
+                error = None
+                try:
+                    link = DesktopLink(self.desktop_url)
+                    link.pair(pairing_code)
+                except DesktopLinkError as exc:
+                    error = str(exc)
+                except Exception:
+                    error = "Falha inesperada ao conectar ao PC."
+                def finish(_dt):
+                    self.desktop_busy = False
+                    connect.disabled = False
+                    if error:
+                        if link is not None:
+                            link.close()
+                        self._status(error.upper())
+                        return
+                    previous = self.desktop_link
+                    self.desktop_link = link
+                    if previous is not None:
+                        previous.close()
+                    self._status("PC CONECTADO • CANAL HTTPS ATIVO")
+                    popup.dismiss()
+                Clock.schedule_once(finish, 0)
+
+            threading.Thread(target=worker, daemon=True, name="jarvis-desktop-pair").start()
+
+        connect.bind(on_release=pair_pc)
+        popup.open()
+
+    def _send_to_desktop(self, command):
+        if self.desktop_busy:
+            self._status("AGUARDE A CONEXÃO COM O PC")
+            return
+        link = self.desktop_link
+        if link is None:
+            message = "PC não conectado. Use o botão PC para parear; o modo móvel continua disponível."
+            self._append_exchange(command, message)
+            self._status("PC DESCONECTADO • COMANDO NÃO ENVIADO")
+            return
+        self.desktop_busy = True
+        self._status("ENVIANDO COMANDO CIFRADO AO PC…")
+
+        def worker():
+            error = None
+            try:
+                link.send_command(command)
+            except DesktopLinkError as exc:
+                error = str(exc)
+            except Exception:
+                error = "Falha inesperada ao enviar comando ao PC."
+            def finish(_dt):
+                self.desktop_busy = False
+                if error:
+                    self._append_exchange(command, error)
+                    self._status("PC INDISPONÍVEL OU SESSÃO EXPIRADA")
+                    if "sessão expirada" in error.casefold():
+                        link.close()
+                        if self.desktop_link is link:
+                            self.desktop_link = None
+                else:
+                    self._append_exchange(
+                        command,
+                        "Comando recebido pelo servidor do PC. A execução ainda depende do processamento no Windows."
+                    )
+                    self._status("COMANDO ACEITO PELO PC")
+            Clock.schedule_once(finish, 0)
+
+        threading.Thread(target=worker, daemon=True, name="jarvis-desktop-command").start()
+
+    def _finish_online(self, generation, command, answer=None, error=None):
+        if generation != self.online_generation:
+            return
+        self.online_busy = False
+        if error:
+            self._status("IA ONLINE INDISPONÍVEL")
+            response = error
+        else:
+            response = answer
+            self.online_history.extend([
+                {"role": "user", "content": command},
+                {"role": "assistant", "content": response},
+            ])
+            self.online_history = self.online_history[-8:]
+            self._status("IA ONLINE PRONTA")
+        self._append_exchange(command, response)
+        self.voice.speak(response)
+
+    def _ask_online(self, command):
+        if self.online_busy:
+            self._status("JÁ EXISTE UMA CONSULTA À IA EM ANDAMENTO")
+            return
+        assistant = self.online_assistant
+        if assistant is None:
+            self._status("CONFIGURE A IA ONLINE PRIMEIRO")
+            return
+        self.online_busy = True
+        self.online_generation += 1
+        generation = self.online_generation
+        history = list(self.online_history)
+        self._status("CONSULTANDO IA ONLINE…")
+
+        def worker():
+            try:
+                answer = assistant.ask(command, history)
+                Clock.schedule_once(
+                    lambda _dt: self._finish_online(generation, command, answer=answer), 0
+                )
+            except OnlineAssistantError as exc:
+                message = str(exc)
+                Clock.schedule_once(
+                    lambda _dt, value=message: self._finish_online(
+                        generation, command, error=value
+                    ), 0
+                )
+            except Exception as exc:
+                print(f"[Jarvis Mobile] online assistant failure: {exc}")
+                Clock.schedule_once(
+                    lambda _dt: self._finish_online(
+                        generation, command,
+                        error="Ocorreu uma falha inesperada na conexão com a IA."
+                    ), 0
+                )
+
+        threading.Thread(target=worker, daemon=True, name="jarvis-online-ai").start()
+
+    def _send(self):
+        command = self.entry.text.strip()
+        if not command:
+            return
+        self.entry.text = ""
+        lowered = command.casefold()
+        if lowered.startswith("no pc ") or lowered.startswith("no computador "):
+            desktop_command = command.split(" ", 2)[-1].strip()
+            if desktop_command:
+                self._send_to_desktop(desktop_command)
+            return
+        result = self.engine.handle(command)
+        self.reminder_scheduler.sync(self.engine.all_reminders())
+        if result.message.startswith("Esse comando ainda não está disponível") and self.online_assistant:
+            self._ask_online(command)
+            return
+        self._append_exchange(command, result.message)
+        self.voice.speak(result.message)
+
+    def _scroll_history(self):
+        # The feed remains scrollable as the conversation grows.
+        if self.feed.parent is not None:
+            self.feed.parent.scroll_y = 0
+
+    def on_stop(self):
+        self.voice.close()
+        if self.desktop_link is not None:
+            self.desktop_link.close()
+        self.desktop_link = None
+        # Invalidate callbacks from requests that may still be finishing in the background.
+        self.online_generation += 1
+        # Drop the in-memory API credential and conversation when the app exits.
+        if self.online_assistant is not None:
+            self.online_assistant.close()
+        self.online_assistant = None
+        self.online_history.clear()
+        self.online_busy = False
+
+
+if __name__ == "__main__":
+    JarvisMobileApp().run()

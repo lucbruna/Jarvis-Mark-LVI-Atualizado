@@ -1,0 +1,221 @@
+name: Android APK
+
+on:
+  pull_request:
+    paths:
+      - "android/**"
+      - ".github/workflows/android-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mobile-tests:
+    name: Mobile engine tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run Android-independent engine tests
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest
+          PYTHONPATH=android python -m pytest tests/test_android_mobile_engine.py tests/test_android_notification_permissions.py -q
+
+  build-apk:
+    name: Build debug APK
+    runs-on: ubuntu-latest
+    needs: mobile-tests
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            git zip unzip autoconf automake autopoint libtool libltdl-dev pkg-config \
+            zlib1g-dev libncurses5-dev libncursesw5-dev \
+            libtinfo6 cmake libffi-dev libssl-dev \
+            build-essential ccache
+          python -m pip install --upgrade pip
+          python -m pip install "buildozer==1.6.0" "Cython==0.29.34" legacy-cgi setuptools
+      - name: Discover preinstalled Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(find /usr/local/lib/android/sdk /opt/android-sdk /usr/lib/android-sdk \
+            -type f -name sdkmanager -print -quit 2>/dev/null || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager não encontrado nas localizações conhecidas do runner."
+            find /usr/local/lib/android /opt/android-sdk /usr/lib/android-sdk \
+              -maxdepth 5 -type d -name 'cmdline-tools' -print 2>/dev/null || true
+            exit 1
+          fi
+          SDK_ROOT="$(dirname "$(dirname "$(dirname "$(dirname "$SDKMANAGER")")")")"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "Android SDK: $SDK_ROOT"
+          echo "SDK manager: $SDKMANAGER"
+          echo "JARVIS_SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+          # Buildozer 1.6 still probes the legacy tools/bin/sdkmanager path.
+          # Modern Android SDK images place it under cmdline-tools/latest/bin.
+          if [ ! -e "$SDK_ROOT/tools/bin/sdkmanager" ]; then
+            mkdir -p "$SDK_ROOT"
+            ln -s "$SDK_ROOT/cmdline-tools/latest" "$SDK_ROOT/tools"
+          fi
+          test -x "$SDK_ROOT/tools/bin/sdkmanager"
+          "$SDKMANAGER" --version
+      - name: Verify and install required Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$JARVIS_SDKMANAGER"
+
+          # Do not run "sdkmanager --licenses" globally: it can request
+          # unrelated preview/emulator licenses (including MIPS images).
+          # Only inspect/install the three packages required for this ARM64 APK.
+          installed="$("$SDKMANAGER" --list_installed 2>&1)"
+          printf '%s\n' "$installed"
+
+          required=(
+            "platform-tools"
+            "platforms;android-36"
+            "build-tools;36.0.0"
+          )
+          missing=()
+          for package in "${required[@]}"; do
+            if ! grep -Fq "$package" <<< "$installed"; then
+              missing+=("$package")
+            fi
+          done
+
+          if [ "${#missing[@]}" -eq 0 ]; then
+            echo "All required Android SDK packages are already installed."
+          else
+            printf 'Installing missing SDK packages: %s\n' "${missing[*]}"
+            # If a required package needs a license, answer only the prompts
+            # raised by this targeted installation, not every SDK license.
+            set +o pipefail
+            yes | "$SDKMANAGER" --install "${missing[@]}"
+            sdk_status=$?
+            set -o pipefail
+            if [ "$sdk_status" -ne 0 ]; then
+              echo "::error::sdkmanager failed installing required packages (exit $sdk_status)."
+              exit "$sdk_status"
+            fi
+          fi
+
+          test -d "$ANDROID_HOME/platform-tools"
+          test -d "$ANDROID_HOME/platforms/android-36"
+          test -d "$ANDROID_HOME/build-tools/36.0.0"
+      - name: Validate Android manifest fragments
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          paths = [
+              Path("android/src/android/manifest_application.xml"),
+          ]
+          for path in paths:
+              ET.fromstring(
+                  '<application xmlns:android="http://schemas.android.com/apk/res/android">'
+                  + path.read_text(encoding="utf-8")
+                  + "</application>"
+              )
+          print("Android manifest fragments: valid XML")
+          PY
+      - name: Prepare python-for-android ThorVG PNG compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          P4A_DIR="$GITHUB_WORKSPACE/android/.buildozer/android/platform/python-for-android"
+          mkdir -p "$(dirname "$P4A_DIR")"
+          git clone --filter=blob:none https://github.com/kivy/python-for-android.git "$P4A_DIR"
+          git -C "$P4A_DIR" checkout bb42398b3eb7cf4d8c156b0612d98dd46e76e43b
+          python - "$P4A_DIR/pythonforandroid/recipes/libthorvg/__init__.py" "$GITHUB_WORKSPACE/android/buildozer.spec" "$P4A_DIR" <<'PY'
+          import sys
+          from pathlib import Path
+
+          recipe = Path(sys.argv[1])
+          spec = Path(sys.argv[2])
+          p4a_dir = Path(sys.argv[3]).resolve()
+
+          source = recipe.read_text(encoding="utf-8")
+          needle = '        "-Dextra=opengl_es,lottie_exp,openmp",\n'
+          static_option = needle + '        "-Dstatic=true",\n'
+          source = source.replace('        "-Db_lundef=false",\n', "")
+          if static_option not in source:
+              if needle not in source:
+                  raise SystemExit("ThorVG recipe config marker not found")
+              source = source.replace(needle, static_option, 1)
+              recipe.write_text(source, encoding="utf-8")
+          if '"-Dstatic=true"' not in recipe.read_text(encoding="utf-8"):
+              raise SystemExit("ThorVG internal-loader option was not applied")
+
+          config = spec.read_text(encoding="utf-8")
+          setting = f"p4a.source_dir = {p4a_dir}"
+          if "p4a.source_dir =" in config:
+              config = "\n".join(
+                  setting if line.startswith("p4a.source_dir =") else line
+                  for line in config.splitlines()
+              ) + "\n"
+          else:
+              config = config.replace("[app]\n", f"[app]\n{setting}\n", 1)
+          spec.write_text(config, encoding="utf-8")
+          print("Pinned python-for-android source prepared with ThorVG's bundled PNG loader")
+          PY
+      - name: Build debug APK
+        working-directory: android
+        env:
+          BUILDOZER_WARN_ON_ROOT: "0"
+        shell: bash
+        run: |
+          set -euo pipefail
+          log_file="${RUNNER_TEMP}/jarvis-buildozer.log"
+          max_attempts=3
+
+          for attempt in $(seq 1 "$max_attempts"); do
+            echo "Buildozer attempt ${attempt}/${max_attempts}"
+            set +e
+            buildozer -v android debug 2>&1 | tee "$log_file"
+            build_status=${PIPESTATUS[0]}
+            set -e
+
+            if [ "$build_status" -eq 0 ]; then
+              exit 0
+            fi
+
+            # Retry only transient Maven Central rate limiting.
+            if ! grep -Eq 'HTTP 429|status code 429|Too Many Requests' "$log_file"; then
+              echo "::error::Buildozer failed for a reason other than Maven Central rate limiting."
+              exit "$build_status"
+            fi
+
+            if [ "$attempt" -lt "$max_attempts" ]; then
+              delay=$((attempt * 30))
+              echo "Maven Central rate limit detected; retrying in ${delay}s."
+              sleep "$delay"
+            fi
+          done
+
+          echo "::error::Maven Central continued returning HTTP 429 after ${max_attempts} build attempts."
+          exit 1
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-mobile-debug-apk
+          path: android/bin/*.apk
+          if-no-files-found: error
+          retention-days: 14
