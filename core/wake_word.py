@@ -79,9 +79,29 @@ def install_and_download(logger: Callable[[str], None] = print,
         if not is_installed():
             logger("Wake word: installing openwakeword (one-time)…")
             _tell("Wake word: installing openwakeword (one-time)…")
+            # In a Nuitka one-file build sys.executable is the JARVIS EXE,
+            # not Python. Re-running it with '-m pip' triggers Nuitka's
+            # self-execution deployment guard. Use an installed Python runtime.
+            if getattr(sys, "frozen", False) or "__compiled__" in globals():
+                candidates = []
+                launcher = shutil.which("py") if sys.platform == "win32" else None
+                if launcher:
+                    candidates.append([launcher, "-3.11", "-m", "pip"])
+                for name in ("python", "python3"):
+                    interpreter = shutil.which(name)
+                    if interpreter and Path(interpreter).resolve() != Path(sys.executable).resolve():
+                        candidates.append([interpreter, "-m", "pip"])
+                if not candidates:
+                    return False, (
+                        "No external Python interpreter was found. Install Python 3.11 "
+                        "and enable the Python Launcher, then retry Wake Word setup."
+                    )
+                command = candidates[0] + ["install", "openwakeword"]
+            else:
+                command = [sys.executable, "-m", "pip", "install", "openwakeword"]
             r = subprocess.run(
-                [sys.executable, "-m", "pip", "install", "openwakeword"],
-                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                command, capture_output=True, text=True,
+                encoding="utf-8", errors="replace",
             )
             if r.returncode != 0:
                 # Keep the resolver's conflict explanation; the final pip line
