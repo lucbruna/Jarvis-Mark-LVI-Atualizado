@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sys
 import time
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -232,3 +233,43 @@ def test_dashboard_csrf_and_stop_all(monkeypatch, capsys):
     assert r.json()["ok"] is True
     assert stop_all.is_stopped() is True
     stop_all.reset()
+
+
+def test_dashboard_serves_command_center_without_cache():
+    pytest.importorskip("fastapi.testclient")
+    from fastapi.testclient import TestClient
+    from dashboard.server import DashboardServer
+
+    server = DashboardServer()
+    client = TestClient(server.app, base_url="http://127.0.0.1:8000")
+    response = client.get("/")
+    assert response.status_code == 200
+
+    class _VisibleText(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.parts = []
+
+        def handle_data(self, data):
+            self.parts.append(data)
+
+    visible_text = _VisibleText()
+    visible_text.feed(response.text)
+    assert "Command Center" in " ".join(" ".join(visible_text.parts).split())
+    assert 'id="feed"' in response.text
+    assert "Cache-Control" in response.headers
+    assert "no-store" in response.headers["Cache-Control"]
+    # The dashboard must report the transport separately from assistant activity.
+    assert 'id="ws-state"' in response.text
+    assert 'id="link-state-label"' in response.text
+    assert "function setConnectionState(connected, detail)" in response.text
+    assert "ws.onopen = () =>" in response.text
+    assert "ws.onclose = () => setConnectionState(false" in response.text
+    assert "AES-GCM ATIVO" in response.text
+    assert "INDISPONÍVEL" in response.text
+    # Assistant awake/sleeping status must never overwrite WebSocket transport state.
+    assert "Do not derive transport connectivity from the assistant's active/sleeping pill." in response.text
+    assert "if (ws && pill)" not in response.text
+    assert "if (linkLabel && pill)" not in response.text
+    assert "ws.onopen = () =>" in response.text
+    assert "ws.onclose = () => setConnectionState(false" in response.text
