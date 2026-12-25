@@ -41,7 +41,7 @@ def test_mobile_engine_handles_date_time_and_unknown_commands(tmp_path):
     engine = MobileEngine(tmp_path)
     assert "Hoje é" in engine.handle("que dia é hoje").message
     assert "Agora são" in engine.handle("que horas são").message
-    assert "só está disponível no aplicativo Android" in engine.handle("abra o navegador").message
+    assert "só está disponível no Android" in engine.handle("abra o navegador").message
 
 
 def test_mobile_memory_persists_between_engine_instances(tmp_path):
