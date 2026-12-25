@@ -50,3 +50,10 @@ O núcleo móvel também reconhece um conjunto pequeno e explícito de ações l
 - consultar a porcentagem da bateria.
 
 Essas ações usam APIs Android via PyJNIus. O módulo não executa comandos shell, não dispara intents arbitrárias e não controla outros aplicativos por acessibilidade. Aplicativos fora da lista permitida continuam sem ação. Os testes usam um adaptador simulado; a execução real ainda precisa ser validada em aparelho Android.
+
+
+## Execução em segundo plano e limites de energia
+
+Os lembretes usam alarmes do Android e notificações do sistema, não um processo permanente com microfone aberto. Isso permite que o sistema entregue lembretes com o app fora da tela, sem manter o Jarvis acordado continuamente. O Android e o fabricante ainda podem atrasar alarmes durante economia de bateria; notificações também dependem da permissão do usuário. Após reiniciar, o receiver tenta restaurar os alarmes que estavam salvos no armazenamento privado do app. A entrega após reboot, após encerramento forçado e em modos de economia precisa ser testada em aparelhos reais.
+
+Não habilitamos escuta contínua nem serviço de primeiro plano nesta etapa: isso exigiria consentimento explícito, notificação persistente, permissões adicionais e gestão cuidadosa de bateria e privacidade.
