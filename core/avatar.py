@@ -30,7 +30,7 @@ import random
 
 import numpy as np
 from PyQt6.QtCore import QLineF, QPointF, QRectF, Qt
-from PyQt6.QtGui import QBrush, QColor, QPainter, QPen, QPolygonF, QRadialGradient
+from PyQt6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPen, QPolygonF, QRadialGradient
 
 from core.avatar_mesh import JAW_MAX, JAW_PIVOT, get_head_mesh
 
@@ -645,7 +645,35 @@ class HoloAvatar:
             return
 
         lm = self._lm
-        vis = 1.0 - self._blink
+        # State-driven lid openness and the transient blink share one envelope.
+        # `_lids` was already animated by step(), but was not applied here, so
+        # standby/sleep states changed an unused value and the eyes stayed open.
+        vis = max(0.04, min(1.0, self._lids)) * (1.0 - self._blink)
+
+        # Soft key/fill lighting across the forehead and cheek planes. These
+        # translucent pools sit over the shaded mesh but beneath the features,
+        # adding facial volume without changing the tracked geometry.
+        face_cx = float((xs.min() + xs.max()) * 0.5)
+        face_cy = float((ys.min() + ys.max()) * 0.5)
+        p.save()
+        p.setPen(Qt.PenStyle.NoPen)
+        for ox, oy, scale, strength in (
+            (-0.02, -0.30, 0.30, 0.62),   # forehead key light
+            (-0.29, 0.12, 0.24, 0.48),    # left cheek fill
+            (0.29, 0.12, 0.24, 0.48),     # right cheek fill
+            (-0.43, 0.02, 0.16, 0.30),    # left temple rim
+            (0.43, 0.02, 0.16, 0.30),     # right temple rim
+        ):
+            light_r = r * scale
+            light = QRadialGradient(face_cx + ox * r, face_cy + oy * r, light_r)
+            light.setColorAt(0.0, _c(accent, (34 + 28 * amp) * face * strength))
+            light.setColorAt(0.52, _c(primary, (20 + 18 * amp) * face * strength))
+            light.setColorAt(1.0, _c(primary, 0))
+            p.setBrush(QBrush(light))
+            p.drawEllipse(QRectF(face_cx + ox * r - light_r,
+                                 face_cy + oy * r - light_r,
+                                 light_r * 2, light_r * 2))
+        p.restore()
 
         # ── eyes ────────────────────────────────────────────────────────────
         for key in ("eye_l", "eye_r"):
@@ -665,22 +693,59 @@ class HoloAvatar:
 
             if vis > 0.35:
                 br = poly.boundingRect()
+                # A faint upper-lid glint ties the eye socket to the iris
+                # lighting, so the eye reads as one glass surface.
+                p.setPen(QPen(_c(accent, (16 + 26 * amp) * face * vis),
+                              max(0.7, r * 0.006)))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawArc(br, 25 * 16, 130 * 16)
                 gx = br.center().x() + self._gaze[0] * br.width() * 0.16
                 gy = br.center().y() + self._gaze[1] * br.height() * 0.20
                 cpt = QPointF(gx, gy)
                 rad = min(br.height() * 0.62, br.width() * 0.20)
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QBrush(_c(accent, (70 + 60 * amp) * face * vis)))
-                p.drawEllipse(cpt, rad, rad * vis)            # iris
+                # Layered light gives the iris a glass-lens depth without
+                # adding blur filters or a GPU dependency.
+                p.setBrush(QBrush(_c(accent, (18 + 24 * amp) * face * vis)))
+                p.drawEllipse(cpt, rad * 1.85, rad * 1.85 * vis)  # soft halo
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(_c(accent, (95 + 70 * amp) * face * vis), 0.9))
+                p.drawEllipse(cpt, rad * 1.18, rad * 1.18 * vis)  # iris rim
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QBrush(_c(accent, (82 + 70 * amp) * face * vis)))
+                p.drawEllipse(cpt, rad, rad * vis)                 # iris
                 p.setBrush(QBrush(_c(accent, 245 * face * vis)))
-                p.drawEllipse(cpt, rad * 0.42, rad * 0.42 * vis)   # pupil
+                p.drawEllipse(cpt, rad * 0.42, rad * 0.42 * vis)  # pupil
+                # Primary catchlight drifts subtly with gaze, so the lens
+                # appears to turn under a fixed studio light rather than carry
+                # a painted-on white dot.
+                catch_x = gx - rad * (0.30 - self._gaze[0] * 0.035)
+                catch_y = gy - rad * (0.34 - self._gaze[1] * 0.025)
+                p.setBrush(QBrush(_c(QColor(230, 255, 255), 205 * face * vis)))
+                p.drawEllipse(QPointF(catch_x, catch_y),
+                              max(0.8, rad * 0.16), max(0.8, rad * 0.16 * vis))
+                # A smaller secondary reflection gives the iris a glass
+                # surface highlight; keep it faint to avoid a cartoon sparkle.
+                p.setBrush(QBrush(_c(QColor(190, 245, 255), 72 * face * vis)))
+                p.drawEllipse(QPointF(gx + rad * 0.34, gy + rad * 0.22),
+                              max(0.5, rad * 0.065),
+                              max(0.5, rad * 0.065 * vis))
 
         # ── brows ───────────────────────────────────────────────────────────
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(_c(primary, 150 * face), 1.7))
+        brow_energy = min(1.0, abs(self._brow) * 0.55 + abs(self._brow_bias) * 0.65)
         for key in ("brow_l", "brow_r"):
             idx = lm[key]
-            p.drawPolyline(self._ring(xs, ys, idx))
+            brow_line = self._ring(xs, ys, idx)
+            # A restrained accent halo follows the already-animated brow
+            # rig: concentration and speech emphasis become readable without
+            # introducing another animation channel or timer.
+            if brow_energy > 0.015:
+                p.setPen(QPen(_c(accent, (24 + 54 * brow_energy) * face),
+                              3.0 + 0.8 * brow_energy))
+                p.drawPolyline(brow_line)
+            p.setPen(QPen(_c(primary, (150 + 35 * brow_energy) * face), 1.7))
+            p.drawPolyline(brow_line)
 
         # ── mouth ───────────────────────────────────────────────────────────
         inner = self._ring(xs, ys, lm["lips_in"])
@@ -691,7 +756,17 @@ class HoloAvatar:
             # The cavity is dark but never pure black — a black oval on a glowing
             # head reads as a hole, not a mouth. Tinting it with the theme keeps
             # it part of the hologram.
-            p.setBrush(QBrush(_blend(bg, primary, 16 + 26 * self._mouth)))
+            # A restrained vertical inner-mouth gradient adds depth to the
+            # speaking cavity while keeping the existing landmark geometry.
+            mouth_bounds = inner.boundingRect()
+            mouth_light = QLinearGradient(
+                mouth_bounds.left(), mouth_bounds.top(),
+                mouth_bounds.left(), mouth_bounds.bottom()
+            )
+            mouth_light.setColorAt(0.0, _blend(bg, primary, 22 + 30 * self._mouth))
+            mouth_light.setColorAt(0.48, _blend(bg, accent, 34 + 42 * self._mouth))
+            mouth_light.setColorAt(1.0, _blend(bg, primary, 12 + 18 * self._mouth))
+            p.setBrush(QBrush(mouth_light))
             p.drawPolygon(inner)
 
             # Upper teeth: a bright strip hanging from the upper lip. It is the

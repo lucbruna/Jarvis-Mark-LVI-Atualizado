@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from memory.config_manager import get_plugin_enabled, get_plugin_config
+from core.action_policy import request_plugin_confirmation
 
 _NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,63}$")
 _DEFAULT_PARAMS = {"type": "OBJECT", "properties": {}}
@@ -121,7 +122,15 @@ class PluginRegistry:
         if not get_plugin_enabled(name):
             return f"The '{name}' plugin is currently disabled."
         try:
-            return _call_run(rec.run, parameters, player, session_memory) or "Done."
+            def _invoke():
+                return _call_run(rec.run, parameters, player, session_memory) or "Done."
+
+            # This registry is also used by saved voice shortcuts, so enforcing
+            # the policy here protects both direct model calls and shortcut calls.
+            gated = request_plugin_confirmation(name, parameters, _invoke)
+            if gated is not None:
+                return gated
+            return _invoke()
         except Exception as e:
             self._logger(f"Plugin '{name}' crashed during run(): {e}")
             self._notify(f"Plugin '{name}' failed — see the console for details.")

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import platform
@@ -6,6 +7,8 @@ import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
+
+from core import task_store
 
 _CNW: dict = (
     {"creationflags": subprocess.CREATE_NO_WINDOW}
@@ -284,6 +287,70 @@ def _schedule_linux(target_dt: datetime, task_name: str,
     print("[Reminder] ❌ Neither systemd-run nor at found on this Linux system.")
     return ""
 
+
+def _cancel_windows(task_id: str) -> tuple[bool, str]:
+    """Delete only a JARVIS-owned task with a validated generated identifier."""
+    import re
+    if not re.fullmatch(r"\d{8}_\d{4}_[a-f0-9]{12}", task_id):
+        return False, "ID de lembrete inválido."
+    task_name = f"JARVISReminder_{task_id}"
+    result = subprocess.run(
+        ["schtasks", "/Delete", "/TN", task_name, "/F"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        **_CNW,
+    )
+    if result.returncode != 0:
+        # Keep the ledger unchanged when the OS scheduler did not confirm deletion.
+        return False, "O Agendador do Windows não confirmou o cancelamento."
+    script_path = _scripts_dir() / f"{task_name}.py"
+    try:
+        script_path.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return True, "cancelled"
+
+
+
+
+def _reconcile_windows() -> tuple[int, int, int, int]:
+    """Compare ledger entries with Task Scheduler without guessing completion."""
+    checked = present = missing = unknown = 0
+    not_found_markers = (
+        "cannot find", "does not exist", "could not be found",
+        "não foi possível localizar", "nao foi possivel localizar",
+        "não existe", "nao existe",
+    )
+    for item in task_store.list_tasks(limit=200):
+        status = item.get("status")
+        if status not in {"scheduled", "due_unverified", "missing"}:
+            continue
+        task_id = str(item.get("task_id") or "")
+        import re
+        if not re.fullmatch(r"\d{8}_\d{4}_[a-f0-9]{12}", task_id):
+            continue
+        task_name = f"JARVISReminder_{task_id}"
+        result = subprocess.run(
+            ["schtasks", "/Query", "/TN", task_name, "/FO", "LIST"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            **_CNW,
+        )
+        checked += 1
+        if result.returncode == 0:
+            task_store.update_task(task_id, "scheduled", scheduler=f"windows:{task_name}")
+            present += 1
+            continue
+        diagnostic = f"{result.stdout or ''} {result.stderr or ''}".casefold()
+        if any(marker in diagnostic for marker in not_found_markers):
+            task_store.update_task(task_id, "missing")
+            missing += 1
+        else:
+            # Access denied, scheduler service failures and unknown errors are
+            # not evidence that the task disappeared.
+            unknown += 1
+    return checked, present, missing, unknown
+
+
+
 def reminder(
     parameters: dict,
     response=None,
@@ -291,9 +358,51 @@ def reminder(
     session_memory=None,
 ) -> str:
 
-    date_str = parameters.get("date", "").strip()
-    time_str = parameters.get("time", "").strip()
-    message  = parameters.get("message", "Reminder").strip()
+    action = str(parameters.get("action") or "set").strip().lower()
+    if action == "reconcile":
+        if _get_os() != "windows":
+            return "A reconciliação automática está disponível nesta versão apenas no Agendador do Windows."
+        try:
+            checked, present, missing, unknown = _reconcile_windows()
+        except OSError:
+            return "Não foi possível consultar o Agendador do Windows."
+        return (
+            f"Reconciliação concluída: {checked} lembrete(s) verificado(s), "
+            f"{present} ainda registrado(s), {missing} ausente(s), {unknown} sem diagnóstico conclusivo. "
+            "Ausência não significa que a notificação foi entregue."
+        )
+    if action == "cancel":
+        task_id = str(parameters.get("task_id") or "").strip()
+        record = task_store.find_task(task_id)
+        if not record:
+            return "Não encontrei esse lembrete no histórico do Jarvis."
+        if record.get("status") == "cancelled":
+            return "Esse lembrete já está marcado como cancelado."
+        if _get_os() != "windows":
+            return "O cancelamento automático está disponível nesta versão apenas no Agendador do Windows."
+        ok, result = _cancel_windows(task_id)
+        if not ok:
+            return result
+        task_store.update_task(task_id, "cancelled")
+        return f"Lembrete cancelado: {record.get('message', '')}."
+    if action == "list":
+        tasks = task_store.list_tasks(limit=50)
+        if not tasks:
+            return "Não há lembretes registrados no histórico local do Jarvis."
+        lines = ["Lembretes registrados:"]
+        for item in tasks[:20]:
+            due = str(item.get("due_at", "horário desconhecido"))
+            status = str(item.get("status", "unknown"))
+            message_text = str(item.get("message", ""))[:100]
+            task_id = str(item.get("task_id", ""))
+            lines.append(f"- ID: {task_id} | {due} | {status} | {message_text}")
+        return "\n".join(lines)
+    if action != "set":
+        return "Ação inválida. Use 'set' para criar ou 'list' para consultar lembretes."
+
+    date_str = str(parameters.get("date") or "").strip()
+    time_str = str(parameters.get("time") or "").strip()
+    message  = str(parameters.get("message") or "Reminder").strip()
 
     if not date_str or not time_str:
         return "I need both a date and a time to set a reminder."
@@ -306,14 +415,34 @@ def reminder(
     if target_dt <= datetime.now():
         return "That time has already passed — I can't set a reminder in the past."
 
-    os_name    = _get_os()
-    safe_msg   = _sanitise(message)
-    task_name  = f"JARVISReminder_{target_dt.strftime('%Y%m%d_%H%M%S')}"
+    os_name  = _get_os()
+    safe_msg = _sanitise(message)
+    due_at = target_dt.isoformat(timespec="minutes")
+    fingerprint = hashlib.sha256(
+        f"{due_at}|{safe_msg.casefold()}".encode("utf-8")
+    ).hexdigest()[:12]
+    task_id = f"{target_dt.strftime('%Y%m%d_%H%M')}_{fingerprint}"
+    task_name = f"JARVISReminder_{task_id}"
+
+    try:
+        record, created = task_store.create_task(
+            task_id=task_id, due_at=due_at, message=safe_msg, scheduler=os_name
+        )
+    except Exception as exc:
+        return f"Não foi possível registrar o lembrete com segurança: {type(exc).__name__}."
+
+    if not created:
+        status = record.get("status", "unknown")
+        return (
+            f"Este lembrete já consta no histórico do Jarvis ({status}) para "
+            f"{target_dt.strftime('%d/%m/%Y às %H:%M')}."
+        )
 
     try:
         script_path = _write_notify_script(task_name, safe_msg, os_name)
-    except Exception as e:
-        return f"Could not prepare the reminder script: {e}"
+    except Exception as exc:
+        task_store.update_task(task_id, "failed")
+        return f"Could not prepare the reminder script: {type(exc).__name__}."
 
     try:
         if os_name == "windows":
@@ -322,28 +451,36 @@ def reminder(
             job_id = _schedule_mac(target_dt, task_name, script_path)
         else:
             job_id = _schedule_linux(target_dt, task_name, script_path)
-    except Exception as e:
+    except Exception as exc:
         script_path.unlink(missing_ok=True)
-        print(f"[Reminder] ❌ Scheduling exception: {e}")
+        task_store.update_task(task_id, "failed")
+        print(f"[Reminder] ❌ Scheduling exception: {type(exc).__name__}")
         return "Something went wrong while scheduling the reminder."
 
     if not job_id:
+        task_store.update_task(task_id, "failed")
         return "I couldn't register the reminder with the system scheduler."
 
+    task_store.update_task(task_id, "scheduled", scheduler=f"{os_name}:{job_id}")
     if player:
-        player.write_log(f"[Reminder] ✅ {date_str} {time_str} — {safe_msg[:40]}")
+        try:
+            player.write_log(f"[Reminder] ✅ {date_str} {time_str} — {safe_msg[:40]}")
+        except Exception:
+            pass
 
-    friendly_time = target_dt.strftime("%B %d at %I:%M %p")
-    return f"Reminder set for {friendly_time}."
+    friendly_time = target_dt.strftime("%d/%m/%Y às %H:%M")
+    return f"Lembrete registrado para {friendly_time}. Posso consultar no histórico do Jarvis."
 
 
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────
 TOOL = {
     "name": "reminder",
-    "description": "Sets a timed reminder using Task Scheduler.",
+    "description": "Sets a timed reminder using the OS scheduler, prevents duplicate registration, and lists reminders previously registered by JARVIS. Use action=set, list, cancel or reconcile. For cancellation, pass the task_id returned by list.",
     "parameters": {
         "type": "OBJECT",
         "properties": {
+            "action": {"type": "STRING", "description": "set (default), list, cancel or reconcile"},
+            "task_id": {"type": "STRING", "description": "Exact task ID returned by action=list, required for cancel"},
             "date": {
                 "type": "STRING",
                 "description": "Date in YYYY-MM-DD format"
@@ -357,11 +494,7 @@ TOOL = {
                 "description": "Reminder message text"
             }
         },
-        "required": [
-            "date",
-            "time",
-            "message"
-        ]
+        "required": []
     },
     "handler": reminder,
 }

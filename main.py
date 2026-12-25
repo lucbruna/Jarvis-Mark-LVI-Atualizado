@@ -62,6 +62,8 @@ from memory.memory_manager import (
 # Only tools that are tied to live-session state stay inline in this file
 # (screen_process, close_camera, save_memory, manage_monitor, shutdown_jarvis,
 # system_status).
+from core.ssl_support import build_genai_http_options
+from core.security_events import SecurityAnnouncementGate
 from core import outcome
 from core.action_loader import strip_meta, sanitize_declarations
 from actions.screen_processor  import _capture_camera, _capture_screen
@@ -713,6 +715,8 @@ class JarvisLive:
         self.ui.get_plugin_settings = self._plugin_registry.settings_schemas  # for the settings tab
         self.ui.request_say = self.plugin_say   # plugins: mid-task speech channel
         # Residential security events reach both the HUD and the spoken channel.
+        # Voice is rate-limited per camera/event so a noisy feed cannot dominate speech.
+        self._security_announcement_gate = SecurityAnnouncementGate(cooldown_seconds=20.0)
         self.ui.on_security_event = self._on_security_event
 
         # Hot-reload: watch actions/ and plugins/ for changes and rediscover.
@@ -872,6 +876,9 @@ class JarvisLive:
             self.ui.write_log(f"SEC: {message}")
         except Exception:
             pass
+        gate = getattr(self, "_security_announcement_gate", None)
+        if gate is not None and not gate.should_announce(message):
+            return
         self.plugin_say(
             f"Alerta de segurança residencial. {message} "
             "Informe o usuário de forma breve em português e não execute nenhuma ação."
@@ -1032,6 +1039,52 @@ class JarvisLive:
         """True while the speakers may still be finishing our last sentence."""
         return time.monotonic() < self._tail_until
 
+    def _publish_dashboard_state(self, state: str) -> None:
+        """Publish a real runtime state without crossing asyncio thread boundaries."""
+        dashboard = self._dashboard
+        loop = self._loop
+        if dashboard is None or loop is None or loop.is_closed():
+            return
+        payload = {
+            "type": "voice_state",
+            "state": str(state).upper(),
+            "ts": datetime.now().isoformat(),
+        }
+        try:
+            try:
+                running = asyncio.get_running_loop()
+            except RuntimeError:
+                running = None
+            if running is loop:
+                loop.create_task(dashboard.broadcast(payload))
+            else:
+                asyncio.run_coroutine_threadsafe(dashboard.broadcast(payload), loop)
+        except Exception as exc:
+            print(f"[Dashboard] state publish skipped: {exc}")
+
+
+    def _publish_dashboard_mouth(self, openness: float, width: float,
+                                 level: float) -> None:
+        """Send compact, derived mouth motion; never forwards PCM or transcripts."""
+        dashboard = self._dashboard
+        loop = self._loop
+        if dashboard is None or loop is None or loop.is_closed():
+            return
+        try:
+            payload = {
+                "type": "mouth_motion",
+                "openness": round(max(0.0, min(1.0, float(openness))), 3),
+                "width": round(max(-1.0, min(1.0, float(width))), 3),
+                "level": round(max(0.0, min(1.0, float(level))), 3),
+                "ts": datetime.now().isoformat(),
+            }
+            if asyncio.get_running_loop() is loop:
+                loop.create_task(dashboard.broadcast(payload))
+            else:
+                asyncio.run_coroutine_threadsafe(dashboard.broadcast(payload), loop)
+        except Exception as exc:
+            print(f"[Dashboard] mouth telemetry skipped: {exc}")
+
     def set_speaking(self, value: bool):
         with self._speaking_lock:
             self._is_speaking = value
@@ -1050,8 +1103,15 @@ class JarvisLive:
             self._out_level = 0.0
         if value:
             self.ui.set_state("SPEAKING")
+            self.ui.set_ultra_voice_state("SPEAKING", self._out_level)
         elif not self.ui.muted:
             self.ui.set_state("LISTENING")
+            self.ui.set_ultra_voice_state("LISTENING", 0.0)
+        else:
+            self.ui.set_ultra_voice_state("IDLE", 0.0)
+        self._publish_dashboard_state(
+            "SPEAKING" if value else ("LISTENING" if not self.ui.muted else "IDLE")
+        )
 
     def set_push_to_talk(self, enabled: bool) -> str:
         """Turn hold-to-talk on or off. Returns the scope actually achieved."""
@@ -1259,6 +1319,20 @@ class JarvisLive:
         if mem_str:
             parts.append(mem_str)
         parts.append(sys_prompt)
+        # Teach the live speech model how to invoke user-created shortcuts.
+        # The actual dispatcher still validates the saved mapping against the
+        # active registries; this instruction does not grant shell execution.
+        if "voice_commands" in _names:
+            parts.append(
+                "[CUSTOM VOICE SHORTCUTS] When the user clearly asks to perform "
+                "a phrase that may be a saved custom voice shortcut, call the "
+                "voice_commands tool with action='execute', the spoken phrase, "
+                "and arguments_json as a JSON object string. Use '{}' when the "
+                "target action needs no arguments. If the phrase is ambiguous, "
+                "ask the user instead of guessing. Never translate a shortcut "
+                "into a shell command or invent an unregistered tool name. "
+                "Report the real result returned by the tool."
+            )
 
         cfg = dict(
             response_modalities=["AUDIO"],
@@ -1385,6 +1459,7 @@ class JarvisLive:
 
         print(f"[JARVIS] 🔧 {name}  {self._tool_log_safe(args)}")
         self.ui.set_state("THINKING")
+        self._publish_dashboard_state("THINKING")
 
 
         if name == "save_memory":
@@ -1404,6 +1479,7 @@ class JarvisLive:
         loop   = asyncio.get_event_loop()
         result = "Done."
         _tool_exc = None
+        _permission_tool_name = name
 
         try:
             if name == "recall_memory":
@@ -1480,7 +1556,6 @@ class JarvisLive:
                     result = "Specify action (add/remove/list) and a topic."
 
             elif name == "shutdown_jarvis":
-                self.ui.write_log("SYS: Shutdown requested.")
                 async def _do_shutdown():
                     await self._save_session_summary()
                     if self.session:
@@ -1494,7 +1569,39 @@ class JarvisLive:
                     await asyncio.sleep(1.5)
                     import os as _os
                     _os._exit(0)
-                asyncio.create_task(_do_shutdown())
+
+                def _schedule_confirmed_shutdown():
+                    # Confirmation callbacks run on a worker thread. Hand the
+                    # coroutine back to the owning asyncio loop instead of
+                    # touching asyncio.create_task from that worker.
+                    asyncio.run_coroutine_threadsafe(_do_shutdown(), loop)
+                    return "Shutdown scheduled after human confirmation."
+
+                result = confirm_gate.request(
+                    key="shutdown-jarvis",
+                    title="Encerrar o Jarvis",
+                    detail="O Jarvis salvará a sessão e encerrará o aplicativo.",
+                    run=_schedule_confirmed_shutdown,
+                    force=True,
+                )
+
+            elif name == "voice_commands" and args.get("action") == "execute":
+                # A saved phrase is resolved locally, then dispatched ONLY through
+                # the already-discovered action/plugin registries. The mapped tool's
+                # real result (including failure) is returned to the model.
+                from core.voice_dispatch import execute_custom_voice_command
+                phrase = str(args.get("phrase", ""))
+                target_args = args.get("arguments_json", "{}")
+                target_name, r = await loop.run_in_executor(
+                    None,
+                    lambda: execute_custom_voice_command(
+                        phrase, target_args, self._action_registry,
+                        self._plugin_registry, player=self.ui, speak=self.speak,
+                        session_memory=None,
+                    ),
+                )
+                _permission_tool_name = target_name or name
+                result = r or "No result returned by the mapped tool."
 
             elif self._action_registry.has(name):
                 # file_processor: fall back to the currently-uploaded file when none is given
@@ -1540,15 +1647,15 @@ class JarvisLive:
         # A refusal is reported here rather than at each of the twenty-odd
         # places that can produce one, so a new action cannot forget to do it.
         # Cheap on success: one substring scan of a short string.
-        permission_gate.note(name, result, exc=_tool_exc)
+        permission_gate.note(_permission_tool_name, result, exc=_tool_exc)
         # A tool that declared itself NON_BLOCKING also says when its answer may
         # re-enter the conversation. Without this the model finishes whatever it
         # was saying and then reads the result out on top of it — which, for
         # something like a phone call already ringing, is exactly the noise the
         # non-blocking call was meant to avoid. Tools that declared nothing get
         # the API default and behave as they always have.
-        _sched = (self._action_registry.scheduling(name)
-                  or self._plugin_registry.scheduling(name))
+        _sched = (self._action_registry.scheduling(_permission_tool_name)
+                  or self._plugin_registry.scheduling(_permission_tool_name))
         _extra = {"scheduling": _sched} if _sched else {}
         return types.FunctionResponse(
             id=fc.id, name=name,
@@ -2056,15 +2163,25 @@ class JarvisLive:
                     if frames:
                         frames = self._visemes.frames(frames, hop)
                         self.ui.push_visemes(frames, hop, at)
+                        self.ui.push_ultra_visemes(frames, hop, at)
+                        # Derived 20 ms visemes are averaged into one compact
+                        # browser update per audio batch; raw PCM stays local.
+                        self._publish_dashboard_mouth(
+                            sum(f[1] for f in frames) / len(frames),
+                            sum(f[2] for f in frames) / len(frames),
+                            max(f[0] for f in frames),
+                        )
                         # Barge-in needs to know what we are playing, not just
                         # how loud: the guard subtracts this from the microphone.
                         self._out_level = max(f[0] for f in frames)
+                        self.ui.set_ultra_voice_state("SPEAKING", self._out_level)
                         self._echo.note_output(pcm, RECEIVE_SAMPLE_RATE,
                                                self._out_level)
                     else:
                         lvl = _pcm_level(pcm)
                         self.ui.set_audio_level(lvl)
                         self._out_level = lvl
+                        self.ui.set_ultra_voice_state("SPEAKING", lvl)
                         self._echo.note_output(pcm, RECEIVE_SAMPLE_RATE, lvl)
                 except Exception:
                     pass
@@ -2484,8 +2601,9 @@ class JarvisLive:
         if self._engine_caps is None:
             client = genai.Client(
                 api_key=_get_api_key(),
-                http_options={"api_version":
-                              "v1alpha" if self._enhanced_live else "v1beta"},
+                http_options=build_genai_http_options(
+                    api_version="v1alpha" if self._enhanced_live else "v1beta"
+                ),
             )
             async with client.aio.live.connect(model=live_model,
                                                config=config) as session:
@@ -2619,8 +2737,8 @@ class JarvisLive:
                     # the session it belongs to.
                     _orig_send = session.send_client_content
 
-                    async def _send_and_arm(*a, **kw):
-                        result = await _orig_send(*a, **kw)
+                    async def _send_and_arm(*a, _send=_orig_send, **kw):
+                        result = await _send(*a, **kw)
                         self._arm_stall()
                         return result
 

@@ -72,6 +72,14 @@ def test_compact_toggle_persists(monkeypatch, tmp_path):
     assert config_manager.get_hud_compact() is False
 
 
+def test_hud_defaults_to_software_3d_reactor():
+    from memory import config_manager
+    import inspect
+    source = inspect.getsource(config_manager.get_hud_style)
+    assert 'get("hud_style", "ultra3d")' in source
+    assert 'else "ultra3d"' in source
+
+
 def test_ui_wires_compact_mode_status_and_memory_actions():
     source = UI.read_text(encoding="utf-8")
     assert "Ctrl+Shift+M" in source

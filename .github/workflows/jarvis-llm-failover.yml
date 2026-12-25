@@ -1,7 +1,12 @@
 name: JARVIS LLM failover checks
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
 on:
   push:
+    branches: [main]
     paths:
       - "providers/failover.py"
       - "providers/engine_pipeline.py"
@@ -11,8 +16,29 @@ on:
       - "core/secure_config.py"
       - "tests/test_llm_failover.py"
       - "tests/test_llm_fallback_config.py"
+      - "core/voice_dispatch.py"
+      - "plugins/voice_commands.py"
+      - "tests/test_voice_commands.py"
+      - "tests/test_voice_dispatch.py"
+      - "core/confirm.py"
+      - "tests/test_confirm_gate.py"
+      - "core/action_policy.py"
+      - "core/plugin_loader.py"
+      - "plugins/package_install.py"
+      - "tests/test_action_policy.py"
+      - "tests/test_package_install_safety.py"
+      - "core/task_store.py"
+      - "core/recovery_store.py"
+      - "tests/test_recovery_store.py"
+      - "core/ultra_hud.py"
+      - "actions/reminder.py"
+      - "tests/test_task_store.py"
+      - "tests/test_reminder_tasks.py"
+      - "plugins/process_manager.py"
+      - "tests/test_process_manager_safety.py"
       - ".github/workflows/jarvis-llm-failover.yml"
   pull_request:
+    branches: [main]
     paths:
       - "providers/failover.py"
       - "providers/engine_pipeline.py"
@@ -22,6 +48,22 @@ on:
       - "core/secure_config.py"
       - "tests/test_llm_failover.py"
       - "tests/test_llm_fallback_config.py"
+      - "core/voice_dispatch.py"
+      - "plugins/voice_commands.py"
+      - "tests/test_voice_commands.py"
+      - "tests/test_voice_dispatch.py"
+      - "core/confirm.py"
+      - "tests/test_confirm_gate.py"
+      - "core/action_policy.py"
+      - "core/plugin_loader.py"
+      - "plugins/package_install.py"
+      - "tests/test_action_policy.py"
+      - "tests/test_package_install_safety.py"
+      - "core/task_store.py"
+      - "core/ultra_hud.py"
+      - "actions/reminder.py"
+      - "tests/test_task_store.py"
+      - "tests/test_reminder_tasks.py"
       - ".github/workflows/jarvis-llm-failover.yml"
 
 jobs:
@@ -32,11 +74,23 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install config crypto dependency
-        run: python -m pip install cryptography
+      - name: Install test dependencies
+        run: python -m pip install cryptography pytest
       - name: Compile changed modules
-        run: python -m compileall -q main.py ui.py memory/config_manager.py providers/failover.py providers/engine_pipeline.py
+        run: python -m compileall -q main.py ui.py core/ultra_hud.py core/action_policy.py core/plugin_loader.py core/task_store.py core/recovery_store.py actions/reminder.py plugins/process_manager.py plugins/package_install.py memory/config_manager.py providers/failover.py providers/engine_pipeline.py
       - name: Run failover regression tests
         run: python -m unittest discover -s tests -p test_llm_failover.py -v
       - name: Run fallback configuration tests
         run: python -m unittest discover -s tests -p test_llm_fallback_config.py -v
+      - name: Run custom voice shortcut regression tests
+        run: python -m pytest tests/test_voice_commands.py tests/test_voice_dispatch.py -q
+      - name: Run human confirmation gate tests
+        run: python -m pytest tests/test_confirm_gate.py -q
+      - name: Run central plugin action policy tests
+        run: python -m pytest tests/test_action_policy.py tests/test_package_install_safety.py -q
+      - name: Run durable task and reminder tests
+        run: python -m pytest tests/test_task_store.py tests/test_reminder_tasks.py -q
+      - name: Run durable incident journal tests
+        run: python -m pytest tests/test_recovery_store.py -q
+      - name: Run process termination safety tests
+        run: python -m pytest tests/test_process_manager_safety.py -q

@@ -34,7 +34,7 @@ from PyQt6.QtCore import (
 from PyQt6.QtGui import (
     QBrush, QColor, QConicalGradient, QDragEnterEvent, QDropEvent, QFont,
     QFontDatabase, QKeySequence, QLinearGradient, QPainter, QPainterPath,
-    QPen, QPixmap, QRadialGradient, QShortcut,
+    QPen, QPixmap, QRadialGradient, QShortcut, QTextOption,
 )
 # Video playback for the HUD. Part of PyQt6, so it costs no new dependency —
 # but the multimedia plugins are a separate piece of the Qt install and can be
@@ -64,6 +64,7 @@ from PyQt6.QtWidgets import (
     QApplication, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
     QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPushButton,
     QScrollArea, QSizePolicy, QSplitter, QGraphicsScene, QGraphicsView,
+    QPlainTextEdit,
     QListWidget, QListWidgetItem, QStackedWidget, QTextEdit, QVBoxLayout,
     QWidget, QProgressBar, QSlider,
 )
@@ -103,36 +104,36 @@ def _read_full_config() -> dict:
 APP_VERSION  = "MARK LVI"
 APP_PROTOCOL = APP_VERSION.split()[-1]
 
-_DEFAULT_W, _DEFAULT_H = 980, 700
-_MIN_W,     _MIN_H     = 820, 580
-_LEFT_W  = 148
-_RIGHT_W = 340
+_DEFAULT_W, _DEFAULT_H = 1180, 780
+_MIN_W,     _MIN_H     = 980, 650
+_LEFT_W  = 176
+_RIGHT_W = 352
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 
 
 class C:
-    BG        = "#00060a"
-    PANEL     = "#010d14"
-    PANEL2    = "#010f18"
-    BORDER    = "#0d3347"
-    BORDER_B  = "#1a5c7a"
-    BORDER_A  = "#0f4060"
-    PRI       = "#00d4ff"
-    PRI_DIM   = "#007a99"
-    PRI_GHO   = "#001f2e"
-    ACC       = "#ff6b00"
-    ACC2      = "#ffcc00"
-    GREEN     = "#00ff88"
-    GREEN_D   = "#00aa55"
-    RED       = "#ff3355"
-    MUTED_C   = "#ff3366"
-    TEXT      = "#8ffcff"
-    TEXT_DIM  = "#3a8a9a"
-    TEXT_MED  = "#5ab8cc"
-    WHITE     = "#d8f8ff"
-    DARK      = "#000d14"
-    BAR_BG    = "#011520"
+    BG        = "#050914"
+    PANEL     = "#091525"
+    PANEL2    = "#0d1d30"
+    BORDER    = "#18364e"
+    BORDER_B  = "#28617e"
+    BORDER_A  = "#214b68"
+    PRI       = "#42dcff"
+    PRI_DIM   = "#2586a8"
+    PRI_GHO   = "#0b2638"
+    ACC       = "#ff9d57"
+    ACC2      = "#ffd166"
+    GREEN     = "#38f2a3"
+    GREEN_D   = "#159b70"
+    RED       = "#ff647c"
+    MUTED_C   = "#ff7890"
+    TEXT      = "#b9e7f5"
+    TEXT_DIM  = "#648da5"
+    TEXT_MED  = "#8bbbd0"
+    WHITE     = "#e7f4ff"
+    DARK      = "#07111f"
+    BAR_BG    = "#10243a"
 
 
 # Keys tied to the accent colour — status colours (ACC, GREEN, RED…) stay fixed
@@ -457,7 +458,7 @@ class HudCanvas(QWidget):
             self.hud_style = get_hud_style()
             self.compact = get_hud_compact()
         except Exception:
-            self.hud_style = "face"
+            self.hud_style = "ultra3d"
             self.compact = False
         self._status_line = ""
         self._status_refresh = 0.0
@@ -756,7 +757,7 @@ class HudCanvas(QWidget):
         # two thirds leaves it a body of light with somewhere to fall off to,
         # which is what makes it look lit rather than tinted.
         lift = 1.0 + 0.55 * amp + (0.18 if self.speaking else 0.0)
-        p.setPen(Qt.PenStyle.NoPen)
+        p.setPen(QPen(Qt.PenStyle.NoPen))
         for gr, a0, a1 in ((r * 0.70, 0.30, 0.0), (r * 0.34, 0.34, 0.0)):
             g = QRadialGradient(cx, cy, gr)
             g.setColorAt(0.00, blend(main, min(0.95, a0 * lift)))
@@ -2150,10 +2151,17 @@ class ConfirmBanner(_HudOverlay):
         lay.addWidget(ttl)
 
         if detail:
-            dtl = QLabel(detail)
-            dtl.setWordWrap(True)
+            dtl = QPlainTextEdit()
+            dtl.setReadOnly(True)
+            dtl.setPlainText(str(detail))
+            dtl.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+            dtl.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
             dtl.setFont(QFont("Courier New", 8))
-            dtl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
+            dtl.setFixedHeight(160)
+            dtl.setStyleSheet(f"""
+                QPlainTextEdit {{ color: {C.TEXT_MED}; background: rgba(0,0,0,90);
+                    border: 1px solid {C.BORDER}; border-radius: 3px; padding: 5px; }}
+            """)
             lay.addWidget(dtl)
 
         row = QHBoxLayout(); row.setSpacing(8)
@@ -2651,6 +2659,83 @@ class AudioDeviceOverlay(_HudOverlay):
             self.picked.emit()
 
 
+class SecurityRadar(QWidget):
+    """Radar decorativo/operacional de dispositivos; posições são lógicas, não GPS."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._cameras = []
+        self._status = {}
+        self._selected_id = ""
+        self._phase = 0.0
+        self.setMinimumHeight(132)
+        self.setMaximumHeight(142)
+        self._pulse = QTimer(self)
+        self._pulse.setInterval(45)
+        self._pulse.timeout.connect(self._advance)
+        self._pulse.start()
+
+    def set_devices(self, cameras, status, selected_id=""):
+        self._cameras = list(cameras or [])
+        self._status = dict(status or {})
+        self._selected_id = str(selected_id or "")
+        self.update()
+
+    def _advance(self):
+        self._phase = (self._phase + 2.4) % 360.0
+        self.update()
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        if not p.isActive():
+            return
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.fillRect(self.rect(), QColor(2, 13, 22))
+        w, h = self.width(), self.height()
+        cx, cy = w * 0.50, h * 0.57
+        radius = max(24.0, min(w * 0.34, h * 0.43))
+        p.setPen(QPen(qcol(C.BORDER_B, 170), 1))
+        p.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 5, 5)
+        p.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        p.setPen(qcol(C.PRI))
+        p.drawText(10, 15, "RADAR DE DISPOSITIVOS")
+        p.setPen(qcol(C.TEXT_DIM))
+        p.drawText(w - 145, 15, "POSIÇÕES LÓGICAS")
+        p.setPen(QPen(qcol(C.BORDER, 210), 1))
+        for factor in (1.0, 0.66, 0.33):
+            p.drawEllipse(QPointF(cx, cy), radius * factor, radius * factor)
+        p.drawLine(QPointF(cx - radius, cy), QPointF(cx + radius, cy))
+        p.drawLine(QPointF(cx, cy - radius), QPointF(cx, cy + radius))
+        angle = math.radians(self._phase)
+        end = QPointF(cx + math.cos(angle) * radius, cy + math.sin(angle) * radius)
+        p.setPen(QPen(qcol(C.PRI, 210), 2))
+        p.drawLine(QPointF(cx, cy), end)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(qcol(C.PRI, 28))
+        p.drawEllipse(QPointF(cx, cy), radius * 0.22, radius * 0.22)
+
+        count = len(self._cameras)
+        for index, camera in enumerate(self._cameras):
+            theta = (2.0 * math.pi * index / max(1, count)) - math.pi / 2.0
+            distance = radius * (0.48 + 0.38 * ((index % 3) / 2.0))
+            point = QPointF(cx + math.cos(theta) * distance,
+                            cy + math.sin(theta) * distance)
+            cid = str(camera.get("id", ""))
+            state = self._status.get(cid, {}).get("state", "")
+            color = C.GREEN if state == "online" else (
+                C.RED if state == "offline" else C.TEXT_DIM)
+            if cid == self._selected_id:
+                color = C.ACC
+            p.setPen(QPen(qcol(color, 220), 1))
+            p.setBrush(qcol(color, 220))
+            p.drawEllipse(point, 4.5 if cid == self._selected_id else 3.5,
+                          4.5 if cid == self._selected_id else 3.5)
+        p.setPen(qcol(C.TEXT_DIM))
+        p.setFont(QFont("Courier New", 6))
+        p.drawText(10, h - 8, "● ONLINE   ● OFFLINE   ● SELECIONADA")
+        p.end()
+
+
 class ResidentialVisionOverlay(_HudOverlay):
     """Painel de Visão e Segurança Residencial (câmeras Wi-Fi/IP/ONVIF da LAN).
 
@@ -2661,6 +2746,7 @@ class ResidentialVisionOverlay(_HudOverlay):
     """
 
     event_announced = pyqtSignal(str)   # frase curta para voz / HUD
+    _event_received = pyqtSignal(object)  # evento cru: worker -> thread Qt
     _status = pyqtSignal(str)
     _fill_host = pyqtSignal(str)
     _preview = pyqtSignal(object, str)  # (QImage ou None, mensagem)
@@ -2676,6 +2762,7 @@ class ResidentialVisionOverlay(_HudOverlay):
         self._cap_url = ""
         self._cap_lock = threading.Lock()
         self._preview_on = False
+        self._preview_generation = 0
 
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(f"""
@@ -2700,6 +2787,52 @@ class ResidentialVisionOverlay(_HudOverlay):
         self._status_lbl.setFont(QFont("Courier New", 8))
         self._status_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
         lay.addWidget(self._status_lbl)
+
+        # Alerta destacado e independente da telemetria: o refresh periódico
+        # não deve apagar um incidente recém-detectado.
+        self._alert_banner = QLabel()
+        self._alert_banner.setWordWrap(True)
+        self._alert_banner.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        self._alert_banner.setStyleSheet(
+            f"color: {C.RED}; background: rgba(54, 8, 14, 210); "
+            f"border: 1px solid {C.RED}; border-radius: 4px; padding: 7px;")
+        self._alert_banner.hide()
+        lay.addWidget(self._alert_banner)
+
+        # Faixa de telemetria: leitura rápida do estado sem abrir a lista.
+        metrics = QHBoxLayout()
+        metrics.setSpacing(7)
+
+        def _metric(caption: str):
+            card = QFrame()
+            card.setStyleSheet(
+                f"QFrame {{ background: rgba(0, 30, 42, 185); "
+                f"border: 1px solid {C.BORDER}; border-radius: 4px; }}"
+            )
+            box = QVBoxLayout(card)
+            box.setContentsMargins(8, 5, 8, 5)
+            box.setSpacing(1)
+            value = QLabel("—")
+            value.setFont(QFont("Courier New", 13, QFont.Weight.Bold))
+            value.setStyleSheet(
+                f"color: {C.PRI}; background: transparent; border: 0;")
+            label = QLabel(caption)
+            label.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
+            label.setStyleSheet(
+                f"color: {C.TEXT_DIM}; background: transparent; border: 0;")
+            box.addWidget(value)
+            box.addWidget(label)
+            metrics.addWidget(card, 1)
+            return value
+
+        self._metric_total = _metric("DISPOSITIVOS")
+        self._metric_online = _metric("ONLINE")
+        self._metric_alerts = _metric("EVENTOS")
+        self._metric_mode = _metric("SISTEMA")
+        lay.addLayout(metrics)
+
+        self._radar = SecurityRadar(self)
+        lay.addWidget(self._radar)
 
         sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
         sep.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
@@ -2750,7 +2883,11 @@ class ResidentialVisionOverlay(_HudOverlay):
             b.setFixedHeight(25)
             b.setFont(QFont("Courier New", 7))
             b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setStyleSheet(_BTN_STYLE_DIM)
+            b.setStyleSheet(f"""
+                QPushButton {{ background: transparent; color: {C.TEXT_MED};
+                    border: 1px solid {C.BORDER}; border-radius: 3px; text-align: left; padding: 0 8px; }}
+                QPushButton:hover {{ color: {C.PRI}; border-color: {C.BORDER_B}; }}
+            """)
             b.clicked.connect(slot)
             if width:
                 b.setFixedWidth(width)
@@ -2765,6 +2902,7 @@ class ResidentialVisionOverlay(_HudOverlay):
 
         row2 = QHBoxLayout()
         row2.addWidget(_btn("DESCOBRIR ONVIF", self._discover))
+        row2.addWidget(_btn("OBTER RTSP ONVIF", self._resolve_onvif))
         self._cam_watch_btn = _btn("MONITORAR CÂMERA", self._toggle_camera_watch)
         row2.addWidget(self._cam_watch_btn)
         left.addLayout(row2)
@@ -2804,6 +2942,7 @@ class ResidentialVisionOverlay(_HudOverlay):
         lay.addLayout(cols)
 
         self._status.connect(self._set_status)
+        self._event_received.connect(self._handle_security_event)
         self._fill_host.connect(self._on_fill_host)
         self._preview.connect(self._show_preview)
         self._timer = QTimer(self)
@@ -2812,16 +2951,36 @@ class ResidentialVisionOverlay(_HudOverlay):
         self._events_timer = QTimer(self)
         self._events_timer.setInterval(2000)
         self._events_timer.timeout.connect(self._refresh)
+        self._alert_timer = QTimer(self)
+        self._alert_timer.setSingleShot(True)
+        self._alert_timer.timeout.connect(self._clear_security_alert)
         self._refresh()
 
     def _set_status(self, text: str) -> None:
         self._status_lbl.setText(rv_safe(text))
+
+    @staticmethod
+    def _event_presentation(kind: str) -> tuple[str, str, str]:
+        """Rótulo e nível apenas para tipos emitidos pelo detector/monitor."""
+        levels = {
+            "person": ("PESSOA DETECTADA", "CRÍTICO", C.RED),
+            "motion": ("MOVIMENTO DETECTADO", "ATENÇÃO", C.ACC),
+            "connection_lost": ("CÂMERA DESCONECTADA", "AVISO", C.RED),
+            "connection_restored": ("CONEXÃO RESTABELECIDA", "INFO", C.GREEN),
+            "persistence_error": ("FALHA NO HISTÓRICO", "AVISO", C.RED),
+        }
+        return levels.get(str(kind or ""), (rv_safe(kind or "EVENTO").upper(), "INFO", C.TEXT_DIM))
+
+    def _clear_security_alert(self) -> None:
+        self._alert_banner.hide()
+        self._alert_banner.clear()
 
     def _refresh(self) -> None:
         from core import residential_vision as rv
         cams = rv.public_cameras()
         mon = rv.ResidentialMonitor.shared()
         status = mon.camera_status()
+        self._radar.set_devices(cams, status, self._selected_id)
         current = self._list.currentItem()
         keep_id = (current.data(Qt.ItemDataRole.UserRole)
                    if current is not None else self._selected_id)
@@ -2830,10 +2989,14 @@ class ResidentialVisionOverlay(_HudOverlay):
         for c in cams:
             st = status.get(c["id"], {}).get("state", "")
             flag = "  ●" if c.get("enabled") else ""
+            camera_status = status.get(c["id"], {})
             if st == "offline":
-                flag += "  ⚠ offline"
+                retry = max(0, int(camera_status.get("retry_in", 0) + 0.5))
+                attempts = int(camera_status.get("retry_count", 0) or 0)
+                reason = str(camera_status.get("last_error") or "Sem sinal")
+                flag += f"  ⚠ offline · {reason} · tentativa {attempts} · retry {retry}s"
             elif st == "online":
-                flag += "  ✓"
+                flag += "  ✓ online"
             item = QListWidgetItem(
                 f"{c.get('name', '?')}  [{c['id']}]  {c['kind']} {c['host']}{flag}")
             item.setData(Qt.ItemDataRole.UserRole, c["id"])
@@ -2852,16 +3015,36 @@ class ResidentialVisionOverlay(_HudOverlay):
             f"{len(cams)} câmera(s) · vigilância "
             f"{'ATIVA' if watch else 'DESLIGADA'} · {rv.hardware_info()['backend']} · LAN pinada"
         )
+        online_count = sum(
+            1 for c in cams
+            if status.get(c["id"], {}).get("state") == "online"
+        )
+        self._metric_total.setText(str(len(cams)).zfill(2))
+        self._metric_online.setText(str(online_count).zfill(2))
+        self._metric_mode.setText("ARMADO" if watch else "STANDBY")
+        self._metric_mode.setStyleSheet(
+            f"color: {C.PRI if watch else C.TEXT_DIM}; "
+            "background: transparent; border: 0;")
         events = rv.load_events(limit=12)
-        self._events.setPlainText("\n".join(
-            f"{e.get('time', '?')} {e.get('camera_name', '?')}: {e.get('kind')}"
-            for e in events) or "Nenhum evento registrado.")
+        self._metric_alerts.setText(str(len(events)).zfill(2))
+        history = []
+        for event in events:
+            label, level, _color = self._event_presentation(event.get("kind", ""))
+            history.append(
+                f"[{level}] {event.get('time', '?')} · "
+                f"{rv_safe(event.get('camera_name') or 'Câmera')} · {label}"
+            )
+        self._events.setPlainText("\n".join(history) or "Nenhum evento registrado.")
 
     def _on_pick(self, item, _prev=None):
         if item is None:
             return
         cid = item.data(Qt.ItemDataRole.UserRole)
-        self._selected_id = str(cid or "")
+        new_id = str(cid or "")
+        if new_id != self._selected_id:
+            # Invalidate any in-flight frame from the previously selected camera.
+            self._preview_generation += 1
+        self._selected_id = new_id
         cam = next((c for c in self._rv.public_cameras()
                     if c["id"] == self._selected_id), None)
         if cam:
@@ -2936,8 +3119,11 @@ class ResidentialVisionOverlay(_HudOverlay):
             return "Falha: " + rv_safe(res["error"])
         self._run_bg(_work)
 
-    def _on_fill_host(self, url: str):
-        self._host.setText(url)
+    def _on_fill_host(self, host: str):
+        # WS-Discovery retorna o endpoint SOAP de gerenciamento ONVIF
+        # (/onvif/device_service), não o URI RTSP de vídeo. Preenche somente
+        # o host; camera_url monta o stream RTSP padrão para teste inicial.
+        self._host.setText(host)
         self._kind.setCurrentIndex(2)
 
     def _discover(self):
@@ -2945,8 +3131,29 @@ class ResidentialVisionOverlay(_HudOverlay):
             found = self._rv.discover_onvif(timeout=2.0)
             if not found:
                 return "Nenhuma câmera ONVIF encontrada na LAN."
-            self._fill_host.emit(found[0]["onvif_url"])
-            return f"{len(found)} câmera(s) ONVIF descoberta(s); primeira preenchida."
+            self._fill_host.emit(found[0]["host"])
+            return (
+                f"{len(found)} câmera(s) ONVIF descoberta(s); IP preenchido. "
+                "O endereço ONVIF é de gerenciamento, não de vídeo. "
+                "O teste usará RTSP padrão (porta 554, caminho /stream); "
+                "ajuste porta/caminho conforme o modelo se necessário."
+            )
+        self._run_bg(_work)
+
+    def _resolve_onvif(self):
+        host = self._host.text().strip()
+        username = self._user.text().strip()
+        password = self._pwd.text()
+        if not host:
+            self._set_status("Informe ou descubra o IP da câmera primeiro.")
+            return
+        def _work():
+            result = self._rv.get_onvif_stream_uri(
+                host=host, username=username, password=password, timeout=4.0)
+            if not result.get("ok"):
+                return "ONVIF Media: " + rv_safe(result.get("error") or "não foi possível obter RTSP.")
+            self._fill_host.emit(result["url"])
+            return "URI RTSP obtido via ONVIF Media. Revise e clique ADICIONAR para salvar."
         self._run_bg(_work)
 
     def _toggle_watch(self):
@@ -2964,11 +3171,21 @@ class ResidentialVisionOverlay(_HudOverlay):
             # Se uma câmera está selecionada, liga somente ela; caso contrário,
             # liga todas as cadastradas.
             target = self._selected_id or None
+            # Guarda apenas as câmeras que serão ativadas nesta tentativa;
+            # uma falha de start não pode desligar vigilância preexistente.
+            newly_enabled = rv.newly_enabled_camera_ids(cams, target)
             changed = rv.set_monitoring(target, True)
             if not changed:
                 self._set_status("Nenhuma câmera disponível para monitorar.")
                 return
-            mon.start()
+            if not mon.start():
+                for camera_id in newly_enabled:
+                    rv.set_monitoring(camera_id, False)
+                self._set_status(
+                    "Não foi possível iniciar: a captura anterior ainda está encerrando. "
+                    "Tente novamente em alguns segundos.")
+                self._refresh()
+                return
             self._set_status(
                 f"Vigilância residencial ativa em {changed} câmera(s) (detecção em CPU).")
         self._refresh()
@@ -2983,7 +3200,13 @@ class ResidentialVisionOverlay(_HudOverlay):
         rv.set_monitoring(cam["id"], enabled)
         mon = rv.ResidentialMonitor.shared(on_event=self._on_event)
         if enabled:
-            mon.start()
+            if not mon.start():
+                rv.set_monitoring(cam["id"], False)
+                self._set_status(
+                    "Não foi possível iniciar: a captura anterior ainda está encerrando. "
+                    "Tente novamente em alguns segundos.")
+                self._refresh()
+                return
             self._set_status(f"Câmera '{cam['name']}' monitorada.")
         else:
             remaining = [c for c in rv.public_cameras() if c.get("enabled")]
@@ -2993,87 +3216,164 @@ class ResidentialVisionOverlay(_HudOverlay):
         self._refresh()
 
     def _on_event(self, event: dict):
-        msg = (f"ALERTA: {event.get('camera_name', 'Câmera')} — "
-               f"{event.get('kind', 'evento')}.")
+        # Chamado pela thread do monitor: somente emite sinais; nunca toca widgets.
+        safe_event = dict(event) if isinstance(event, dict) else {}
+        msg = (f"ALERTA: {safe_event.get('camera_name', 'Câmera')} — "
+               f"{safe_event.get('kind', 'evento')}.")
+        self._event_received.emit(safe_event)
         self.event_announced.emit(msg)
+
+    def _handle_security_event(self, event: dict):
+        """Aplica alerta na thread Qt, destaca a câmera e atualiza o radar."""
+        if not isinstance(event, dict):
+            return
+        camera_id = str(event.get("camera_id") or "")
+        camera = next(
+            (c for c in self._rv.public_cameras()
+             if str(c.get("id")) == camera_id),
+            None,
+        )
+        if camera:
+            self._selected_id = camera_id
+            for index in range(self._list.count()):
+                item = self._list.item(index)
+                if str(item.data(Qt.ItemDataRole.UserRole)) == camera_id:
+                    self._list.setCurrentItem(item)
+                    break
+        camera_name = rv_safe(event.get("camera_name") or "Câmera")
+        kind = rv_safe(event.get("kind") or "evento")
+        stamp = rv_safe(event.get("time") or time.strftime("%H:%M:%S"))
+        label, level, color = self._event_presentation(kind)
+        detail = rv_safe(event.get("detail", ""))
+        self._refresh()
+        # _refresh recompõe o histórico persistido; o banner destaca o evento atual.
+        suffix = f" · {detail}" if detail else ""
+        self._alert_banner.setText(
+            f"{level}  ·  {label}  ·  {camera_name}  ·  {stamp}{suffix}")
+        self._alert_banner.setStyleSheet(
+            f"color: {color}; background: rgba(12, 18, 24, 230); "
+            f"border: 1px solid {color}; border-radius: 4px; padding: 7px;")
+        self._alert_banner.show()
+        self._alert_timer.start(12000)
+        self._set_status(f"{level} · {camera_name} · {label}")
 
     def _toggle_preview(self):
         self._preview_on = not self._preview_on
         self._prev_btn.setText("PRÉVIA: ON" if self._preview_on else "PRÉVIA: OFF")
         if self._preview_on:
+            self._preview_generation += 1
             self._timer.start()
         else:
+            self._preview_generation += 1
             self._timer.stop()
             self._release_cap()
             self._preview_lbl.setText("Sem imagem")
 
     def _release_cap(self):
+        # Keep release under the same lock as cap.read(); FFmpeg capture objects
+        # are not safe to release while another thread is decoding a frame.
         with self._cap_lock:
             cap = self._cap
             self._cap = None
             self._cap_id = ""
             self._cap_url = ""
-        if cap is not None:
-            try:
-                cap.release()
-            except Exception:
-                pass
+            if cap is not None:
+                try:
+                    cap.release()
+                except Exception:
+                    pass
 
     def _grab_preview(self):
-        # Run the network read off the Qt thread: an unreachable RTSP stream must
-        # never freeze the HUD, so timeouts are bounded and results use a signal.
+        # Run network I/O off the Qt thread. A generation token invalidates
+        # results from a camera that was deselected, hidden, or switched off.
         if not self._preview_on or not self.isVisible() or getattr(self, "_busy", False):
             return
         cam = self._selected_camera(include_secrets=True)
         if not cam:
             return
         self._busy = True
+        generation = self._preview_generation
 
         def _work():
-            import cv2
             cap = None
             try:
+                import cv2
                 url = self._rv.camera_url(cam)
                 allowed = cam.get("allowed_subnets")
-                # Mesma política de validação/pinagem usada por teste e snapshot.
                 pinned = self._rv.validate_target(url, allowed)
                 url = self._rv._replace_host(url, pinned)
+
                 old = None
                 with self._cap_lock:
-                    reuse = (self._cap is not None and self._cap_id == cam["id"]
+                    if (generation != self._preview_generation
+                            or not self._preview_on):
+                        return
+                    reuse = (self._cap is not None
+                             and self._cap_id == cam["id"]
                              and self._cap_url == url)
-                    if not reuse:
+                    if reuse:
+                        cap = self._cap
+                    else:
                         old = self._cap
                         self._cap = None
                         self._cap_id = ""
                         self._cap_url = ""
-                    else:
-                        cap = self._cap
-                if old is not None and not reuse:
+                if old is not None:
                     try:
                         old.release()
                     except Exception:
                         pass
+
                 if not reuse:
                     cap = self._rv._open_capture(url, 1200, 1200, allowed)
                     with self._cap_lock:
+                        # The overlay may have been hidden or the selection
+                        # changed while FFmpeg was opening the stream.
+                        if (generation != self._preview_generation
+                                or not self._preview_on):
+                            if cap is not None:
+                                cap.release()
+                            return
                         self._cap = cap
                         self._cap_id = cam["id"]
                         self._cap_url = url
-                if cap is None or not cap.isOpened():
-                    self._preview.emit(None, "Câmera offline")
-                    return
-                ok, frame = cap.read()
+                        if cap is None or not cap.isOpened():
+                            ok, frame = False, None
+                        else:
+                            ok, frame = cap.read()
+                else:
+                    with self._cap_lock:
+                        if (generation != self._preview_generation
+                                or not self._preview_on or self._cap is not cap):
+                            return
+                        if cap is None or not cap.isOpened():
+                            ok, frame = False, None
+                        else:
+                            ok, frame = cap.read()
+
                 if not ok or frame is None:
-                    self._preview.emit(None, "Sem imagem")
+                    with self._cap_lock:
+                        if self._cap is cap:
+                            self._cap = None
+                            self._cap_id = ""
+                            self._cap_url = ""
+                            try:
+                                cap.release()
+                            except Exception:
+                                pass
+                    if generation == self._preview_generation and self._preview_on:
+                        self._preview.emit(None, "Câmera offline ou sem imagem")
                     return
+
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                 h, w = rgb.shape[:2]
                 from PyQt6.QtGui import QImage
                 img = QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy()
-                self._preview.emit(img, "")
+                if generation == self._preview_generation and self._preview_on:
+                    self._preview.emit(img, "")
             except Exception as e:
-                self._preview.emit(None, rv_safe(str(e)))
+                if generation == self._preview_generation and self._preview_on:
+                    self._preview.emit(None, rv_safe(str(e)))
             finally:
                 self._busy = False
 
@@ -3096,6 +3396,7 @@ class ResidentialVisionOverlay(_HudOverlay):
         self._events_timer.stop()
         self._timer.stop()
         self._preview_on = False
+        self._preview_generation += 1
         self._release_cap()
         super().hideEvent(e)
 
@@ -5274,6 +5575,8 @@ class RemoteKeyOverlay(QWidget):
 class MainWindow(QMainWindow):
     _log_sig        = pyqtSignal(str)
     _state_sig      = pyqtSignal(str)
+    _ultra_voice_sig = pyqtSignal(str, float)  # live assistant voice state + PCM level
+    _ultra_viseme_sig = pyqtSignal(object, float, float)  # timed mouth-shape frames
     _content_sig    = pyqtSignal(str, str)   # (title, text) — thread-safe content display
     _reconfig_sig   = pyqtSignal()           # trigger setup overlay from any thread
     _camera_sig     = pyqtSignal(bytes)      # show camera frame preview (small overlay)
@@ -5312,12 +5615,13 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle(f"{_display} — {APP_VERSION}")
         self.setMinimumSize(_MIN_W, _MIN_H)
-        self.resize(_DEFAULT_W, _DEFAULT_H)
-
         screen = QApplication.primaryScreen().availableGeometry()
+        win_w = min(_DEFAULT_W, max(_MIN_W, screen.width() - 48))
+        win_h = min(_DEFAULT_H, max(_MIN_H, screen.height() - 48))
+        self.resize(win_w, win_h)
         self.move(
-            (screen.width()  - _DEFAULT_W) // 2,
-            (screen.height() - _DEFAULT_H) // 2,
+            screen.x() + (screen.width() - win_w) // 2,
+            screen.y() + (screen.height() - win_h) // 2,
         )
 
         self.on_text_command   = None
@@ -5339,7 +5643,7 @@ class MainWindow(QMainWindow):
         self._customize_overlay: CustomizeOverlay | None = None
 
         central = QWidget()
-        central.setStyleSheet(f"background: {C.BG};")
+        central.setStyleSheet(f"""background: qradialgradient(cx:0.50,cy:0.38,radius:1.15,fx:0.50,fy:0.38,stop:0 #102b43,stop:0.48 {C.BG},stop:1 #02050c);""")
         self.setCentralWidget(central)
 
         root = QVBoxLayout(central)
@@ -5572,8 +5876,8 @@ class MainWindow(QMainWindow):
         self._center_split = QSplitter(Qt.Orientation.Vertical)
         self._center_split.setStyleSheet(f"""
             QSplitter::handle {{
-                background: {C.BORDER};
-                height: 4px;
+                background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {C.BG},stop:0.5 {C.PRI_DIM},stop:1 {C.BG});
+                height: 5px;
             }}
             QSplitter::handle:hover {{
                 background: {C.PRI_DIM};
@@ -5614,6 +5918,8 @@ class MainWindow(QMainWindow):
 
         self._log_sig.connect(self._log.append_log)
         self._state_sig.connect(self._apply_state)
+        self._ultra_voice_sig.connect(self._apply_ultra_voice_state)
+        self._ultra_viseme_sig.connect(self._apply_ultra_visemes)
         self._content_sig.connect(self._show_content)
         self._reconfig_sig.connect(self._show_setup)
         self._camera_sig.connect(self._show_camera_frame)
@@ -5660,6 +5966,7 @@ class MainWindow(QMainWindow):
         # Immersive gesture HUD is opt-in: webcam access starts only when the
         # user opens it. Ctrl+Shift+J toggles the full-screen command centre.
         self._ultra_hud = None
+        self._closing_after_ultra = False
         sc_ultra = QShortcut(QKeySequence("Ctrl+Shift+J"), self)
         sc_ultra.activated.connect(self._toggle_ultra_hud)
 
@@ -5687,21 +5994,102 @@ class MainWindow(QMainWindow):
         else:
             self.write_log("SYS: Assistant command channel is not ready.")
 
+    def _apply_ultra_voice_state(self, state: str, level: float) -> None:
+        """Forward measured assistant playback activity to the optional ULTRA HUD."""
+        overlay = getattr(self, "_ultra_hud", None)
+        if overlay is None:
+            return
+        try:
+            overlay.set_voice_activity(state, level)
+        except RuntimeError:
+            # The Qt wrapper may be awaiting deferred destruction.
+            self._ultra_hud = None
+
+    def _apply_ultra_visemes(self, frames, hop: float, at: float) -> None:
+        """Forward scheduled phonetic frames to the optional ULTRA HUD."""
+        overlay = getattr(self, "_ultra_hud", None)
+        if overlay is None:
+            return
+        try:
+            overlay.set_viseme_schedule(frames, hop, at)
+        except RuntimeError:
+            self._ultra_hud = None
+
+    def _on_ultra_hud_destroyed(self, *_args) -> None:
+        """Drop the HUD reference and detach its security event listener."""
+        self._detach_security_event_listener()
+        self._ultra_hud = None
+        # If the main window was asked to close while camera tracking was
+        # stopping, finish that close only after the child QThread is gone.
+        if self._closing_after_ultra:
+            QTimer.singleShot(0, self.close)
+
+    def closeEvent(self, event) -> None:
+        """Do not tear down the main window while the Ultra HUD owns a live QThread."""
+        overlay = getattr(self, "_ultra_hud", None)
+        if overlay is not None:
+            self._closing_after_ultra = True
+            try:
+                overlay.close()
+            except RuntimeError:
+                # Qt may already have destroyed the C++ widget.
+                self._ultra_hud = None
+            if self._ultra_hud is not None:
+                # UltraHudOverlay ignores its close event until its camera
+                # worker finishes; keep the parent alive until destroyed fires.
+                event.ignore()
+                return
+        self._closing_after_ultra = False
+        super().closeEvent(event)
+
     def _toggle_ultra_hud(self) -> None:
         """Open/close the cinematic HUD without replacing the existing UI."""
         try:
             if self._ultra_hud is not None and self._ultra_hud.isVisible():
+                # close() can be deferred while the camera QThread releases
+                # its device. Keep the reference until destroyed fires so a
+                # second click cannot create a duplicate full-screen HUD.
                 self._ultra_hud.close()
-                self._ultra_hud = None
                 return
-            from core.ultra_hud import UltraHudOverlay
+            from core.ultra_hud import UltraHudOverlay, write_ultra_diagnostic
+            self._attach_security_event_listener()
+            write_ultra_diagnostic("ULTRA button clicked; beginning overlay creation")
+            # Parent ownership keeps this top-level overlay tied to the main window.
             self._ultra_hud = UltraHudOverlay(
-                command_callback=self._dispatch_ultra_command
+                command_callback=self._dispatch_ultra_command,
+                security_callback=self._open_residential_vision,
+                security_status_callback=self._security_status_snapshot,
+                security_frame_callback=self._security_frame_snapshot,
+                security_thumbnails_callback=self._security_thumbnail_snapshots,
+                security_events_callback=self._security_event_snapshot,
+                parent=self,
             )
+            # ESC and the HUD close button may destroy the Qt window directly.
+            # Clear the Python reference as soon as Qt destroys its C++ object;
+            # otherwise the next click can call isVisible() on a deleted wrapper.
+            self._ultra_hud.destroyed.connect(self._on_ultra_hud_destroyed)
+            write_ultra_diagnostic("Overlay object created; calling showFullScreen")
             self._ultra_hud.showFullScreen()
-            self.write_log("SYS: JARVIS ULTRA command centre online. Ctrl+Shift+J to toggle.")
+            write_ultra_diagnostic("showFullScreen returned successfully")
+            # MainWindow exposes the Qt log signal, not JarvisBridge.write_log().
+            # Emit defensively so a logging failure can never crash this handler.
+            try:
+                self._log_sig.emit(
+                    "SYS: JARVIS ULTRA command centre online. Ctrl+Shift+J to toggle."
+                )
+            except Exception:
+                write_ultra_diagnostic("Could not emit ULTRA-ready message")
         except Exception as exc:
-            self.write_log(f"ERR: JARVIS ULTRA could not start — {exc}")
+            self._detach_security_event_listener()
+            try:
+                from core.ultra_hud import write_ultra_diagnostic
+                write_ultra_diagnostic("EXCEPTION in _toggle_ultra_hud", exc)
+            except Exception:
+                pass
+            try:
+                self._log_sig.emit(f"ERR: JARVIS ULTRA could not start — {exc}")
+            except Exception:
+                pass
 
     def _show_camera_frame(self, img_bytes: bytes):
         """Slot — display camera preview overlay (main thread)."""
@@ -6411,8 +6799,8 @@ class MainWindow(QMainWindow):
 
     def _build_header(self) -> QWidget:
         w = QWidget()
-        w.setFixedHeight(54)
-        w.setStyleSheet(f"background: {C.DARK}; border-bottom: 1px solid {C.BORDER_B};")
+        w.setFixedHeight(74)
+        w.setStyleSheet(f"""background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #0c2034,stop:0.48 {C.DARK},stop:1 #07101e); border-bottom: 1px solid {C.BORDER_B};""")
         lay = QHBoxLayout(w)
         lay.setContentsMargins(16, 0, 16, 0)
 
@@ -6480,16 +6868,16 @@ class MainWindow(QMainWindow):
         lay.addSpacing(4)
         lay.addWidget(self._ctrl_btn)
         self._ultra_btn = QPushButton("◈")
-        self._ultra_btn.setFixedSize(30, 26)
+        self._ultra_btn.setFixedSize(38, 32)
         self._ultra_btn.setFont(QFont("Courier New", 12, QFont.Weight.Bold))
         self._ultra_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._ultra_btn.setToolTip("JARVIS ULTRA — cinematic gesture command center (Ctrl+Shift+J)")
         self._ultra_btn.setStyleSheet(f"""
             QPushButton {{
-                color: {C.PRI}; background: {C.PRI_GHO};
-                border: 1px solid {C.PRI_DIM}; border-radius: 4px;
+                color: {C.WHITE}; background: qradialgradient(cx:0.5,cy:0.35,radius:1,stop:0 #174a68,stop:1 #071827);
+                border: 1px solid {C.PRI}; border-radius: 7px;
             }}
-            QPushButton:hover {{ color: {C.WHITE}; border-color: {C.PRI}; }}
+            QPushButton:hover {{ color: {C.WHITE}; border-color: {C.WHITE}; background: qradialgradient(cx:0.5,cy:0.35,radius:1,stop:0 #216b8c,stop:1 #0a2438); }}
         """)
         self._ultra_btn.clicked.connect(self._toggle_ultra_hud)
         lay.addSpacing(4)
@@ -6500,7 +6888,7 @@ class MainWindow(QMainWindow):
         _disp = self._assistant_name.upper()
         self._title_lbl = QLabel(_disp)
         self._title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._title_lbl.setFont(QFont("Courier New", 17, QFont.Weight.Bold))
+        self._title_lbl.setFont(QFont("Segoe UI", 20, QFont.Weight.Bold))
         self._title_lbl.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         mid.addWidget(self._title_lbl)
         _sub_text = ("A Friendly Assistant"
@@ -6516,7 +6904,7 @@ class MainWindow(QMainWindow):
 
         right_col = QVBoxLayout(); right_col.setSpacing(2)
         self._clock_lbl = QLabel("00:00:00")
-        self._clock_lbl.setFont(QFont("Courier New", 14, QFont.Weight.Bold))
+        self._clock_lbl.setFont(QFont("Consolas", 14, QFont.Weight.Bold))
         self._clock_lbl.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         self._clock_lbl.setAlignment(Qt.AlignmentFlag.AlignRight)
         right_col.addWidget(self._clock_lbl)
@@ -6567,8 +6955,8 @@ class MainWindow(QMainWindow):
 
     def _build_left_panel(self) -> QWidget:
         w = QWidget()
-        w.setFixedWidth(_LEFT_W)
-        w.setStyleSheet(f"background: {C.DARK}; border-right: 1px solid {C.BORDER};")
+        w.setFixedWidth(194)
+        w.setStyleSheet(f"""background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #081525,stop:1 #050c18); border-right: 1px solid {C.BORDER_B};""")
         lay = QVBoxLayout(w)
         lay.setContentsMargins(8, 10, 8, 10)
         lay.setSpacing(6)
@@ -6594,7 +6982,7 @@ class MainWindow(QMainWindow):
 
         info_panel = QWidget()
         info_panel.setStyleSheet(
-            f"background: {C.PANEL2}; border: 1px solid {C.BORDER}; border-radius: 4px;"
+            f"background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #17334b,stop:1 #091827); border: 1px solid {C.BORDER_B}; border-radius: 8px;"
         )
         ip_lay = QVBoxLayout(info_panel)
         ip_lay.setContentsMargins(6, 5, 6, 5)
@@ -6638,8 +7026,8 @@ class MainWindow(QMainWindow):
         return w
     def _build_right_panel(self) -> QWidget:
         w = QWidget()
-        w.setFixedWidth(_RIGHT_W)
-        w.setStyleSheet(f"background: {C.DARK}; border-left: 1px solid {C.BORDER};")
+        w.setFixedWidth(374)
+        w.setStyleSheet(f"""background: qlineargradient(x1:1,y1:0,x2:0,y2:1,stop:0 #0b1b2d,stop:1 #050b16); border-left: 1px solid {C.BORDER_B};""")
         lay = QVBoxLayout(w)
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(6)
@@ -8034,6 +8422,132 @@ class MainWindow(QMainWindow):
 
     # ── Residential vision / security cameras ────────────────────────────────
 
+    def _attach_security_event_listener(self) -> None:
+        """Subscribe to monitor events; the callback never touches Qt widgets."""
+        if getattr(self, "_security_monitor_listener", None) is not None:
+            return
+        from core import residential_vision as rv
+        self._security_event_lock = threading.Lock()
+        self._security_event_queue = []
+        self._security_monitor_listener = self._queue_security_event
+        rv.ResidentialMonitor.shared(on_event=self._security_monitor_listener)
+
+    def _detach_security_event_listener(self) -> None:
+        """Remove the listener when the HUD closes."""
+        listener = getattr(self, "_security_monitor_listener", None)
+        if listener is None:
+            return
+        try:
+            from core import residential_vision as rv
+            rv.ResidentialMonitor.shared().remove_listener(listener)
+        except Exception:
+            pass
+        self._security_monitor_listener = None
+        lock = getattr(self, "_security_event_lock", None)
+        if lock is not None:
+            with lock:
+                self._security_event_queue = []
+
+    def _queue_security_event(self, event: dict) -> None:
+        """Copy only safe event fields on the monitor thread."""
+        lock = getattr(self, "_security_event_lock", None)
+        if lock is None:
+            return
+        safe = {
+            "kind": str(event.get("kind") or "")[:40],
+            "camera_name": str(event.get("camera_name") or "CÂMERA")[:40],
+        }
+        with lock:
+            self._security_event_queue.append(safe)
+            del self._security_event_queue[:-12]
+
+    def _security_event_snapshot(self) -> list[dict]:
+        """Drain queued security events on the HUD/UI thread."""
+        lock = getattr(self, "_security_event_lock", None)
+        if lock is None:
+            return []
+        with lock:
+            events = self._security_event_queue
+            self._security_event_queue = []
+        return events
+
+    def _security_status_snapshot(self) -> dict:
+        """Return local camera telemetry for ULTRA without opening a stream."""
+        from core import residential_vision as rv
+        cameras = rv.public_cameras()
+        monitor = rv.ResidentialMonitor.shared()
+        status = monitor.camera_status()
+        online = sum(
+            1 for camera in cameras
+            if status.get(str(camera.get("id")), {}).get("state") == "online"
+        )
+        return {"total": len(cameras), "online": online, "watching": monitor.running}
+
+    def _security_frame_snapshot(self, selected_index: int = 0):
+        """Convert the selected cached residential frame; never opens a stream."""
+        try:
+            from core import residential_vision as rv
+            from PyQt6.QtGui import QImage
+            import cv2
+            monitor = rv.ResidentialMonitor.shared()
+            cameras = rv.public_cameras()
+            status = monitor.camera_status()
+            online = [
+                camera for camera in cameras
+                if status.get(str(camera.get("id") or ""), {}).get("state") == "online"
+            ]
+            if not online:
+                return None
+            index = int(selected_index) % len(online)
+            camera_id = str(online[index].get("id") or "")
+            frame = monitor.latest_frame(camera_id)
+            if frame is None:
+                return None
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            height, width = rgb.shape[:2]
+            return QImage(
+                rgb.data, width, height, 3 * width,
+                QImage.Format.Format_RGB888,
+            ).copy()
+        except Exception:
+            return None
+
+    def _security_thumbnail_snapshots(self, selected_index: int = 0):
+        """Return up to four named, detached frames from the existing monitor cache."""
+        try:
+            from core import residential_vision as rv
+            from PyQt6.QtGui import QImage
+            import cv2
+            monitor = rv.ResidentialMonitor.shared()
+            cameras = rv.public_cameras()
+            status = monitor.camera_status()
+            online = [
+                camera for camera in cameras
+                if status.get(str(camera.get("id") or ""), {}).get("state") == "online"
+            ]
+            if not online:
+                return []
+            count = len(online)
+            selected = int(selected_index) % count
+            start = max(0, min(selected - 1, count - 4))
+            window = online[start:start + 4]
+            snapshots = []
+            for camera in window:
+                camera_id = str(camera.get("id") or "")
+                frame = monitor.latest_frame(camera_id)
+                if frame is None:
+                    continue
+                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                height, width = rgb.shape[:2]
+                image = QImage(
+                    rgb.data, width, height, 3 * width,
+                    QImage.Format.Format_RGB888,
+                ).copy()
+                snapshots.append((str(camera.get("name") or camera_id), image, camera is online[selected]))
+            return snapshots
+        except Exception:
+            return []
+
     def _open_residential_vision(self):
         """Open the LAN-only camera panel; imported lazily on first click."""
         try:
@@ -8330,7 +8844,7 @@ class JarvisUI:
     def show_confirm(self, title: str, detail: str) -> None:
         """Thread-safe: raise the irreversible-action gate. Called from action
         handlers running in executor threads, so it goes through a signal."""
-        self._win._confirm_sig.emit(str(title)[:120], str(detail)[:300])
+        self._win._confirm_sig.emit(str(title)[:120], str(detail)[:4000])
 
     def hide_confirm(self) -> None:
         """Thread-safe: take the gate down."""
@@ -8435,6 +8949,20 @@ class JarvisUI:
 
     def set_state(self, state: str):
         self._win._state_sig.emit(state)
+
+    def set_ultra_voice_state(self, state: str, level: float = 0.0):
+        """Thread-safe voice telemetry bridge for the optional cinematic HUD."""
+        try:
+            self._win._ultra_voice_sig.emit(str(state), max(0.0, min(1.0, float(level))))
+        except (RuntimeError, TypeError, ValueError):
+            pass
+
+    def push_ultra_visemes(self, frames, hop: float, at: float) -> None:
+        """Queue timed phonetic articulation frames for the ULTRA HUD."""
+        try:
+            self._win._ultra_viseme_sig.emit(list(frames), float(hop), float(at))
+        except (RuntimeError, TypeError, ValueError):
+            pass
 
     def write_log(self, text: str):
         self._win._log_sig.emit(text)

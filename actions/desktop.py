@@ -118,7 +118,9 @@ def _apply_wallpaper(image_path: str) -> str:
             if path.suffix.lower() in {".webp", ".png"}:
                 try:
                     from PIL import Image
-                    bmp_path = Path(tempfile.mktemp(suffix=".bmp"))
+                    fd, bmp_name = tempfile.mkstemp(suffix=".bmp")
+                    os.close(fd)
+                    bmp_path = Path(bmp_name)
                     Image.open(path).convert("RGB").save(bmp_path, "BMP")
                     path = bmp_path
                 except ImportError:
@@ -236,22 +238,33 @@ def set_wallpaper(image_path: str) -> str:
 
 
 def set_wallpaper_from_url(url: str) -> str:
+    """Download into a persistent per-user cache: the OS needs the image after this call."""
+    tmp = None
     try:
         import urllib.request
-        suffix = Path(url.split("?")[0]).suffix or ".jpg"
-        tmp    = Path(tempfile.mktemp(suffix=suffix))
+        from urllib.parse import urlsplit
+
+        suffix = Path(urlsplit(url).path).suffix.lower()
+        if suffix not in {".jpg", ".jpeg", ".png", ".bmp", ".webp"}:
+            suffix = ".jpg"
+        cache_dir = Path.home() / ".jarvis" / "wallpapers"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(suffix=suffix, dir=str(cache_dir))
+        os.close(fd)
+        tmp = Path(tmp_name)
         urllib.request.urlretrieve(url, str(tmp))
         result = set_wallpaper(str(tmp))
-        try:
-            tmp.unlink()
-        except Exception:
-            pass
+        # Keep the downloaded file: Windows/macOS/Linux desktops may read it
+        # again after this function returns or at the next login.
         return result
     except Exception as e:
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
         return outcome.failed("set_wallpaper",
                               f"the image could not be downloaded: {e}", url=url)
-
-
 def get_current_wallpaper() -> str:
     try:
         if _OS == "Windows":

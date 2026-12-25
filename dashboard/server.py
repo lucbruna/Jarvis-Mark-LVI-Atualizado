@@ -16,6 +16,7 @@ import re
 import secrets
 import socket
 import string
+import sys
 import threading
 import time
 from pathlib import Path
@@ -449,46 +450,67 @@ def _ensure_network_access(*ports: int) -> None:
                 pass
         return False
 
+    for port in ports:
+        _ensure_linux_port_access(port, subprocess, _privileged)
+
+
+def _ensure_linux_port_access(port: int, subprocess_module, privileged) -> None:
+    """Open one TCP port using the active Linux firewall, if detected."""
     try:  # ufw
-        r = subprocess.run(["ufw", "status"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
-        if "active" in r.stdout.lower():
-            if _privileged(["ufw", "allow", f"{port}/tcp"]):
+        result = subprocess_module.run(
+            ["ufw", "status"], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=5,
+        )
+        status_lines = {line.strip().casefold() for line in (result.stdout or "").splitlines()}
+        if "status: active" in status_lines:
+            if privileged(["ufw", "allow", f"{port}/tcp"]):
                 print(f"[Dashboard] ufw: port {port} allowed.")
             else:
-                print(f"[Dashboard] Run manually:  sudo ufw allow {port}/tcp")
+                print(f"[Dashboard] Run manually: sudo ufw allow {port}/tcp")
             return
-    except FileNotFoundError:
+    except (FileNotFoundError, subprocess_module.TimeoutExpired):
         pass
 
     try:  # firewalld
-        r = subprocess.run(
-            ["firewall-cmd", "--state"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
+        result = subprocess_module.run(
+            ["firewall-cmd", "--state"], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=5,
         )
-        if "running" in r.stdout.lower():
-            ok = (_privileged(["firewall-cmd", "--add-port", f"{port}/tcp", "--permanent"])
-                  and _privileged(["firewall-cmd", "--reload"]))
+        if (result.stdout or "").strip().casefold() == "running":
+            ok = (
+                privileged(["firewall-cmd", "--add-port", f"{port}/tcp", "--permanent"])
+                and privileged(["firewall-cmd", "--reload"])
+            )
             if ok:
                 print(f"[Dashboard] firewalld: port {port} allowed.")
             else:
-                print(f"[Dashboard] Run manually:  sudo firewall-cmd --add-port={port}/tcp --permanent && sudo firewall-cmd --reload")
+                print(
+                    f"[Dashboard] Run manually: sudo firewall-cmd --add-port={port}/tcp "
+                    "--permanent && sudo firewall-cmd --reload"
+                )
             return
-    except FileNotFoundError:
+    except (FileNotFoundError, subprocess_module.TimeoutExpired):
         pass
 
-    try:  # iptables (not persistent but works until reboot)
-        r = subprocess.run(["iptables", "-L", "INPUT", "-n"], capture_output=True, timeout=5)
-        if r.returncode == 0:
-            if _privileged(["iptables", "-A", "INPUT", "-p", "tcp", "--dport", str(port), "-j", "ACCEPT"]):
+    try:  # iptables (not persistent; works until reboot)
+        result = subprocess_module.run(
+            ["iptables", "-L", "INPUT", "-n"], capture_output=True, timeout=5,
+        )
+        if result.returncode == 0:
+            command = [
+                "iptables", "-A", "INPUT", "-p", "tcp", "--dport",
+                str(port), "-j", "ACCEPT",
+            ]
+            if privileged(command):
                 print(f"[Dashboard] iptables: port {port} opened.")
             else:
-                print(f"[Dashboard] Run manually:  sudo iptables -A INPUT -p tcp --dport {port} -j ACCEPT")
-    except FileNotFoundError:
-        pass  # no iptables means firewall is probably off â€” nothing to do
+                print(
+                    f"[Dashboard] Run manually: sudo iptables -A INPUT -p tcp "
+                    f"--dport {port} -j ACCEPT"
+                )
+    except (FileNotFoundError, subprocess_module.TimeoutExpired):
+        pass
 
-
-
-
-# â”€â”€ helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def _local_ip() -> str:
     """Return the best LAN-facing IPv4 address, no internet required."""
@@ -613,7 +635,23 @@ def _ensure_certs() -> bool:
 
 
 def _read(name: str) -> str:
-    return (STATIC_DIR / name).read_text(encoding="utf-8")
+    """Read dashboard assets from the one-file bundle or installed fallback.
+
+    One-file extraction paths are temporary. The installer also ships static
+    assets beside the executable as a durable fallback.
+    """
+    candidates = [STATIC_DIR / name]
+    if getattr(sys, "frozen", False) or "__compiled__" in globals():
+        candidates.append(
+            Path(sys.executable).resolve().parent / "dashboard" / "static" / name
+        )
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate.read_text(encoding="utf-8")
+    searched = ", ".join(str(path) for path in candidates)
+    raise FileNotFoundError(
+        f"Dashboard asset {name!r} not found. Searched: {searched}"
+    )
 
 
 # â”€â”€ DashboardServer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -676,6 +714,10 @@ class DashboardServer:
         self._aes_cache:  dict[str, bytes]= {}   # session_key â†’ AES bytes
         self._clients: set[WebSocket]     = set()
         self._history: list[dict]         = []
+        # One FIFO writer per client prevents replay/broadcast send races.
+        self._client_queues: dict[WebSocket, asyncio.Queue] = {}
+        self._client_tasks: dict[WebSocket, asyncio.Task] = {}
+        self._event_sequence               = 0
         self._command_queue               = asyncio.Queue()
         self._wake_callback               = None
         self._connect_callback            = None
@@ -783,16 +825,34 @@ class DashboardServer:
     # â”€â”€ broadcast â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     async def broadcast(self, msg: dict) -> None:
-        self._history.append(msg)
+        # No await in this section: sequence, history and queue fan-out form
+        # one event-loop transaction.
+        self._event_sequence += 1
+        event = dict(msg)
+        event["seq"] = self._event_sequence
+        self._history.append(event)
         if len(self._history) > 300:
             self._history = self._history[-300:]
-        dead: set[WebSocket] = set()
-        for ws in list(self._clients):
+
+        # A single FIFO writer per client preserves order. Slow clients are
+        # disconnected rather than allowed to accumulate unbounded backlog.
+        for ws in tuple(self._clients):
+            queue = self._client_queues.get(ws)
+            if queue is None:
+                continue
             try:
-                await ws.send_json(msg)
-            except Exception:
-                dead.add(ws)
-        self._clients -= dead
+                queue.put_nowait(event)
+            except asyncio.QueueFull:
+                self._clients.discard(ws)
+                self._client_queues.pop(ws, None)
+                task = self._client_tasks.pop(ws, None)
+                if task is not None:
+                    task.cancel()
+                # Close outside broadcast's non-blocking fan-out section so
+                # the WebSocket receive loop also exits for this slow client.
+                asyncio.create_task(
+                    ws.close(code=1013, reason="Dashboard client cannot keep up")
+                )
 
     # â”€â”€ FastAPI app â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -855,17 +915,27 @@ class DashboardServer:
 
         @app.get("/login", response_class=HTMLResponse)
         async def login_page():
-            return HTMLResponse(self._login_html)
+            # Reload the static document and prevent browsers from pinning an old
+            # login page after an application update.
+            return HTMLResponse(
+                _read("login.html"),
+                headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                         "Pragma": "no-cache"},
+            )
 
         @app.get("/", response_class=HTMLResponse)
         async def index():
-            # Auth is handled client-side via sessionStorage bearer token.
-            # Server-side header auth can't work here because browser navigations
-            # don't send custom headers (location.href doesn't carry Authorization).
-            html = (self._app_html
+            # Read the file for each navigation so an updated dashboard is visible
+            # without restarting the long-lived JARVIS process. No-store headers
+            # prevent phone browsers from retaining the previous interface.
+            html = (_read("app.html")
                     .replace("__IP__", self._ip)
                     .replace("__PORT__", str(PORT)))
-            return HTMLResponse(html)
+            return HTMLResponse(
+                html,
+                headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                         "Pragma": "no-cache"},
+            )
 
         @app.post("/login")
         async def login(req: Request):
@@ -1202,12 +1272,31 @@ class DashboardServer:
                 return
             _audit("ws_open", websocket)
             await websocket.accept()
-            self._clients.add(websocket)
+
+            # No await between history snapshot and registration: every event
+            # belongs either to the replay or to the live FIFO, never both.
+            outbound = asyncio.Queue(maxsize=100)
             for entry in self._history[-50:]:
+                outbound.put_nowait(entry)
+            self._client_queues[websocket] = outbound
+            self._clients.add(websocket)
+
+            async def _writer():
                 try:
-                    await websocket.send_json(entry)
+                    while True:
+                        entry = await outbound.get()
+                        await websocket.send_json(entry)
+                except asyncio.CancelledError:
+                    raise
                 except Exception:
-                    break
+                    # A failed writer must also release the receive loop.
+                    try:
+                        await websocket.close(code=1011, reason="Dashboard send failed")
+                    except Exception:
+                        pass
+
+            writer = asyncio.create_task(_writer(), name="jarvis-dashboard-ws-writer")
+            self._client_tasks[websocket] = writer
             try:
                 while True:
                     data = await websocket.receive_json()
@@ -1223,6 +1312,13 @@ class DashboardServer:
                 pass
             finally:
                 self._clients.discard(websocket)
+                self._client_queues.pop(websocket, None)
+                self._client_tasks.pop(websocket, None)
+                writer.cancel()
+                try:
+                    await writer
+                except asyncio.CancelledError:
+                    pass
 
         return app
 

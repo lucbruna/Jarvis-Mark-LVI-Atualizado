@@ -84,8 +84,18 @@ def install_and_download(logger: Callable[[str], None] = print,
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
             )
             if r.returncode != 0:
-                tail = (r.stderr or r.stdout or "").strip().splitlines()[-1:] or [""]
-                return False, f"pip install failed: {tail[0][:160]}"
+                # Keep the resolver's conflict explanation; the final pip line
+                # alone hides which packages and version ranges are incompatible.
+                output = (r.stderr or "").strip() or (r.stdout or "").strip()
+                lines = [line.rstrip() for line in output.splitlines() if line.strip()]
+                detail = "\n".join(lines[-12:])[-1400:] or (
+                    "pip returned a non-zero exit code without diagnostic output."
+                )
+                logger(
+                    "Wake word: pip dependency resolution failed "
+                    f"(Python {sys.version.split()[0]}, {sys.platform}):\n{detail}"
+                )
+                return False, f"pip install failed:\n{detail}"
         # Download the pretrained melspectrogram/embedding + wake models.
         logger("Wake word: downloading models…")
         _tell("Wake word: downloading models…")

@@ -22,6 +22,7 @@ import subprocess
 from pathlib import Path
 
 from core import confirm, outcome
+from core.gated import MAX_DETAIL
 from memory.config_manager import get_plugin_config
 
 PLUGIN = {
@@ -369,12 +370,21 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                 "it before starting a command.",
             )
 
-        detail = f"{shell.upper()}: {command[:600]}"
-        if len(command) > 600:
-            detail += "\n...[truncated]"
+        if len(command) > 3500:
+            return outcome.failed(
+                "command_runner",
+                "command is too long to review safely on screen (maximum 3500 characters)",
+            )
+
+        detail = f"{shell.upper()}: {command}"
         detail += f"\n\nTimeout: {timeout}s"
         if cwd:
             detail += f"\nWorking directory: {cwd}"
+        if len(detail) > MAX_DETAIL:
+            return outcome.failed(
+                "command_runner",
+                f"confirmation details exceed the {MAX_DETAIL}-character safety limit",
+            )
 
         return confirm.request(
             "command_runner",

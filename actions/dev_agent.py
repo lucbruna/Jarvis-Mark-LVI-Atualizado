@@ -1,3 +1,5 @@
+import os
+import shutil
 import subprocess
 import sys
 import json
@@ -275,26 +277,52 @@ def _install_dependencies(dependencies: list[str], project_dir: Path) -> str:
         return f"Install error (non-fatal): {e}"
 
 def _open_vscode(project_dir: Path) -> bool:
-    vscode_candidates = [
-        "code",
-        rf"C:\Users\{Path.home().name}\AppData\Local\Programs\Microsoft VS Code\bin\code.cmd",
-        r"C:\Program Files\Microsoft VS Code\bin\code.cmd",
+    """Launch VS Code through its native executable, never a .cmd shell wrapper."""
+    try:
+        target = Path(project_dir).expanduser().resolve(strict=True)
+        if not target.is_dir():
+            return False
+    except (OSError, RuntimeError):
+        return False
+
+    candidates = [
+        shutil.which("code.exe"),
+        shutil.which("Code.exe"),
+        shutil.which("code"),
+        shutil.which("code-insiders"),
+        str(Path(os.environ.get("LOCALAPPDATA", "")) /
+            "Programs" / "Microsoft VS Code" / "Code.exe"),
+        r"C:\Program Files\Microsoft VS Code\Code.exe",
+        r"C:\Program Files (x86)\Microsoft VS Code\Code.exe",
     ]
-    for cmd in vscode_candidates:
+    seen = set()
+    for candidate in candidates:
+        if not candidate:
+            continue
+        executable = candidate if Path(candidate).is_absolute() else shutil.which(candidate)
+        if not executable or executable in seen:
+            continue
+        seen.add(executable)
+        if not Path(executable).is_file():
+            continue
+        if os.name == "nt" and Path(executable).suffix.lower() != ".exe":
+            continue
+        if os.name != "nt" and not os.access(executable, os.X_OK):
+            continue
         try:
             subprocess.Popen(
-                [cmd, str(project_dir)],
-                shell=True,
+                [executable, str(target)],
+                shell=False,
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
             )
             time.sleep(1.5)
-            print(f"[DevAgent] 💻 VSCode opened: {project_dir}")
+            print(f"[DevAgent] 💻 VSCode opened: {target}")
             return True
-        except Exception:
+        except (OSError, subprocess.SubprocessError):
             continue
     return False
-
 def _run_project(run_command: str, project_dir: Path, timeout: int = 30) -> str:
     print(f"[DevAgent] 🚀 Running: {run_command}")
     try:

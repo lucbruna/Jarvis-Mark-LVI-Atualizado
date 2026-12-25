@@ -1,6 +1,9 @@
 ; Inno Setup script for Mark LVI
-; Compile with ISCC: iscc installer\marklvi.iss
+; Compile from the repository root:
+;   iscc installer\marklvi.iss
+; Paths below are relative to this .iss file (inside installer/).
 
+#define ProjectRoot ".."
 #define MyAppName "Mark LVI"
 #define MyAppVersion "1.0.0"
 #define MyAppPublisher "lucbruna"
@@ -18,8 +21,8 @@ AppUpdatesURL={#MyAppURL}
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
-LicenseFile=LICENSE
-OutputDir=installer\output
+LicenseFile={#ProjectRoot}\LICENSE
+OutputDir=output
 OutputBaseFilename=MarkLVI-Setup-{#MyAppVersion}
 Compression=lzma2
 SolidCompression=yes
@@ -37,12 +40,14 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "quicklaunchicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked; OnlyBelowVersion: 6.1; Check: not IsAdminInstallMode
 
 [Files]
-Source: "dist_nuitka\Mark-LVI.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#ProjectRoot}\dist_nuitka\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+; Durable fallback for dashboard assets when one-file extraction omits a resource.
+Source: "{#ProjectRoot}\dashboard\static\*"; DestDir: "{app}\dashboard\static"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Preserva configurações, credenciais e memória do usuário em atualizações.
-Source: "config\*"; DestDir: "{app}\config"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs
-Source: "memory\*"; DestDir: "{app}\memory"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs
-Source: "docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "readme.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#ProjectRoot}\config\*"; DestDir: "{app}\config"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs
+Source: "{#ProjectRoot}\memory\*"; DestDir: "{app}\memory"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs
+Source: "{#ProjectRoot}\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#ProjectRoot}\readme.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

@@ -1,6 +1,16 @@
 name: CI
 
-on: [push, pull_request]
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+# Feature branches are validated by pull_request; push runs are reserved for main.
+# This avoids duplicate CI runs for the same PR commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -38,3 +48,66 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           python -c "from core.plugin_loader import discover_plugins; from pathlib import Path; r=discover_plugins(Path('plugins'), set(), logger=print); names=r.list_for_ui(); bad=[x.file for x in getattr(r, '_all_records', []) if not x.valid]; print('valid plugins:', len(names), 'rejected:', bad); assert len(names) >= 140 and not bad"
+
+  windows-installer:
+    runs-on: windows-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install application dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install nuitka
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Ensure Visual Studio Clang toolchain
+        shell: pwsh
+        run: |
+          $installerRoot = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer"
+          $vswhere = Join-Path $installerRoot "vswhere.exe"
+          if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found: $vswhere" }
+
+          $vsPath = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { throw "Visual Studio C++ x64/x86 build tools were not found on this runner." }
+          $clangBin = Join-Path $vsPath "VC\Tools\Llvm\x64\bin"
+          $clang = Join-Path $clangBin "clang-cl.exe"
+          $linker = Join-Path $clangBin "lld-link.exe"
+
+          if (-not (Test-Path $clang) -or -not (Test-Path $linker)) {
+            $setup = Join-Path $installerRoot "setup.exe"
+            if (-not (Test-Path $setup)) { throw "Visual Studio Installer setup.exe not found: $setup" }
+            & $setup modify --installPath $vsPath --add Microsoft.VisualStudio.Component.VC.Llvm.Clang --quiet --wait --norestart
+            if ($LASTEXITCODE -ne 0) { throw "Installing Visual Studio Clang component failed: exit code $LASTEXITCODE" }
+          }
+
+          if (-not (Test-Path $clang)) { throw "clang-cl.exe still missing after Visual Studio component installation: $clang" }
+          if (-not (Test-Path $linker)) { throw "lld-link.exe still missing after Visual Studio component installation: $linker" }
+          Write-Host "Clang toolchain ready:"
+          Get-Item $clang, $linker | Select-Object FullName, Length
+      - name: Build Windows executable
+        run: python scripts/build_nuitka.py
+      - name: Verify executable expected by installer
+        shell: pwsh
+        run: |
+          $exe = "dist_nuitka\Mark-LVI.exe"
+          if (-not (Test-Path $exe)) { throw "Nuitka executable missing: $exe" }
+          Get-Item $exe | Select-Object FullName, Length
+      - name: Compile installer with Inno Setup
+        shell: pwsh
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\marklvi.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          $setup = "installer\output\MarkLVI-Setup-1.0.0.exe"
+          if (-not (Test-Path $setup)) { throw "Installer output missing: $setup" }
+          Get-Item $setup | Select-Object FullName, Length
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MarkLVI-Windows-Installer
+          path: installer/output/MarkLVI-Setup-1.0.0.exe
+          if-no-files-found: error
+          retention-days: 14

@@ -31,6 +31,7 @@ from __future__ import annotations
 import base64
 import ipaddress
 import json
+import math
 import os
 import re
 import socket
@@ -40,6 +41,8 @@ import threading
 import time
 import uuid
 import xml.etree.ElementTree as ET
+from defusedxml.ElementTree import fromstring as safe_fromstring
+from defusedxml.common import DefusedXmlException
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Optional
@@ -665,6 +668,17 @@ def remove_camera(camera_id: str) -> bool:
         return True
 
 
+def newly_enabled_camera_ids(cameras: list[dict],
+                               camera_id: Optional[str] = None) -> list[str]:
+    """IDs que esta tentativa pode ativar, excluindo câmeras já habilitadas."""
+    return [
+        str(cam["id"]) for cam in cameras
+        if cam.get("id") is not None
+        and not cam.get("enabled")
+        and (camera_id is None or str(cam["id"]) == str(camera_id))
+    ]
+
+
 def set_monitoring(camera_id: Optional[str] = None, enabled: bool = True) -> int:
     """Ativa/desativa uma câmera específica (ou todas se camera_id=None)."""
     with _IO_LOCK:
@@ -735,8 +749,8 @@ def parse_probe_matches(xml_text: str) -> list[dict]:
     """Extrai endereços de dispositivos de uma resposta WS-Discovery ProbeMatches."""
     found = []
     try:
-        root = ET.fromstring(xml_text)
-    except ET.ParseError:
+        root = safe_fromstring(xml_text)
+    except (ET.ParseError, DefusedXmlException):
         return found
     for elem in root.iter():
         ctag = elem.tag.rsplit("}", 1)[-1]
@@ -754,19 +768,32 @@ def parse_probe_matches(xml_text: str) -> list[dict]:
     return found
 
 
+def _bounded_timeout(value, default: float = 3.0,
+                     minimum: float = 0.25, maximum: float = 60.0) -> float:
+    """Normaliza timeouts externos e impede espera infinita ou excessiva."""
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError, OverflowError):
+        seconds = float(default)
+    if not math.isfinite(seconds):
+        seconds = float(default)
+    return max(float(minimum), min(float(maximum), seconds))
+
+
 def discover_onvif(timeout: float = 2.0,
                    allowed_subnets: Iterable = ()) -> list[dict]:
     """Descobre câmeras ONVIF na LAN por WS-Discovery multicast (opt-in)."""
     nets = _parse_cidrs(allowed_subnets)
+    discovery_timeout = _bounded_timeout(timeout, default=2.0, minimum=0.2, maximum=5.0)
     packet = _PROBE_XML.format(uid=uuid.uuid4()).encode("utf-8")
     results: list[dict] = []
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
-        sock.settimeout(max(0.2, float(timeout)))
+        sock.settimeout(discovery_timeout)
         sock.sendto(packet, (_ONVIF_MULTICAST, _ONVIF_PORT))
-        deadline = time.monotonic() + max(0.2, float(timeout))
+        deadline = time.monotonic() + discovery_timeout
         while time.monotonic() < deadline:
             try:
                 data, addr = sock.recvfrom(65535)
@@ -787,6 +814,153 @@ def discover_onvif(timeout: float = 2.0,
         except Exception:
             pass
     return results
+
+
+
+# ── ONVIF Media: resolução autenticada do stream RTSP ────────────────────────
+
+_ONVIF_NS = {
+    "s": "http://www.w3.org/2003/05/soap-envelope",
+    "tds": "http://www.onvif.org/ver10/device/wsdl",
+    "trt": "http://www.onvif.org/ver10/media/wsdl",
+    "tt": "http://www.onvif.org/ver10/schema",
+    "wsse": "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd",
+    "wsu": "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd",
+}
+for _prefix, _uri in _ONVIF_NS.items():
+    ET.register_namespace(_prefix, _uri)
+
+
+def _onvif_local_text(root, name: str) -> str:
+    for node in root.iter():
+        if node.tag.rsplit("}", 1)[-1] == name and node.text:
+            return node.text.strip()
+    return ""
+
+
+def _onvif_soap(endpoint: str, action: str, body_xml: str,
+                username: str = "", password: str = "",
+                timeout: float = 4.0) -> ET.Element:
+    """Executa SOAP ONVIF com WS-Security UsernameToken PasswordDigest."""
+    import hashlib
+    import requests
+    from requests.auth import HTTPDigestAuth
+
+    seconds = _bounded_timeout(timeout, default=4.0, minimum=0.5, maximum=15.0)
+    envelope = ET.Element(f"{{{_ONVIF_NS['s']}}}Envelope")
+    header = ET.SubElement(envelope, f"{{{_ONVIF_NS['s']}}}Header")
+    if username:
+        security = ET.SubElement(header, f"{{{_ONVIF_NS['wsse']}}}Security")
+        security.set(f"{{{_ONVIF_NS['s']}}}mustUnderstand", "1")
+        token = ET.SubElement(security, f"{{{_ONVIF_NS['wsse']}}}UsernameToken")
+        ET.SubElement(token, f"{{{_ONVIF_NS['wsse']}}}Username").text = username
+        nonce = os.urandom(20)
+        created = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        digest = base64.b64encode(
+            hashlib.sha1(nonce + created.encode("utf-8") + password.encode("utf-8")).digest()
+        ).decode("ascii")
+        pwd = ET.SubElement(token, f"{{{_ONVIF_NS['wsse']}}}Password")
+        pwd.set("Type", "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest")
+        pwd.text = digest
+        ET.SubElement(token, f"{{{_ONVIF_NS['wsse']}}}Nonce").text = base64.b64encode(nonce).decode("ascii")
+        ET.SubElement(token, f"{{{_ONVIF_NS['wsu']}}}Created").text = created
+    body = ET.SubElement(envelope, f"{{{_ONVIF_NS['s']}}}Body")
+    body.append(safe_fromstring(body_xml))
+    payload = ET.tostring(envelope, encoding="utf-8", xml_declaration=True)
+    headers = {
+        "Content-Type": 'application/soap+xml; charset=utf-8; action="' + action + '"',
+        "SOAPAction": action,
+    }
+    auth = HTTPDigestAuth(username, password) if username else None
+    response = requests.post(endpoint, data=payload, headers=headers, auth=auth,
+                             timeout=(seconds, seconds))
+    response.raise_for_status()
+    try:
+        root = safe_fromstring(response.content)
+    except (ET.ParseError, DefusedXmlException) as exc:
+        raise RuntimeError("A câmera retornou uma resposta ONVIF inválida.") from exc
+    if any(node.tag.rsplit("}", 1)[-1] == "Fault" for node in root.iter()):
+        fault = _onvif_local_text(root, "Text") or "operação recusada"
+        raise RuntimeError("Falha SOAP ONVIF: " + fault)
+    return root
+
+
+def get_onvif_stream_uri(host: str, username: str = "", password: str = "",
+                         device_service_url: str = "", timeout: float = 4.0,
+                         allowed_subnets: Iterable = ()) -> dict:
+    """Obtém o RTSP via Device.GetCapabilities e Media.GetStreamUri.
+
+    Devolve URI sem credenciais; estas permanecem separadas para armazenamento
+    cifrado pelo cadastro normal de câmeras.
+    """
+    import requests
+    try:
+        pinned = validate_target(host, allowed_subnets)
+        endpoint = str(device_service_url or f"http://{pinned}/onvif/device_service").strip()
+        parts = urlsplit(endpoint)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise SecurityError("Endpoint ONVIF inválido.")
+        if validate_target(endpoint, allowed_subnets) != pinned:
+            raise SecurityError("Endpoint ONVIF aponta para outro dispositivo.")
+        caps_xml = (
+            '<tds:GetCapabilities xmlns:tds="' + _ONVIF_NS["tds"] + '">'
+            '<tds:Category>All</tds:Category></tds:GetCapabilities>'
+        )
+        root = _onvif_soap(
+            endpoint, "http://www.onvif.org/ver10/device/wsdl/GetCapabilities",
+            caps_xml, username, password, timeout,
+        )
+        media_xaddr = ""
+        for node in root.iter():
+            if node.tag.rsplit("}", 1)[-1] == "Media":
+                media_xaddr = _onvif_local_text(node, "XAddr")
+                if media_xaddr:
+                    break
+        if not media_xaddr:
+            raise RuntimeError("A câmera não anunciou o serviço ONVIF Media.")
+        media_parts = urlsplit(media_xaddr)
+        if media_parts.scheme not in ("http", "https") or not media_parts.hostname:
+            raise SecurityError("Endpoint ONVIF Media inválido.")
+        if validate_target(media_xaddr, allowed_subnets) != pinned:
+            raise SecurityError("Endpoint Media aponta para outro dispositivo.")
+        profiles_xml = '<trt:GetProfiles xmlns:trt="' + _ONVIF_NS["trt"] + '"/>'
+        profiles = _onvif_soap(
+            media_xaddr, "http://www.onvif.org/ver10/media/wsdl/GetProfiles",
+            profiles_xml, username, password, timeout,
+        )
+        profile = next((n for n in profiles.iter()
+                        if n.tag.rsplit("}", 1)[-1] == "Profiles"), None)
+        token = str(profile.attrib.get("token") or "") if profile is not None else ""
+        if not token:
+            raise RuntimeError("A câmera não retornou perfil de vídeo ONVIF.")
+        stream_xml = (
+            '<trt:GetStreamUri xmlns:trt="' + _ONVIF_NS["trt"] + '">'
+            '<trt:StreamSetup><tt:Stream xmlns:tt="http://www.onvif.org/ver10/schema">RTP-Unicast</tt:Stream>'
+            '<tt:Transport xmlns:tt="http://www.onvif.org/ver10/schema"><tt:Protocol>RTSP</tt:Protocol></tt:Transport>'
+            '</trt:StreamSetup><trt:ProfileToken>' +
+            __import__("xml.sax.saxutils", fromlist=["escape"]).escape(token) +
+            '</trt:ProfileToken></trt:GetStreamUri>'
+        )
+        stream = _onvif_soap(
+            media_xaddr, "http://www.onvif.org/ver10/media/wsdl/GetStreamUri",
+            stream_xml, username, password, timeout,
+        )
+        raw_uri = _onvif_local_text(stream, "Uri")
+        if not raw_uri:
+            raise RuntimeError("A câmera não retornou URI RTSP.")
+        uri_parts = urlsplit(raw_uri)
+        if uri_parts.scheme.lower() not in ("rtsp", "rtsps") or not uri_parts.hostname:
+            raise SecurityError("A câmera retornou um URI de vídeo não permitido.")
+        if validate_target(raw_uri, allowed_subnets) != pinned:
+            raise SecurityError("O fluxo RTSP aponta para outro dispositivo.")
+        clean_netloc = uri_parts.netloc.rsplit("@", 1)[-1]
+        clean = urlunsplit((uri_parts.scheme, clean_netloc, uri_parts.path or "/",
+                            uri_parts.query, ""))
+        return {"ok": True, "url": clean, "profile_token": token, "error": ""}
+    except requests.RequestException:
+        return {"ok": False, "error": "Falha de comunicação/autenticação com ONVIF."}
+    except Exception as exc:
+        return {"ok": False, "error": redact(str(exc), [password, username])}
 
 
 # ── Captura com OpenCV (lazy, CPU-first, aceleração opcional) ────────────────
@@ -823,8 +997,8 @@ def _open_capture(url: str, open_timeout_ms: int = 5000,
     import cv2
     pinned = validate_target(url, allowed_subnets)
     url = _replace_host(url, pinned)
-    timeout_ms = max(250, min(60000, int(open_timeout_ms)))
-    read_ms = max(250, min(60000, int(read_timeout_ms)))
+    timeout_ms = int(_bounded_timeout(float(open_timeout_ms) / 1000.0, default=5.0) * 1000)
+    read_ms = int(_bounded_timeout(float(read_timeout_ms) / 1000.0, default=5.0) * 1000)
     # Windows MSMF/DSHOW backends ignore FFmpeg's network timeouts; network
     # streams go straight to FFmpeg with bounded open/read timeouts.
     is_network = url.lower().startswith(("rtsp://", "rtsps://", "http://", "https://"))
@@ -849,6 +1023,20 @@ def _open_capture(url: str, open_timeout_ms: int = 5000,
     if read_prop is not None:
         params.extend([read_prop, read_ms])
     backend = getattr(cv2, "CAP_FFMPEG", 0)
+    if is_network:
+        # Never silently fall back to an unbounded RTSP/HTTP open: some OpenCV
+        # builds lack FFmpeg timeout properties or reject the params overload.
+        # A clear failure is safer than freezing a worker indefinitely.
+        if not params:
+            raise RuntimeError(
+                "OpenCV/FFmpeg não oferece propriedades de timeout para fluxo de rede."
+            )
+        try:
+            return cv2.VideoCapture(url, backend, params)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(
+                "Backend FFmpeg não aceitou timeouts de abertura/leitura."
+            ) from exc
     if params:
         try:
             return cv2.VideoCapture(url, backend, params)
@@ -862,7 +1050,8 @@ def test_camera(cam: dict, timeout: float = 3.0) -> dict:
     import cv2
     url = camera_url(cam)
     validate_target(url, cam.get("allowed_subnets"))
-    limit_ms = max(250, min(60000, int(float(timeout) * 1000)))
+    timeout_s = _bounded_timeout(timeout, default=3.0, minimum=0.25, maximum=60.0)
+    limit_ms = int(timeout_s * 1000)
     started = time.monotonic()
     cap = None
     try:
@@ -873,7 +1062,7 @@ def test_camera(cam: dict, timeout: float = 3.0) -> dict:
         ok, frame = cap.read()
         if not ok or frame is None:
             return {"ok": False, "error": "Câmera aberta, mas sem imagem (verifique RTSP/usuário)."}
-        if (time.monotonic() - started) > float(timeout) + 0.5:
+        if (time.monotonic() - started) > timeout_s + 0.5:
             return {"ok": False, "error": "Tempo limite excedido ao aguardar a câmera."}
         return {
             "ok": True,
@@ -1068,6 +1257,13 @@ class ResidentialMonitor:
         self._listeners: list[Callable[[dict], None]] = []
         self._captures: dict[str, dict] = {}
         self._status: dict[str, dict] = {}
+        # Small, in-memory preview frames copied from the existing monitor
+        # capture. ULTRA reads this cache; it never opens another RTSP stream.
+        self._latest_frames: dict[str, object] = {}
+        # Serializa start/stop inclusive durante o join: sem isso, um start
+        # imediato após stop poderia limpar o Event enquanto a thread antiga
+        # ainda está viva e criar dois loops de captura simultâneos.
+        self._lifecycle_lock = threading.Lock()
         self._ctrl_lock = threading.RLock()
         self._captures_lock = threading.RLock()
         if on_event is not None:
@@ -1092,31 +1288,55 @@ class ResidentialMonitor:
         with self._captures_lock:
             return dict(self._status)
 
-    def start(self) -> None:
-        with self._ctrl_lock:
-            if self.running:
-                return
-            self._stop.clear()
-            self._thread = threading.Thread(target=self._loop,
-                                            name="JarvisResidentialVision",
-                                            daemon=True)
-            self._thread.start()
+    def latest_frame(self, camera_id: str):
+        """Return a detached preview frame from the existing monitor capture."""
+        with self._captures_lock:
+            frame = self._latest_frames.get(str(camera_id))
+            return frame.copy() if frame is not None else None
+
+    def start(self) -> bool:
+        # start/stop são transações: nunca rearmar o Event enquanto uma thread
+        # anterior ainda executa _loop. O retorno informa se a vigilância está
+        # efetivamente ativa, para que a interface não anuncie falso sucesso.
+        with self._lifecycle_lock:
+            with self._ctrl_lock:
+                th = self._thread
+                if th and th.is_alive() and not self._stop.is_set():
+                    return True
+                if th and th.is_alive():
+                    self._stop.set()
+            if th and th.is_alive() and th is not threading.current_thread():
+                th.join(timeout=8.0)
+            # Se o backend ainda estiver bloqueado, falha fechado: não cria um
+            # segundo loop concorrente. Uma nova tentativa poderá iniciar depois.
+            if th and th.is_alive():
+                return False
+            with self._ctrl_lock:
+                self._stop.clear()
+                self._thread = threading.Thread(
+                    target=self._loop, name="JarvisResidentialVision",
+                    daemon=True)
+                self._thread.start()
+                return self._thread.is_alive()
 
     def stop(self) -> None:
-        with self._ctrl_lock:
-            self._stop.set()
-            th = self._thread
-        # Aguarda o loop liberar as capturas na própria thread (evita release
-        # concorrente de decodificador FFmpeg). O timeout cobre o read timeout.
-        if th and th.is_alive():
-            th.join(timeout=8.0)
-        if th is None or not th.is_alive():
-            with self._captures_lock:
-                for entry in self._captures.values():
-                    self._release_entry(entry)
-                self._captures.clear()
-                self._status.clear()
-            self._online.clear()
+        with self._lifecycle_lock:
+            with self._ctrl_lock:
+                self._stop.set()
+                th = self._thread
+            # Aguarda o loop liberar as capturas na própria thread (evita release
+            # concorrente de decodificador FFmpeg). O timeout cobre o read timeout.
+            if (th and th.is_alive()
+                    and th is not threading.current_thread()):
+                th.join(timeout=8.0)
+            if th is None or not th.is_alive():
+                with self._captures_lock:
+                    for entry in self._captures.values():
+                        self._release_entry(entry)
+                    self._captures.clear()
+                    self._status.clear()
+                    self._latest_frames.clear()
+                self._online.clear()
 
     @staticmethod
     def _release_entry(entry: dict) -> None:
@@ -1169,43 +1389,66 @@ class ResidentialMonitor:
                             self._release_entry(self._captures.pop(cid))
                             self._online.discard(cid)
                             self._status.pop(cid, None)
+                            self._latest_frames.pop(cid, None)
                 for cid, cam in enabled.items():
                     if self._stop.is_set():
                         break
                     now = time.monotonic()
                     url = camera_url(cam)
-                    entry = self._captures.get(cid)
-                    if entry is None or entry["url"] != url:
-                        if entry is not None:
-                            self._release_entry(entry)
-                        entry = {"cap": None, "url": url, "next_try": 0.0,
-                                 "failures": 0}
-                        self._captures[cid] = entry
+                    with self._captures_lock:
+                        entry = self._captures.get(cid)
+                        if entry is None or entry["url"] != url:
+                            if entry is not None:
+                                self._release_entry(entry)
+                            entry = {"cap": None, "url": url, "next_try": 0.0,
+                                     "failures": 0, "last_error": "",
+                                     "last_attempt_at": 0.0, "last_success_at": 0.0}
+                            self._captures[cid] = entry
                     if now < entry["next_try"]:
-                        self._status[cid] = {
-                            "name": cam.get("name", ""), "state": "offline",
-                            "retry_in": round(entry["next_try"] - now, 1),
-                        }
+                        with self._captures_lock:
+                            self._status[cid] = {
+                                "name": cam.get("name", ""), "state": "offline",
+                                "retry_in": round(entry["next_try"] - now, 1),
+                                "retry_count": entry["failures"],
+                                "last_error": entry.get("last_error", ""),
+                                "last_attempt_at": entry.get("last_attempt_at", 0.0),
+                                "last_success_at": entry.get("last_success_at", 0.0),
+                            }
                         continue
                     ok, frame = False, None
+                    failure_stage = "open"
+                    entry["last_attempt_at"] = time.time()
                     try:
                         if entry["cap"] is None or not entry["cap"].isOpened():
                             entry["cap"] = _open_capture(
                                 url, 4000, 4000, cam.get("allowed_subnets"))
                         if entry["cap"] is not None and entry["cap"].isOpened():
+                            failure_stage = "read"
                             ok, frame = entry["cap"].read()
                     except Exception:
                         ok, frame = False, None
                     if not ok or frame is None:
                         self._release_entry(entry)
+                        with self._captures_lock:
+                            self._latest_frames.pop(cid, None)
                         entry["failures"] += 1
+                        entry["last_error"] = (
+                            "Não foi possível abrir o fluxo RTSP."
+                            if failure_stage == "open"
+                            else "Fluxo aberto, mas sem imagem válida."
+                        )
                         backoff = min(300.0,
                                       5.0 * (2 ** min(entry["failures"] - 1, 6)))
                         entry["next_try"] = now + backoff
-                        self._status[cid] = {
-                            "name": cam.get("name", ""), "state": "offline",
-                            "retry_in": round(backoff, 1),
-                        }
+                        with self._captures_lock:
+                            self._status[cid] = {
+                                "name": cam.get("name", ""), "state": "offline",
+                                "retry_in": round(backoff, 1),
+                                "retry_count": entry["failures"],
+                                "last_error": entry["last_error"],
+                                "last_attempt_at": entry["last_attempt_at"],
+                                "last_success_at": entry.get("last_success_at", 0.0),
+                            }
                         if cid in self._online:
                             self._online.discard(cid)
                             self._emit({"camera_id": cid,
@@ -1213,10 +1456,31 @@ class ResidentialMonitor:
                                         "kind": "connection_lost", "detail": ""})
                         continue
                     entry["failures"] = 0
-                    self._status[cid] = {
-                        "name": cam.get("name", ""), "state": "online",
-                        "retry_in": 0.0,
-                    }
+                    entry["last_error"] = ""
+                    entry["last_success_at"] = time.time()
+                    try:
+                        import cv2
+                        preview = frame
+                        height, width = frame.shape[:2]
+                        if width > 480 or height > 360:
+                            scale = min(480.0 / width, 360.0 / height)
+                            preview = cv2.resize(
+                                frame, (max(1, int(width * scale)), max(1, int(height * scale))),
+                                interpolation=cv2.INTER_AREA,
+                            )
+                        preview = preview.copy()
+                    except Exception:
+                        preview = None
+                    with self._captures_lock:
+                        self._status[cid] = {
+                            "name": cam.get("name", ""), "state": "online",
+                            "retry_in": 0.0, "retry_count": 0,
+                            "last_error": "",
+                            "last_attempt_at": entry.get("last_attempt_at", 0.0),
+                            "last_success_at": entry["last_success_at"],
+                        }
+                        if preview is not None:
+                            self._latest_frames[cid] = preview
                     if cid not in self._online:
                         self._online.add(cid)
                         self._emit({"camera_id": cid,
@@ -1230,4 +1494,5 @@ class ResidentialMonitor:
                 for entry in self._captures.values():
                     self._release_entry(entry)
                 self._captures.clear()
+                self._latest_frames.clear()
             self._online.clear()
