@@ -85,8 +85,7 @@ class JarvisMobileApp(App):
         self.desktop_link = None
         self.desktop_url = ""
         self.desktop_busy = False
-        self.reminder_scheduler = AndroidReminderScheduler()
-        self.reminder_scheduler.sync(self.engine.all_reminders())
+        self.reminder_scheduler = None
         self.voice = AndroidVoice(
             on_text=lambda value: Clock.schedule_once(lambda _dt: self._on_voice(value), 0),
             on_status=lambda value: Clock.schedule_once(lambda _dt: self._status(value), 0),
@@ -114,6 +113,11 @@ class JarvisMobileApp(App):
             size_hint_y=None, height=dp(25), font_size="11sp",
         )
         root.add_widget(self.status)
+        self.reminder_scheduler = AndroidReminderScheduler(
+            on_status=lambda value: Clock.schedule_once(
+                lambda _dt: self._status(value), 0
+            )
+        )
 
         core = ReactorCore(size_hint_y=None, height=dp(178))
         root.add_widget(core)
@@ -182,6 +186,10 @@ class JarvisMobileApp(App):
             markup=True, size_hint_y=None, height=dp(18), font_size="9sp",
         ))
         return root
+
+    def on_start(self):
+        # Ask for notification consent only after the Android activity has started.
+        self.reminder_scheduler.sync(self.engine.all_reminders())
 
     def _sync_bg(self, widget, _value):
         # Use a rectangle so the background covers the complete responsive layout.
