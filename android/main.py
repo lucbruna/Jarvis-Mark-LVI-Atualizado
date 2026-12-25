@@ -191,6 +191,17 @@ class JarvisMobileApp(App):
         # Ask for notification consent only after the Android activity has started.
         self.reminder_scheduler.sync(self.engine.all_reminders())
 
+    def on_pause(self):
+        # Voice capture and speech output are foreground-only; never keep the
+        # microphone open after the user leaves the Jarvis screen.
+        self.voice.pause()
+        return True
+
+    def on_resume(self):
+        # Recreate the recognizer lazily on the next explicit VOZ tap.
+        self.voice.resume()
+        self._status("NÚCLEO LOCAL RETOMADO")
+
     def _sync_bg(self, widget, _value):
         # Use a rectangle so the background covers the complete responsive layout.
         self._bg.pos = widget.pos
