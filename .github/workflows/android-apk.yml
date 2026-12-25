@@ -54,7 +54,11 @@ jobs:
               Path("android/src/android/manifest_application.xml"),
           ]
           for path in paths:
-              ET.fromstring("<application>" + path.read_text(encoding="utf-8") + "</application>")
+              ET.fromstring(
+                  '<application xmlns:android="http://schemas.android.com/apk/res/android">'
+                  + path.read_text(encoding="utf-8")
+                  + "</application>"
+              )
           print("Android manifest fragments: valid XML")
           PY
       - name: Build debug APK
