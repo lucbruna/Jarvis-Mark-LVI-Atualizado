@@ -227,6 +227,18 @@ def save_hud_style(style: str) -> None:
     _save_flag("hud_style", s if s in HUD_STYLES else "deck")
 
 
+def get_hud_compact() -> bool:
+    """Modo compacto do HUD (Mark LVI Atualizado, merged): menos espaço
+    ocupado, mesmos controles acessíveis. Stored only; the LVIII gui package
+    reads it via get_ui_look/get_ui_scale today - kept for fork plugins and
+    older settings panels."""
+    return bool(load_api_keys().get("hud_compact", False))
+
+
+def save_hud_compact(enabled: bool) -> None:
+    _save_flag("hud_compact", bool(enabled))
+
+
 def get_ui_scale() -> float:
     """How much larger than designed the whole interface is drawn, or 0 for
     'work it out from the screen'.
@@ -545,6 +557,80 @@ def get_pipeline() -> dict:
     return dict(val) if isinstance(val, dict) else {}
 
 
+def get_llm_fallbacks() -> list[str]:
+    """Ordered legacy backup provider IDs, retained for older settings panels.
+
+    Merged from Mark LVI Atualizado: LVIII's model ladder (core/gemini) is
+    the live failover for the Gemini engine; these profiles remain the
+    user-configured backup list for pipeline providers.
+    """
+    value = get_providers().get("llm_fallbacks")
+    if isinstance(value, str):
+        value = [item.strip() for item in value.split(",")]
+    if not isinstance(value, (list, tuple)):
+        return []
+    return list(dict.fromkeys(str(item).strip() for item in value
+                              if str(item).strip()))
+
+
+def get_llm_fallback_profiles() -> list[dict]:
+    """Return ordered, independent LLM backup profiles.
+
+    Legacy provider IDs become virtual profiles inheriting their saved config,
+    so an upgrade never disables a previously selected backup.
+    """
+    raw = get_providers().get("llm_fallback_profiles")
+    if isinstance(raw, (list, tuple)):
+        profiles, seen = [], set()
+        for index, item in enumerate(raw):
+            if not isinstance(item, dict):
+                continue
+            provider_id = str(item.get("provider_id") or item.get("id") or "").strip()
+            profile_id = str(item.get("profile_id") or item.get("id") or
+                             f"profile-{index + 1}").strip()
+            if not provider_id or not profile_id or profile_id in seen:
+                continue
+            config = item.get("config")
+            profiles.append({
+                "profile_id": profile_id,
+                "name": str(item.get("name") or provider_id).strip() or provider_id,
+                "provider_id": provider_id,
+                "config": dict(config) if isinstance(config, dict) else {},
+                "enabled": bool(item.get("enabled", True)),
+            })
+            seen.add(profile_id)
+        return [p for p in profiles if p["enabled"]]
+    return [{
+        "profile_id": f"legacy-{pid}", "name": pid, "provider_id": pid,
+        "config": {}, "enabled": True,
+    } for pid in get_llm_fallbacks()]
+
+
+def _normalize_llm_fallback_profiles(values) -> list[dict]:
+    """Validate profile records while preserving the user's priority order."""
+    if not isinstance(values, (list, tuple)):
+        return []
+    out, seen = [], set()
+    for index, item in enumerate(values):
+        if not isinstance(item, dict):
+            continue
+        provider_id = str(item.get("provider_id") or "").strip()
+        profile_id = str(item.get("profile_id") or item.get("id") or
+                         f"profile-{index + 1}").strip()
+        if not provider_id or not profile_id or profile_id in seen:
+            continue
+        config = item.get("config")
+        out.append({
+            "profile_id": profile_id,
+            "name": str(item.get("name") or provider_id).strip() or provider_id,
+            "provider_id": provider_id,
+            "config": dict(config) if isinstance(config, dict) else {},
+            "enabled": bool(item.get("enabled", True)),
+        })
+        seen.add(profile_id)
+    return [p for p in out if p["enabled"]]
+
+
 def get_sidecar_provider() -> str:
     """The provider id used for one-shot calls when Gemini cannot answer them,
     or '' for none.
@@ -640,7 +726,9 @@ def save_sidecar_first(enabled: bool) -> None:
 @_locked
 def save_providers(mode: str = None, pipeline: dict = None, creds: dict = None,
                    sidecar: str = None, sidecar_first: bool = None,
-                   coding: str = None) -> None:
+                   coding: str = None,
+                   llm_fallbacks: list = None,
+                   llm_fallback_profiles: list = None) -> None:
     """Write the whole providers block in ONE file write.
 
     The settings panel used to call five setters in a row — one per provider's
@@ -685,6 +773,20 @@ def save_providers(mode: str = None, pipeline: dict = None, creds: dict = None,
         block["sidecar_first"] = bool(sidecar_first)
     if coding is not None:
         block["coding"] = str(coding or "").strip()
+    # LLM backup order (merged from Mark LVI Atualizado): profiles are the
+    # independent records; llm_fallbacks is their backward-compatible
+    # projection, and a bare fallback list drops the not-yet-saved profiles.
+    if llm_fallback_profiles is not None:
+        profiles = _normalize_llm_fallback_profiles(llm_fallback_profiles)
+        block["llm_fallback_profiles"] = profiles
+        block["llm_fallbacks"] = list(dict.fromkeys(
+            p["provider_id"] for p in profiles))
+    elif llm_fallbacks is not None:
+        primary = str((block.get("pipeline") or {}).get("llm", "")).strip()
+        ordered = list(dict.fromkeys(str(pid).strip() for pid in llm_fallbacks
+                                     if str(pid).strip() and str(pid).strip() != primary))
+        block["llm_fallbacks"] = ordered
+        block.pop("llm_fallback_profiles", None)
 
     data["providers"] = block
     _write_config(data)

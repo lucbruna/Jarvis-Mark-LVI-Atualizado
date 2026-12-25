@@ -107,10 +107,12 @@ class PipelineEngine:
     """STT -> LLM -> TTS, wearing the Live session's interface."""
 
     def __init__(self, llm, stt=None, tts=None, *, config=None,
-                 log=None, history_chars: int = _DEFAULT_HISTORY_CHARS):
+                 log=None, history_chars: int = _DEFAULT_HISTORY_CHARS,
+                 tts_fallback=None):
         self._llm = llm
         self._stt = stt
         self._tts = tts
+        self._tts_fallback = tts_fallback
         self._log = log or (lambda m: None)
         self._history_chars = history_chars
 
@@ -598,46 +600,64 @@ class PipelineEngine:
             return
         from . import audio as _a
 
-        t0 = time.monotonic()
-        first = None
-        total = 0
-        # The language the user was heard speaking, handed to a voice that has
-        # one per language. A voice that does not take the argument never sees
-        # it — this is the only place that knows both halves.
-        kwargs = {}
-        language = getattr(self._stt, "detected_language", "")
-        if language and _accepts_language(self._tts):
-            kwargs["language"] = language
-        try:
-            async for pcm in self._tts.speak(text, **kwargs):
-                if pcm:
-                    if first is None:
-                        first = time.monotonic() - t0
-                    total += len(pcm)
-                    await self._emit(Msg.audio(pcm))
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:
-            # Speech failing is NOT the model failing, and saying so was wrong
-            # in a way that cost real time: with a broken voice the assistant
-            # reported "I could not reach the model", which sent the search to
-            # the language model — the one part that was working.
-            self._report("the voice", self._tts, e)
-            return
+        # Optional fallback voice (merged from Mark LVI Atualizado), used
+        # ONLY when the primary fails before emitting its first PCM chunk.
+        # Once audio has left this method a second voice would duplicate
+        # speech, so a later failure is reported and the turn ends there.
+        voices = [self._tts]
+        fallback = getattr(self, "_tts_fallback", None)
+        if fallback is not None and fallback is not self._tts:
+            voices.append(fallback)
 
-        # Accumulated rather than assigned: a turn that calls a tool speaks
-        # twice, and the report should show what the voice cost for the whole
-        # turn rather than for whichever half finished last.
-        t = self._timing
-        t["tts"] = t.get("tts", 0.0) + (time.monotonic() - t0)
-        if t.get("tts_first") is None:
-            t["tts_first"] = first
-        # Seconds of sound produced, from the byte count: 16-bit mono at the
-        # speaker's rate. Worth printing next to the time it took, because
-        # "1.5s to make 2.1s of speech" and "1.5s to make 0.2s" are opposite
-        # situations that a duration on its own cannot tell apart.
-        t["spoke_s"] = t.get("spoke_s", 0.0) + (
-            total / float(_a.SPEAKER_RATE * _a.SAMPLE_WIDTH))
+        language = getattr(self._stt, "detected_language", "")
+        for index, voice in enumerate(voices):
+            t0 = time.monotonic()
+            first = None
+            total = 0
+            # The language the user was heard speaking, handed to a voice that
+            # has one per language. A voice that does not take the argument
+            # never sees it — this is the only place that knows both halves.
+            kwargs = {}
+            if language and _accepts_language(voice):
+                kwargs["language"] = language
+            try:
+                async for pcm in voice.speak(text, **kwargs):
+                    if pcm:
+                        if first is None:
+                            first = time.monotonic() - t0
+                        total += len(pcm)
+                        await self._emit(Msg.audio(pcm))
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                # Speech failing is NOT the model failing, and saying so was
+                # wrong in a way that cost real time: with a broken voice the
+                # assistant reported "I could not reach the model", which sent
+                # the search to the language model — the one part that was
+                # working.
+                if first is None and index + 1 < len(voices):
+                    # Secret-safe: only the exception type, never its text.
+                    self._log(f"SYS: voice failed before audio "
+                              f"({type(e).__name__}); trying fallback")
+                    continue
+                self._report("the voice", voice, e)
+                return
+
+            # Accumulated rather than assigned: a turn that calls a tool
+            # speaks twice, and the report should show what the voice cost
+            # for the whole turn rather than for whichever half finished last.
+            t = self._timing
+            t["tts"] = t.get("tts", 0.0) + (time.monotonic() - t0)
+            if t.get("tts_first") is None:
+                t["tts_first"] = first
+            # Seconds of sound produced, from the byte count: 16-bit mono at
+            # the speaker's rate. Worth printing next to the time it took,
+            # because "1.5s to make 2.1s of speech" and "1.5s to make 0.2s"
+            # are opposite situations that a duration on its own cannot tell
+            # apart.
+            t["spoke_s"] = t.get("spoke_s", 0.0) + (
+                total / float(_a.SPEAKER_RATE * _a.SAMPLE_WIDTH))
+            return
 
     # ── where the seconds went ───────────────────────────────────────────────
     # A local pipeline is three services in series, and when a turn takes
@@ -718,9 +738,13 @@ class PipelineEngine:
         traceback — stayed empty.
         """
         import traceback
+        from .failover import redact_probe_text
 
         where = _target_of(provider)
-        detail = " ".join(str(exc).split())[:160] or exc.__class__.__name__
+        # Secret-safe (merged from Mark LVI Atualizado): exception text often
+        # carries api_key=... and the activity log is user-facing.
+        detail = redact_probe_text(
+            " ".join(str(exc).split())[:160] or exc.__class__.__name__)
         self._log(f"SYS: {what} failed{f' ({where})' if where else ''} - "
                   f"{type(exc).__name__}: {detail}")
         _console(f"[Pipeline] {what} failed"
@@ -1160,8 +1184,29 @@ def _make(cfg: dict) -> PipelineEngine:
     llm = part("llm")
     if llm is None:
         raise RuntimeError("the pipeline engine needs a language model")
-    return PipelineEngine(llm, part("stt"), part("tts"),
-                          config=cfg.get("live_config"), log=cfg.get("log"))
+
+    # Backup voice (merged from Mark LVI Atualizado): an explicitly configured
+    # tts_fallback id, else the system voice when the platform has one - it
+    # needs no download, so it is a safe built-in fallback.
+    tts = part("tts")
+    tts_fallback = None
+    fallback_id = str(cfg.get("tts_fallback") or "").strip()
+    if not fallback_id and tts is not None:
+        decl = registry.get_declaration("system_tts") or {}
+        if decl.get("_available") and str(cfg.get("tts") or "").strip() != "system_tts":
+            fallback_id = "system_tts"
+    if fallback_id:
+        try:
+            candidate = registry.build(fallback_id, get_provider_config(fallback_id))
+            if candidate is not tts:
+                tts_fallback = candidate
+        except Exception as e:
+            (cfg.get("log") or (lambda m: None))(
+                f"[TTS] fallback {fallback_id} unavailable ({type(e).__name__})")
+
+    return PipelineEngine(llm, part("stt"), tts,
+                          config=cfg.get("live_config"), log=cfg.get("log"),
+                          tts_fallback=tts_fallback)
 
 
 PROVIDER = {

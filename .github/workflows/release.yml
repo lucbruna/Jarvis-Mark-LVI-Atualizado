@@ -1,0 +1,134 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install nuitka bsdiff4
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Build executable with Nuitka
+        run: python scripts/build_nuitka.py
+      - name: Verify expected executable
+        shell: pwsh
+        run: |
+          $exe = "dist_nuitka\Mark-LVI.exe"
+          if (-not (Test-Path $exe)) {
+            throw "Expected Nuitka executable not found: $exe"
+          }
+          Get-Item $exe | Select-Object FullName, Length
+      - name: Build installer with Inno Setup
+        shell: pwsh
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\marklvi.iss
+          $setup = Get-ChildItem "installer\output\MarkLVI-Setup-*.exe" |
+            Select-Object -First 1
+          if (-not $setup) {
+            throw "Inno Setup did not produce installer\output\MarkLVI-Setup-*.exe"
+          }
+          Write-Host "Installer: $($setup.FullName)"
+      - name: Generate incremental update manifest and delta patches
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path 'update' | Out-Null
+          $newExe = 'dist_nuitka\Mark-LVI.exe'
+          $newSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $newExe).Hash.ToLowerInvariant()
+          $newSize = (Get-Item -LiteralPath $newExe).Length
+          $isTag = $env:GITHUB_REF_NAME -match '^v\d'
+          $version = if ($isTag -and $env:GITHUB_REF_NAME -match '^v?(\d+\.\d+\.\d+)') {
+            $Matches[1]
+          } else {
+            "dev-$($env:GITHUB_SHA.Substring(0,7))"
+          }
+          $tag = if ($isTag) { $env:GITHUB_REF_NAME } else { "dev-$($env:GITHUB_SHA.Substring(0,7))" }
+          $headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            'X-GitHub-Api-Version' = '2022-11-28'
+          }
+          $deltas = @()
+          $seen = @{}
+          try {
+            $api = "https://api.github.com/repos/lucbruna/Jarvis-Mark-LVI-Atualizado/releases?per_page=20"
+            $releases = Invoke-RestMethod -Uri $api -Headers $headers -TimeoutSec 20
+            foreach ($rel in @($releases)) {
+              if ($deltas.Count -ge 5) { break }
+              $oldAsset = @($rel.assets) | Where-Object { $_.name -eq 'Mark-LVI.exe' } | Select-Object -First 1
+              if (-not $oldAsset) { continue }
+              $oldPath = Join-Path $env:RUNNER_TEMP "old-$($rel.tag_name)-Mark-LVI.exe"
+              try {
+                $binHeaders = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
+                Invoke-WebRequest -Uri $oldAsset.url -Headers $binHeaders -OutFile $oldPath -TimeoutSec 120
+                $oldSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $oldPath).Hash.ToLowerInvariant()
+                if ($oldSha -eq $newSha -or $seen.ContainsKey($oldSha)) { continue }
+                $seen[$oldSha] = $true
+                $patchName = "patch-$($oldSha.Substring(0,12))-$($newSha.Substring(0,12)).bin"
+                $patchPath = Join-Path 'update' $patchName
+                python -c "import bsdiff4,sys; bsdiff4.file_diff(sys.argv[1], sys.argv[2], sys.argv[3])" $oldPath $newExe $patchPath
+                if ($LASTEXITCODE -ne 0) { continue }
+                $patchSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $patchPath).Hash.ToLowerInvariant()
+                $deltas += [ordered]@{
+                  from = $oldSha
+                  to = $newSha
+                  name = $patchName
+                  sha256 = $patchSha
+                  size = (Get-Item -LiteralPath $patchPath).Length
+                }
+                Write-Host "Delta gerado: $patchName"
+              } catch {
+                Write-Host "Ignorando release anterior $($rel.tag_name): $($_.Exception.Message)"
+              } finally {
+                if (Test-Path -LiteralPath $oldPath) { Remove-Item -LiteralPath $oldPath -Force }
+              }
+            }
+          } catch {
+            Write-Host "Sem historico de releases consultavel; publicando sem patches: $($_.Exception.Message)"
+          }
+          $manifest = [ordered]@{
+            version = $version
+            tag = $tag
+            exe_name = 'Mark-LVI.exe'
+            exe_sha256 = $newSha
+            exe_size = $newSize
+            deltas = @($deltas)
+          }
+          $json = $manifest | ConvertTo-Json -Depth 5
+          [System.IO.File]::WriteAllText(
+            (Join-Path 'update' 'update-manifest.json'),
+            $json,
+            (New-Object System.Text.UTF8Encoding($false)))
+          Get-Content 'update\update-manifest.json'
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mark-LVI
+          path: |
+            dist_nuitka\Mark-LVI.exe
+            installer\output\MarkLVI-Setup-*.exe
+            update\update-manifest.json
+            update\patch-*.bin
+      - name: Create Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist_nuitka\Mark-LVI.exe
+            installer\output\MarkLVI-Setup-*.exe
+            update\update-manifest.json
+            update\patch-*.bin

@@ -1659,11 +1659,27 @@ class JarvisLive:
 
         return out
 
+    @staticmethod
+    def _tool_log_safe(value) -> str:
+        """Remove senhas, tokens e URLs com credenciais antes de logar.
+
+        Merged from Mark LVI Atualizado (phase-1 audit): tool args/results
+        routinely carry passwords, RTSP URLs and API keys, and LVIII printed
+        them raw to the console/log. Secrets never reach the log now.
+        """
+        try:
+            from core.residential_vision import redact, sanitize
+            if isinstance(value, (dict, list, tuple)):
+                return str(sanitize(value))
+            return redact(str(value))
+        except Exception:
+            return "[redacted]"
+
     async def _execute_tool(self, fc) -> types.FunctionResponse:
         name = fc.name
         args = dict(fc.args or {})
 
-        print(f"[JARVIS] 🔧 {name}  {args}")
+        print(f"[JARVIS] 🔧 {name}  {self._tool_log_safe(args)}")
         _t_tool = time.monotonic()
         self.ui.set_state("THINKING")
 
@@ -1674,7 +1690,7 @@ class JarvisLive:
             value    = args.get("value", "")
             if key and value:
                 update_memory({category: {key: {"value": value}}})
-                print(f"[Memory] 💾 save_memory: {category}/{key} = {value}")
+                print(f"[Memory] 💾 save_memory: {category}/{key} = {self._tool_log_safe(value)}")
             if not self.ui.muted:
                 self.ui.set_state("LISTENING")
             return types.FunctionResponse(
@@ -1857,7 +1873,7 @@ class JarvisLive:
         # either this number or the model's own time before and after it — and
         # without it the two look identical from the outside.
         print(f"[JARVIS] 📤 {name} ({(time.monotonic() - _t_tool) * 1000:.0f} ms) "
-              f"→ {str(result)[:80]}")
+              f"→ {self._tool_log_safe(result)[:80]}")
 
         # A tool that declared itself NON_BLOCKING also says when its answer may
         # re-enter the conversation. Without this the model finishes whatever it

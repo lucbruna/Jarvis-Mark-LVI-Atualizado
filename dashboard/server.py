@@ -861,9 +861,42 @@ class DashboardServer:
                 return False
             return True
 
+        def _csrf_ok(req) -> bool:
+            """Reject cross-site requests that try to drive the dashboard.
+
+            Merged from Mark LVI Atualizado (phase-1 audit): checks
+            Origin/Referer against the request host when present, and refuses
+            browser-labelled cross-site fetches. Same-origin phone/desktop
+            traffic is unaffected; bearer tokens are not cookies, so a
+            third-party page cannot obtain one, but a confused-deputy POST
+            still has no business reaching these endpoints.
+            """
+            site = (req.headers.get("sec-fetch-site", "") or "").casefold()
+            if site == "cross-site":
+                return False
+            host = (getattr(req.url, "hostname", "") or "").casefold()
+            for header in ("origin", "referer"):
+                val = req.headers.get(header, "")
+                if not val:
+                    continue
+                try:
+                    from urllib.parse import urlparse
+                    origin_host = (urlparse(val).hostname or "").casefold()
+                except Exception:
+                    return False
+                if not host or origin_host != host:
+                    return False
+            return True
+
         def _auth(req: Request) -> bool:
             return _valid(req.headers.get("authorization", "")
                           .removeprefix("Bearer ").strip())
+
+        def _audit(event: str, req, **facts) -> None:
+            """Record who asked for what. Never log keys, tokens or text."""
+            safe = " ".join(f"{k}={v}" for k, v in facts.items()
+                            if k not in ("text", "pin", "key", "token", "enc", "command"))
+            print(f"[Dashboard] AUDIT event={event} client={_who(req)} {safe}".strip())
 
         def _who(req: Request) -> str:
             """The client address a throttle counts against."""
@@ -1014,6 +1047,8 @@ class DashboardServer:
 
         @app.post("/api/command")
         async def command(req: Request):
+            if not _csrf_ok(req):
+                return JSONResponse({"error": "Cross-origin request blocked"}, status_code=403)
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             body  = await req.json()
@@ -1026,13 +1061,38 @@ class DashboardServer:
             else:
                 text = (body.get("text") or "").strip()
             if text:
+                _audit("remote_command", req, source="http")
                 await self._command_queue.put(text)
                 if self._wake_callback:
                     self._wake_callback()
             return JSONResponse({"ok": True})
 
+        @app.post("/api/stop-all")
+        async def stop_all_ep(req: Request):
+            """Global Stop All from an authenticated dashboard session.
+
+            Merged from Mark LVI Atualizado: drains queued remote commands
+            and stops tasks/sensors through core.stop_all.
+            """
+            if not _csrf_ok(req):
+                return JSONResponse({"error": "Cross-origin request blocked"}, status_code=403)
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import stop_all
+            _audit("stop_all", req)
+            while not self._command_queue.empty():
+                try:
+                    self._command_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+            result = stop_all.request_stop("dashboard remote")
+            await self.broadcast({"type": "sys", "text": "Stop All executado; tarefas e sensores interrompidos."})
+            return JSONResponse(result)
+
         @app.post("/api/wake")
         async def wake_ep(req: Request):
+            if not _csrf_ok(req):
+                return JSONResponse({"error": "Cross-origin request blocked"}, status_code=403)
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             if self._wake_callback:

@@ -10,6 +10,10 @@
 # Keep every comment on its own line — this bit us once already.
 # your Gemini API key, plus per-plugin credentials
 config/api_keys.json
+# local encryption key material from the installed Mark LVI
+config/.jarvis.key
+# legacy i18n files preserved from the installed Mark LVI (upstream uses locales/)
+config/i18n/
 # the dashboard's TLS private key and certificate
 config/certs/
 # a LINKED WhatsApp session — committing it hands somebody your WhatsApp
@@ -35,6 +39,7 @@ memory/tasks/
 memory/long_term.json
 memory/routines.json
 memory/cache.json
+memory/agent_history.json
 memory/*.db
 
 # ── Python build noise ────────────────────────────────────────────────────────

@@ -29,6 +29,19 @@ from pathlib import Path
 
 from core import outcome
 
+# The report text carries emoji (e.g. the nest glyph that opens a diagnosis).
+# On a pt-BR Windows console sys.stdout is cp1252, so print() of that text
+# raised UnicodeEncodeError and a healthy diagnosis reported itself as
+# failed - the same guard setup.py/main.py apply, here at the plugin that
+# actually prints. errors="replace" keeps any other stray glyph safe too.
+for _stream in ("stdout", "stderr"):
+    try:
+        _s = getattr(sys, _stream, None)
+        if _s is not None and hasattr(_s, "reconfigure"):
+            _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 _TOOL = "jarvis_doctor"
 OK, WARN, FAIL = "ok", "warn", "fail"
 

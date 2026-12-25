@@ -1,7 +1,7 @@
 import json
 import re
 from datetime import datetime
-from threading import Lock
+from threading import RLock
 from pathlib import Path
 import sys
 
@@ -14,7 +14,10 @@ def get_base_dir() -> Path:
 
 BASE_DIR         = get_base_dir()
 MEMORY_PATH      = BASE_DIR / "memory" / "long_term.json"
-_lock            = Lock()
+# RLock, not Lock (bug fix from the LVI test suite): public helpers nest -
+# import_memory/remember hold _lock while load_memory/save_memory take it
+# again on the same thread, which deadlocked forever with a plain Lock.
+_lock            = RLock()
 MAX_VALUE_LENGTH = 380
 
 # ── Why there are two very different numbers here ────────────────────────────
@@ -326,10 +329,58 @@ def format_memory_for_prompt(memory: dict | None) -> str:
 
 # ── Recall ────────────────────────────────────────────────────────────────────
 
+# ── Semantic boost (merged from Mark LVI Atualizado) ─────────────────────────
+# LVIII runs purely lexical scoring ("no embeddings, no model call"). The LVI
+# fork adds an OPTIONAL semantic boost: only when sentence-transformers is
+# installed (it is not in requirements.txt) does _score also encode the query
+# and the entry and add cosine similarity. Without the package every call
+# below is a find_spec check and behaviour is exactly LVIII's.
+
+def _semantic_available() -> bool:
+    try:
+        from importlib.util import find_spec
+        return find_spec("sentence_transformers") is not None
+    except Exception:
+        return False
+
+
+_SEM_MODEL = None
+_SEM_LOCK = __import__("threading").Lock()
+
+
+def _get_sem_model():
+    global _SEM_MODEL
+    if _SEM_MODEL is not None:
+        return _SEM_MODEL
+    with _SEM_LOCK:
+        if _SEM_MODEL is not None:
+            return _SEM_MODEL
+        try:
+            from sentence_transformers import SentenceTransformer
+            _SEM_MODEL = SentenceTransformer("all-MiniLM-L6-v2")
+        except Exception:
+            _SEM_MODEL = False
+        return _SEM_MODEL
+
+
+def _cosine(a, b) -> float:
+    try:
+        import math
+        dot = sum(x * y for x, y in zip(a, b))
+        na = math.sqrt(sum(x * x for x in a))
+        nb = math.sqrt(sum(x * x for x in b))
+        if na == 0 or nb == 0:
+            return 0.0
+        return dot / (na * nb)
+    except Exception:
+        return 0.0
+
+
 def _score(query_words: list[str], cat: str, key: str, value: str) -> int:
-    """Cheap lexical relevance. No embeddings, no network, no model call - this
-    runs in well under a millisecond, which is the entire point: recall must
-    cost one model round trip, never two."""
+    """Cheap lexical relevance, optionally boosted by semantic similarity when
+    sentence-transformers is installed (Mark LVI fork addition, merged). The
+    lexical path alone runs in well under a millisecond; the semantic path
+    costs a model encode but only when the package is present."""
     hay_key = _pretty(key).lower()
     hay_val = value.lower()
     score   = 0
@@ -344,6 +395,18 @@ def _score(query_words: list[str], cat: str, key: str, value: str) -> int:
             score += 3
         if w in cat:
             score += 1
+
+    if _semantic_available():
+        model = _get_sem_model()
+        if model:
+            try:
+                q = " ".join(query_words) if query_words else (key + " " + value)
+                qv = model.encode(q, convert_to_numpy=True).tolist()
+                dv = model.encode(f"{_pretty(key)} {value}", convert_to_numpy=True).tolist()
+                sim = _cosine(qv, dv)
+                score += int(sim * 20)
+            except Exception:
+                pass
     return score
 
 
@@ -426,6 +489,113 @@ forget_memory = forget
 # ── Session memory ─────────────────────────────────────────────────────────────
 
 _SESSION_MAX = 3   # safety cap — in practice 0-1 entries after pop
+
+
+# ── Export / import (merged from Mark LVI Atualizado) ────────────────────────
+# LVIII had no way to move long-term memory between installs. The fork's
+# validated export/import is additive: unknown categories are dropped,
+# malformed files raise ValueError, and re-importing the same file is a no-op.
+
+_CATEGORIES = frozenset(_empty_memory())
+
+
+def _validate_memory_file(data) -> dict:
+    """Aceita somente o formato de memória conhecido; rejeita JSON arbitrário."""
+    if not isinstance(data, dict):
+        raise ValueError("Arquivo de memória inválido: objeto JSON esperado.")
+    if not any(k in _CATEGORIES for k in data):
+        raise ValueError("Arquivo de memória inválido: nenhuma categoria reconhecida.")
+    clean: dict = {}
+    for cat, items in data.items():
+        if cat not in _CATEGORIES:
+            continue
+        if not isinstance(items, dict):
+            raise ValueError(f"Categoria inválida: {cat}")
+        clean[cat] = {}
+        for key, entry in items.items():
+            if not isinstance(key, str) or not key.strip():
+                continue
+            if isinstance(entry, dict):
+                val = entry.get("value")
+                if val is None:
+                    continue
+                clean[cat][key] = {
+                    "value": _truncate_value(str(val)),
+                    "updated": str(entry.get("updated", "") or "")[:32],
+                }
+            elif isinstance(entry, str):
+                clean[cat][key] = {
+                    "value": _truncate_value(entry),
+                    "updated": "",
+                }
+            else:
+                raise ValueError(f"Entrada inválida em {cat}/{key}")
+    return clean
+
+
+def export_memory(path=None) -> Path:
+    """Exporta a memória de longo prazo para um JSON legível (sem segredos de API)."""
+    target = Path(path) if path is not None else (
+        MEMORY_PATH.parent / f"memory_export_{datetime.now():%Y%m%d_%H%M%S}.json")
+    data = load_memory()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    try:
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False),
+                       encoding="utf-8")
+        import os
+        os.replace(tmp, target)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+    return target
+
+
+def import_memory(path, *, merge: bool = True) -> int:
+    """Importa entradas de um JSON exportado; devolve a quantidade importada.
+
+    Com ``merge=True`` (padrão) mescla sem apagar memórias já existentes.
+    Com ``merge=False`` substitui as categorias presentes no arquivo.
+    """
+    source = Path(path)
+    if not source.exists():
+        raise FileNotFoundError(f"Arquivo não encontrado: {source.name}")
+    try:
+        data = json.loads(source.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise ValueError("Arquivo de memória inválido: JSON corrompido.") from exc
+    clean = _validate_memory_file(data)
+
+    with _lock:
+        current = load_memory()
+        count = 0
+        for cat, items in clean.items():
+            if not merge:
+                current[cat] = {}
+            for key, entry in items.items():
+                existing = current[cat].get(key, {})
+                if not isinstance(existing, dict) or existing.get("value") != entry["value"]:
+                    count += 1
+                current[cat][key] = entry
+        if count or not merge:
+            current = _trim_to_limit(current)
+            MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+            tmp = MEMORY_PATH.with_name(MEMORY_PATH.name + ".tmp")
+            try:
+                tmp.write_text(json.dumps(current, indent=2, ensure_ascii=False),
+                               encoding="utf-8")
+                import os
+                os.replace(tmp, MEMORY_PATH)
+            finally:
+                if tmp.exists():
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        pass
+    return count
 
 
 def save_session_summary(summary: str, language: str = "") -> None:

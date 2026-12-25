@@ -161,7 +161,8 @@ installed-apps list, the user's region and language, MET Norway weather and more
 ### 🔒 Face Lock, the lock screen and your PIN
 
 A plugin can now hold the computer's input — **Face Lock** does, until it has seen
-you.
+you. Face Lock is an app lock screen only: it does not unlock your Windows
+session (there is no auto-unlock here) — for sign-in unlock use Windows Hello.
 
 * A lock screen covers the window and switches off what is under it while a lock
   is held. While locked, the microphone is not listened to (not even for the wake
