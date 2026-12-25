@@ -267,3 +267,9 @@ def test_dashboard_serves_command_center_without_cache():
     assert "ws.onclose = () => setConnectionState(false" in response.text
     assert "AES-GCM ATIVO" in response.text
     assert "INDISPONÍVEL" in response.text
+    # Assistant awake/sleeping status must never overwrite WebSocket transport state.
+    assert "Do not derive transport connectivity from the assistant's active/sleeping pill." in response.text
+    assert "if (ws && pill)" not in response.text
+    assert "if (linkLabel && pill)" not in response.text
+    assert "ws.onopen = () =>" in response.text
+    assert "ws.onclose = () => setConnectionState(false" in response.text
