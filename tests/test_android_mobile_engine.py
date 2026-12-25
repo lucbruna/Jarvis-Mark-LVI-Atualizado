@@ -5,6 +5,22 @@ ANDROID_ROOT = Path(__file__).resolve().parents[1] / "android"
 sys.path.insert(0, str(ANDROID_ROOT))
 
 from jarvis_mobile.engine import MobileEngine
+from jarvis_mobile.voice import AndroidVoice
+
+
+def test_android_voice_maps_recognition_errors_to_actionable_messages():
+    assert AndroidVoice._speech_error(6) == "NENHUMA FALA DETECTADA"
+    assert AndroidVoice._speech_error(7) == "NÃO ENTENDI. TENTE NOVAMENTE."
+    assert AndroidVoice._speech_error(9) == "PERMISSÃO DE MICROFONE NEGADA"
+    assert " (42)" in AndroidVoice._speech_error(42)
+
+
+def test_android_voice_close_is_safe_without_android_runtime():
+    voice = AndroidVoice(lambda _text: None, lambda _status: None)
+    voice.close()
+    assert voice._closed is True
+    assert voice._listening is False
+    assert voice._pending_speech is None
 
 
 def test_mobile_engine_saves_lists_and_completes_tasks(tmp_path):
@@ -74,6 +90,7 @@ def test_mobile_rejects_past_or_invalid_reminder_dates(tmp_path):
     assert "precisa estar no futuro" in past.message
     assert "Data inválida" in invalid.message
     assert "não tem lembretes ativos" in engine.handle("listar lembretes").message
+
 
 def test_mobile_reminder_accepts_create_and_delete_aliases(tmp_path):
     engine = MobileEngine(tmp_path)
