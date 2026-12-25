@@ -49,17 +49,33 @@ jobs:
             build-essential ccache
           python -m pip install --upgrade pip
           python -m pip install "buildozer==1.6.0" "Cython==0.29.34" legacy-cgi setuptools
-      - name: Configure preinstalled Android SDK
+      - name: Discover preinstalled Android SDK
+        shell: bash
         run: |
-          echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
-          echo "/usr/local/lib/android/sdk/platform-tools" >> "$GITHUB_PATH"
-          echo "/usr/local/lib/android/sdk/cmdline-tools/16.0/bin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          SDKMANAGER="$(find /usr/local/lib/android/sdk /opt/android-sdk /usr/lib/android-sdk \
+            -type f -name sdkmanager -print -quit 2>/dev/null || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager não encontrado nas localizações conhecidas do runner."
+            find /usr/local/lib/android /opt/android-sdk /usr/lib/android-sdk \
+              -maxdepth 5 -type d -name 'cmdline-tools' -print 2>/dev/null || true
+            exit 1
+          fi
+          SDK_ROOT="$(dirname "$(dirname "$(dirname "$SDKMANAGER")")")"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "Android SDK: $SDK_ROOT"
+          echo "SDK manager: $SDKMANAGER"
+          "$SDKMANAGER" --version
       - name: Accept licenses and install stable Android SDK packages
-        env:
-          ANDROID_HOME: /usr/local/lib/android/sdk
+        shell: bash
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager" --licenses
-          "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager" --install \
+          set -euo pipefail
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)"
+          yes | "$SDKMANAGER" --licenses || [ "$?" -eq 141 ]
+          "$SDKMANAGER" --install \
             "platform-tools" "platforms;android-36" "build-tools;36.0.0"
       - name: Validate Android manifest fragments
         run: |
