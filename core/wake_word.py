@@ -32,6 +32,23 @@ DEFAULT_THRESHOLD = 0.5
 SAMPLE_RATE = 16000
 
 
+
+def _optional_packages_dir() -> Path:
+    """Persistent target for opt-in wheels installed outside a one-file EXE."""
+    import os
+    if sys.platform == "win32":
+        root = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        return root / "MarkLVI" / "optional-python"
+    return Path.home() / ".local" / "share" / "marklvi" / "optional-python"
+
+
+def _activate_optional_packages() -> Path:
+    target = _optional_packages_dir()
+    value = str(target)
+    if target.is_dir() and value not in sys.path:
+        sys.path.insert(0, value)
+    return target
+
 def is_installed() -> bool:
     """True if the openwakeword package is importable (no model check)."""
     try:
@@ -96,7 +113,14 @@ def install_and_download(logger: Callable[[str], None] = print,
                         "No external Python interpreter was found. Install Python 3.11 "
                         "and enable the Python Launcher, then retry Wake Word setup."
                     )
-                command = candidates[0] + ["install", "openwakeword"]
+                # Install into a persistent directory visible to this
+                # Nuitka app on the next launch. External Python site-packages
+                # are not automatically importable by the packaged executable.
+                target = _optional_packages_dir()
+                target.mkdir(parents=True, exist_ok=True)
+                command = candidates[0] + [
+                    "install", "--upgrade", "--target", str(target), "openwakeword"
+                ]
             else:
                 command = [sys.executable, "-m", "pip", "install", "openwakeword"]
             r = subprocess.run(
