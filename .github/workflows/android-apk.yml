@@ -42,7 +42,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y             git zip unzip autoconf libtool pkg-config             zlib1g-dev libncurses5-dev libncursesw5-dev             libtinfo6 cmake libffi-dev libssl-dev             build-essential ccache
+          sudo apt-get install -y             git zip unzip autoconf automake autopoint libtool libltdl-dev pkg-config             zlib1g-dev libncurses5-dev libncursesw5-dev             libtinfo6 cmake libffi-dev libssl-dev             build-essential ccache
           python -m pip install --upgrade pip
           python -m pip install "Cython==0.29.36" "buildozer==1.5.0"
       - name: Validate Android manifest fragments
