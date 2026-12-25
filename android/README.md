@@ -54,6 +54,8 @@ Essas ações usam APIs Android via PyJNIus. O módulo não executa comandos she
 
 ## Execução em segundo plano e limites de energia
 
+Em Android 13 (API 33) ou superior, o app solicita a permissão de notificações depois que a tela principal inicia. Os alarmes só são programados após a autorização; se ela for negada, os lembretes continuam salvos no SQLite, mas não geram notificações até a permissão ser concedida nas configurações do Android.
+
 Os lembretes usam alarmes do Android e notificações do sistema, não um processo permanente com microfone aberto. Isso permite que o sistema entregue lembretes com o app fora da tela, sem manter o Jarvis acordado continuamente. O Android e o fabricante ainda podem atrasar alarmes durante economia de bateria; notificações também dependem da permissão do usuário. Após reiniciar, o receiver tenta restaurar os alarmes que estavam salvos no armazenamento privado do app. A entrega após reboot, após encerramento forçado e em modos de economia precisa ser testada em aparelhos reais.
 
 Não habilitamos escuta contínua nem serviço de primeiro plano nesta etapa: isso exigiria consentimento explícito, notificação persistente, permissões adicionais e gestão cuidadosa de bateria e privacidade.
