@@ -130,9 +130,9 @@ jobs:
           p4a_dir = Path(sys.argv[3]).resolve()
 
           source = recipe.read_text(encoding="utf-8")
-          needle = '        "-Dextra=opengl_es,lottie_exp,openmp",\\n'
-          static_option = needle + '        "-Dstatic=true",\\n'
-          source = source.replace('        "-Db_lundef=false",\\n', "")
+          needle = '        "-Dextra=opengl_es,lottie_exp,openmp",\n'
+          static_option = needle + '        "-Dstatic=true",\n'
+          source = source.replace('        "-Db_lundef=false",\n', "")
           if static_option not in source:
               if needle not in source:
                   raise SystemExit("ThorVG recipe config marker not found")
@@ -144,12 +144,12 @@ jobs:
           config = spec.read_text(encoding="utf-8")
           setting = f"p4a.source_dir = {p4a_dir}"
           if "p4a.source_dir =" in config:
-              config = "\\n".join(
+              config = "\n".join(
                   setting if line.startswith("p4a.source_dir =") else line
                   for line in config.splitlines()
-              ) + "\\n"
+              ) + "\n"
           else:
-              config = config.replace("[app]\\n", f"[app]\\n{setting}\\n", 1)
+              config = config.replace("[app]\n", f"[app]\n{setting}\n", 1)
           spec.write_text(config, encoding="utf-8")
           print("Pinned python-for-android source prepared with ThorVG's bundled PNG loader")
           PY
