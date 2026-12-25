@@ -55,7 +55,7 @@
         <section class="hero"><div class="hero-content"><div><div class="hero-kicker">SISTEMA DE ASSISTÊNCIA PESSOAL</div><div class="hero-title">À sua disposição.</div><div class="hero-copy">Envie comandos, fale com o JARVIS e acompanhe a conexão nesta interface segura. Os recursos disponíveis dependem dos módulos ativos no computador principal.</div></div><div class="hero-mark" aria-hidden="true">J</div></div></section>
         <div class="content-grid">
           <section class="chat-panel">
-            <div class="panel-head"><div class="panel-symbol">⌁</div><div><div class="panel-title">Canal de comunicação</div><div class="panel-sub">Conversa em tempo real com o núcleo JARVIS</div></div><div class="spacer"></div><div class="secure-label">● LINK ATIVO</div></div>
+            <div class="panel-head"><div class="panel-symbol">⌁</div><div><div class="panel-title">Canal de comunicação</div><div class="panel-sub">Conversa em tempo real com o núcleo JARVIS</div></div><div class="spacer"></div><div class="secure-label" id="link-state-label">● VERIFICANDO LINK</div></div>
             <div class="feed-wrap"><main id="feed" aria-live="polite"></main></div>
             <footer>
               <input id="inp" placeholder="Digite um comando para o JARVIS..." autocomplete="off" aria-label="Comando para o JARVIS">
@@ -544,6 +544,8 @@
       const crypto = document.getElementById('crypto-state');
       const enc = document.getElementById('enc');
       if (ws && pill) ws.textContent = pill.classList.contains('on') ? 'CONECTADO' : 'DESCONECTADO';
+      const linkLabel = document.getElementById('link-state-label');
+      if (linkLabel && pill) linkLabel.textContent = pill.classList.contains('on') ? '● LINK CONECTADO' : '● LINK DESCONECTADO';
       if (crypto && enc) crypto.textContent = enc.classList.contains('on') ? 'AES-GCM' : (enc.classList.contains('off') ? 'INDISPONÍVEL' : 'VERIFICANDO');
     });
     const pillNode=document.getElementById('pill'), encNode=document.getElementById('enc');
