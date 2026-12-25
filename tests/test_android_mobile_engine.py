@@ -262,3 +262,28 @@ def test_online_assistant_close_erases_session_key_and_blocks_new_requests():
     assert assistant.api_key == ""
     with pytest.raises(OnlineAssistantError, match="sessão.*encerrada"):
         assistant.ask("teste")
+
+
+def test_reminder_alarm_plan_schedules_future_and_cancels_dismissed_expired_or_invalid():
+    from datetime import datetime, timedelta, timezone
+    from jarvis_mobile.notifications import build_reminder_alarm_plan
+
+    now = datetime(2030, 1, 1, 12, 0, tzinfo=timezone.utc)
+    future = (now + timedelta(minutes=15)).isoformat()
+    expired = (now - timedelta(minutes=1)).isoformat()
+    schedules, cancellations = build_reminder_alarm_plan([
+        {"id": 1, "message": "consulta", "due_at": future, "dismissed": 0},
+        {"id": 2, "message": "cancelado", "due_at": future, "dismissed": 1},
+        {"id": 3, "message": "antigo", "due_at": expired, "dismissed": 0},
+        {"id": 4, "message": "inválido", "due_at": "data inválida", "dismissed": 0},
+    ], now=now)
+
+    assert schedules == [(1, int((now + timedelta(minutes=15)).timestamp() * 1000), "consulta")]
+    assert cancellations == [2, 3, 4]
+
+
+def test_reminder_alarm_plan_handles_empty_list():
+    from datetime import datetime, timezone
+    from jarvis_mobile.notifications import build_reminder_alarm_plan
+
+    assert build_reminder_alarm_plan([], now=datetime(2030, 1, 1, tzinfo=timezone.utc)) == ([], [])
