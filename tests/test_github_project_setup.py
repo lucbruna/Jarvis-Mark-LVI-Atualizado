@@ -29,7 +29,9 @@ class _StubPlayer:
 class GithubProjectSetupTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls._td = tempfile.TemporaryDirectory()
+        # Under $HOME on purpose: github_project_setup rightly refuses target
+        # folders outside the user's home, and CI temp dirs (/tmp) are.
+        cls._td = tempfile.TemporaryDirectory(dir=str(Path.home()))
         cls.src = Path(cls._td.name) / "demo-src"
         cls.src.mkdir()
         (cls.src / "app.py").write_text('print("hello from demo")\n', encoding="utf-8")

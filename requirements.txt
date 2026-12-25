@@ -58,6 +58,7 @@ python-pptx                  # file_processor — presentation reading
 fastapi>=0.110,<1
 uvicorn[standard]>=0.27,<1
 cryptography>=42,<50
+bsdiff4>=1.2,<2                 # incremental exe updates (core/updater.py deltas; was core in Mark LVI)
 python-multipart>=0.0.9,<1
 qrcode[pil]>=7,<9
 

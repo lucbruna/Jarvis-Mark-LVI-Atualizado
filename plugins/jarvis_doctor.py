@@ -150,8 +150,16 @@ def _check_gemini() -> tuple[str, str, str]:
 
 
 def _check_audio() -> tuple[str, str, str]:
-    import sounddevice as sd
-    devs = sd.query_devices()
+    try:
+        import sounddevice as sd
+        devs = sd.query_devices()
+    except Exception:
+        # No PortAudio shared library (headless CI/server) is an environment
+        # limit, not a broken install: warn in plain words instead of failing
+        # with a mangled "audio: erro interno" label from _safe().
+        return WARN, "Áudio", ("indisponível neste ambiente (PortAudio/sounddevice "
+                               "não carregou) — rode no desktop para testar "
+                               "microfone e saída")
     ins = [d for d in devs if (d.get("max_input_channels") or 0) > 0]
     outs = [d for d in devs if (d.get("max_output_channels") or 0) > 0]
     try:

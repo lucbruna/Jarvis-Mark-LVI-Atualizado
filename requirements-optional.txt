@@ -7,5 +7,3 @@ piper-tts
 openwakeword
 # Dev / test runner for the merged LVI test suite (tests/test_*.py pytest-style files)
 pytest
-# Incremental exe updates (core/updater.py bsdiff deltas)
-bsdiff4
