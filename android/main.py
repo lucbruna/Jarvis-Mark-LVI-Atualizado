@@ -307,6 +307,9 @@ class JarvisMobileApp(App):
 
     def on_stop(self):
         self.voice.close()
+        # Drop the in-memory API credential and conversation when the app exits.
+        self.online_assistant = None
+        self.online_history.clear()
 
 
 if __name__ == "__main__":
