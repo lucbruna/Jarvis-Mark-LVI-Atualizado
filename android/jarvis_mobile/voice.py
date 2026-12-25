@@ -1,20 +1,31 @@
 from __future__ import annotations
 
-from typing import Callable
+from typing import Callable, Optional
 
 
 class AndroidVoice:
-    """Android-native speech adapter; gracefully degrades outside Android."""
+    """Android-native speech adapter with lifecycle and async-TTS safeguards."""
 
     def __init__(self, on_text: Callable[[str], None], on_status: Callable[[str], None]):
         self.on_text = on_text
         self.on_status = on_status
         self._recognizer = None
         self._listener = None
+        self._listening = False
         self._tts = None
         self._tts_listener = None
+        self._tts_ready = False
+        self._pending_speech: Optional[str] = None
+        self._closed = False
 
     def listen(self):
+        if self._closed:
+            self.on_status("VOZ INDISPONÍVEL: APLICAÇÃO ENCERRADA")
+            return
+        if self._listening:
+            self.on_status("JÁ ESTOU OUVINDO…")
+            return
+
         try:
             from android.permissions import Permission, check_permission, request_permissions
             from jnius import PythonJavaClass, java_method, autoclass
@@ -31,6 +42,10 @@ class AndroidVoice:
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
             activity = PythonActivity.mActivity
 
+            if not SpeechRecognizer.isRecognitionAvailable(activity):
+                self.on_status("RECONHECIMENTO DE VOZ NÃO DISPONÍVEL NESTE APARELHO")
+                return
+
             owner = self
 
             class Listener(PythonJavaClass):
@@ -43,7 +58,7 @@ class AndroidVoice:
 
                 @java_method("()V")
                 def onBeginningOfSpeech(self):
-                    pass
+                    Clock.schedule_once(lambda _dt: owner.on_status("CAPTANDO SUA VOZ…"), 0)
 
                 @java_method("(F)V")
                 def onRmsChanged(self, _rms):
@@ -59,15 +74,22 @@ class AndroidVoice:
 
                 @java_method("(I)V")
                 def onError(self, error):
-                    Clock.schedule_once(lambda _dt: owner.on_status(f"VOZ NÃO RECONHECIDA ({error})"), 0)
+                    owner._listening = False
+                    Clock.schedule_once(
+                        lambda _dt: owner.on_status(owner._speech_error(error)), 0
+                    )
 
                 @java_method("(Landroid/os/Bundle;)V")
                 def onResults(self, results):
+                    owner._listening = False
                     choices = results.getStringArrayList(RecognizerIntent.EXTRA_RESULTS)
                     if choices and choices.size() > 0:
-                        spoken = str(choices.get(0))
-                        Clock.schedule_once(lambda _dt: owner.on_text(spoken), 0)
-                    Clock.schedule_once(lambda _dt: owner.on_status("NÚCLEO LOCAL PRONTO"), 0)
+                        spoken = str(choices.get(0)).strip()
+                        if spoken:
+                            Clock.schedule_once(lambda _dt: owner.on_text(spoken), 0)
+                            Clock.schedule_once(lambda _dt: owner.on_status("COMANDO RECEBIDO"), 0)
+                    else:
+                        Clock.schedule_once(lambda _dt: owner.on_status("NÃO ENTENDI. TENTE NOVAMENTE."), 0)
 
                 @java_method("(Landroid/os/Bundle;)V")
                 def onPartialResults(self, _results):
@@ -83,17 +105,41 @@ class AndroidVoice:
                 self._recognizer.setRecognitionListener(self._listener)
 
             intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            intent.putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+            )
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "pt-BR")
             intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            self._recognizer.startListening(intent)
+            self._listening = True
             self.on_status("INICIANDO MICROFONE…")
+            self._recognizer.startListening(intent)
         except Exception as exc:
-            self.on_status("RECONHECIMENTO DE VOZ INDISPONÍVEL")
+            self._listening = False
+            self.on_status("NÃO FOI POSSÍVEL INICIAR O MICROFONE")
             print(f"[Jarvis Mobile] speech recognition error: {exc}")
 
+    @staticmethod
+    def _speech_error(error: int) -> str:
+        messages = {
+            1: "TEMPO ESGOTADO AO CONECTAR AO SERVIÇO DE VOZ",
+            2: "FALHA NA REDE DE RECONHECIMENTO",
+            3: "FALHA NO ÁUDIO DO MICROFONE",
+            4: "SERVIÇO DE VOZ NÃO DISPONÍVEL",
+            5: "CAPTURA DE ÁUDIO CANCELADA",
+            6: "NENHUMA FALA DETECTADA",
+            7: "NÃO ENTENDI. TENTE NOVAMENTE.",
+            8: "RECONHECEDOR OCUPADO. TENTE NOVAMENTE.",
+            9: "PERMISSÃO DE MICROFONE NEGADA",
+        }
+        return messages.get(int(error), f"ERRO NO RECONHECIMENTO DE VOZ ({error})")
+
     def speak(self, text: str):
+        phrase = str(text or "").strip()
+        if not phrase or self._closed:
+            return
+
         try:
             from jnius import PythonJavaClass, java_method, autoclass
             from kivy.clock import Clock
@@ -103,30 +149,80 @@ class AndroidVoice:
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
             owner = self
 
-            class InitListener(PythonJavaClass):
-                __javainterfaces__ = ["android/speech/tts/TextToSpeech$OnInitListener"]
-                __javacontext__ = "app"
+            if self._tts is not None and self._tts_ready:
+                self._tts.speak(
+                    phrase, TextToSpeech.QUEUE_FLUSH, None, "jarvis-mobile"
+                )
+                return
 
-                @java_method("(I)V")
-                def onInit(self, status):
-                    if status == TextToSpeech.SUCCESS:
-                        owner._tts.setLanguage(Locale.forLanguageTag("pt-BR"))
-                        Clock.schedule_once(lambda _dt: owner._tts.speak(text, TextToSpeech.QUEUE_FLUSH, None, "jarvis-mobile"), 0)
-
+            # Keep only the latest response while Android initializes its TTS engine.
+            self._pending_speech = phrase
             if self._tts is None:
+                class InitListener(PythonJavaClass):
+                    __javainterfaces__ = ["android/speech/tts/TextToSpeech$OnInitListener"]
+                    __javacontext__ = "app"
+
+                    @java_method("(I)V")
+                    def onInit(self, status):
+                        if status == TextToSpeech.SUCCESS and not owner._closed:
+                            def finish_init(_dt):
+                                try:
+                                    language_result = owner._tts.setLanguage(
+                                        Locale.forLanguageTag("pt-BR")
+                                    )
+                                    if language_result < 0:
+                                        owner.on_status("VOZ SINTÉTICA PT-BR INDISPONÍVEL")
+                                        return
+                                    owner._tts_ready = True
+                                    pending = owner._pending_speech
+                                    owner._pending_speech = None
+                                    if pending:
+                                        owner._tts.speak(
+                                            pending,
+                                            TextToSpeech.QUEUE_FLUSH,
+                                            None,
+                                            "jarvis-mobile",
+                                        )
+                                except Exception as exc:
+                                    owner.on_status("FALHA AO PREPARAR A VOZ")
+                                    print(f"[Jarvis Mobile] TTS init error: {exc}")
+
+                            Clock.schedule_once(finish_init, 0)
+                        else:
+                            owner._pending_speech = None
+                            Clock.schedule_once(
+                                lambda _dt: owner.on_status("SÍNTESE DE VOZ INDISPONÍVEL"),
+                                0,
+                            )
+
                 self._tts_listener = InitListener()
-                self._tts = TextToSpeech(PythonActivity.mActivity, self._tts_listener)
-            else:
-                self._tts.speak(text, TextToSpeech.QUEUE_FLUSH, None, "jarvis-mobile")
+                self._tts = TextToSpeech(
+                    PythonActivity.mActivity, self._tts_listener
+                )
         except Exception as exc:
+            self.on_status("SÍNTESE DE VOZ INDISPONÍVEL")
             print(f"[Jarvis Mobile] text-to-speech unavailable: {exc}")
 
     def close(self):
+        self._closed = True
+        self._listening = False
+        self._pending_speech = None
         try:
             if self._recognizer is not None:
+                self._recognizer.cancel()
                 self._recognizer.destroy()
+        except Exception as exc:
+            print(f"[Jarvis Mobile] speech recognizer cleanup: {exc}")
+        finally:
+            self._recognizer = None
+            self._listener = None
+        try:
             if self._tts is not None:
                 self._tts.stop()
                 self._tts.shutdown()
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[Jarvis Mobile] TTS cleanup: {exc}")
+        finally:
+            self._tts = None
+            self._tts_listener = None
+            self._tts_ready = False
