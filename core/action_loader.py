@@ -274,6 +274,17 @@ def discover_actions(actions_dir: Path, reserved_names: set[str] | None = None,
     skipped — they NEVER raise out of this function.
     """
     reserved = reserved_names or set()
+    actions_dir = Path(actions_dir).resolve()
+    # In one-file builds the compiled 'actions' package lives in Nuitka's
+    # temporary extraction directory, while editable TOOL modules ship beside
+    # the installed executable. Extend the package path for relative helpers.
+    install_root = str(actions_dir.parent)
+    if install_root not in sys.path:
+        sys.path.insert(0, install_root)
+    package = sys.modules.get("actions")
+    package_path = getattr(package, "__path__", None)
+    if package_path is not None and str(actions_dir) not in package_path:
+        package_path.append(str(actions_dir))
     actions_dir.mkdir(parents=True, exist_ok=True)
     valid: dict[str, ActionRecord] = {}
     all_records: list[ActionRecord] = []
