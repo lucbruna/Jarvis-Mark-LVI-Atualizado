@@ -41,6 +41,9 @@ Name: "quicklaunchicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescrip
 
 [Files]
 Source: "{#ProjectRoot}\dist_nuitka\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+; Dynamic discovery scans .py files on disk; one-file embedding alone is insufficient.
+Source: "{#ProjectRoot}\\actions\\*"; DestDir: "{app}\\actions"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#ProjectRoot}\\plugins\\*"; DestDir: "{app}\\plugins"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Durable fallback for dashboard assets when one-file extraction omits a resource.
 Source: "{#ProjectRoot}\dashboard\static\*"; DestDir: "{app}\dashboard\static"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Preserva configurações, credenciais e memória do usuário em atualizações.
