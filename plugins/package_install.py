@@ -56,9 +56,9 @@ def _run(command, player):
                 player.write_log("JARVIS: " + shlex.join(command))
             except Exception:
                 pass
-        return out or f"exited {result.returncode}."
+        return result.returncode, out or f"exited {result.returncode}."
     except Exception as exc:
-        return f"package_install failed: {type(exc).__name__}: {exc}"
+        return 1, f"package_install failed: {type(exc).__name__}: {exc}"
 
 
 def run(parameters, player=None, session_memory=None) -> str:
@@ -77,11 +77,8 @@ def run(parameters, player=None, session_memory=None) -> str:
 
     failures = []
     for item in managers:
-        output = _run(_build_command(item, package, silent), player)
-        low = output.lower()
-        if not any(marker in low for marker in (
-            "not found", "error", "is not recognized", "failed"
-        )):
+        returncode, output = _run(_build_command(item, package, silent), player)
+        if returncode == 0:
             return f"{item}: {output}"
-        failures.append(f"{item}: {output}")
+        failures.append(f"{item} (exit {returncode}): {output}")
     return "No package manager succeeded. " + " | ".join(failures)[:2500]
