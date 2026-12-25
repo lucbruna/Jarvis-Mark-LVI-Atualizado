@@ -22,9 +22,13 @@ def test_nuitka_includes_qt_multimedia_backend():
 
 def test_packaged_runtime_uses_executable_directory_for_dynamic_modules():
     main = (ROOT / "main.py").read_text(encoding="utf-8")
+    action_loader = (ROOT / "core" / "action_loader.py").read_text(encoding="utf-8")
+    plugin_loader = (ROOT / "core" / "plugin_loader.py").read_text(encoding="utf-8")
     assert '_base_dir = BASE_DIR' in main
     assert '_base = BASE_DIR' in main
     assert 'or "__compiled__" in globals()' in main
+    assert 'package_path.append(str(actions_dir))' in action_loader
+    assert 'package_path.append(str(plugins_dir))' in plugin_loader
 
 
 def test_missing_gemini_key_is_a_configuration_state_not_keyerror():
