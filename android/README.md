@@ -57,3 +57,18 @@ Essas ações usam APIs Android via PyJNIus. O módulo não executa comandos she
 Os lembretes usam alarmes do Android e notificações do sistema, não um processo permanente com microfone aberto. Isso permite que o sistema entregue lembretes com o app fora da tela, sem manter o Jarvis acordado continuamente. O Android e o fabricante ainda podem atrasar alarmes durante economia de bateria; notificações também dependem da permissão do usuário. Após reiniciar, o receiver tenta restaurar os alarmes que estavam salvos no armazenamento privado do app. A entrega após reboot, após encerramento forçado e em modos de economia precisa ser testada em aparelhos reais.
 
 Não habilitamos escuta contínua nem serviço de primeiro plano nesta etapa: isso exigiria consentimento explícito, notificação persistente, permissões adicionais e gestão cuidadosa de bateria e privacidade.
+
+
+## Ligação segura opcional com o Jarvis Desktop
+
+Foi adicionado o módulo experimental `jarvis_mobile.desktop_link.DesktopLink`, cliente do servidor remoto já existente em `dashboard/server.py`. Ele reutiliza o fluxo `/login` e `/api/command`; não cria um segundo servidor no PC.
+
+- O endereço precisa ser HTTPS e deve apontar para a porta HTTPS configurada no desktop (normalmente 8001). HTTP é recusado deliberadamente.
+- O pareamento usa o código temporário de 8 caracteres gerado no painel Remote Control do PC.
+- Os comandos são cifrados com AES-256-GCM; a chave é derivada do código com PBKDF2-HMAC-SHA256 (200.000 iterações), compatível com o protocolo atual do desktop.
+- O cliente não tenta descobrir o PC, abrir portas, alterar firewall ou encaminhar conexões pela internet. A conexão é iniciada manualmente e sob demanda.
+- Ao encerrar a sessão, `close()` limpa o token e o código da memória do cliente. O código não é persistido em SQLite.
+- O certificado HTTPS autoassinado do desktop precisa ser confiado pelo Android; não desabilitamos a validação TLS.
+- Esta primeira entrega é o transporte e o protocolo, ainda sem tela de configuração/pareamento na interface móvel. Também depende de HTTPS habilitado no desktop. Não considerar a integração pronta até o fluxo de pareamento, o envio de comando e a resposta do PC serem testados em dois aparelhos reais na mesma rede.
+
+Se o PC estiver desligado, a conexão simplesmente falha com mensagem de indisponibilidade; tarefas, notas, lembretes e ações locais do Android continuam independentes.
