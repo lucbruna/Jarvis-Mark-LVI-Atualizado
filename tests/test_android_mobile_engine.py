@@ -353,3 +353,45 @@ def test_desktop_link_rejects_commands_without_session_or_over_limit():
     link.pairing_key = "ABCDEFGH"
     with pytest.raises(DesktopLinkError, match="longo"):
         link.send_command("x" * (link.MAX_COMMAND_CHARS + 1))
+
+
+def test_android_voice_pause_releases_audio_but_keeps_adapter_reusable():
+    class FakeRecognizer:
+        def __init__(self):
+            self.cancelled = 0
+            self.destroyed = 0
+        def cancel(self):
+            self.cancelled += 1
+        def destroy(self):
+            self.destroyed += 1
+
+    voice = AndroidVoice(lambda _text: None, lambda _status: None)
+    recognizer = FakeRecognizer()
+    voice._recognizer = recognizer
+    voice._listener = object()
+    voice._listening = True
+
+    voice.pause()
+
+    assert voice._paused is True
+    assert voice._closed is False
+    assert voice._listening is False
+    assert recognizer.cancelled == 1
+    assert recognizer.destroyed == 1
+    assert voice._recognizer is None
+    assert voice._listener is None
+
+    voice.resume()
+    assert voice._paused is False
+    assert voice._closed is False
+
+
+def test_android_voice_pause_is_idempotent_and_close_stays_final():
+    voice = AndroidVoice(lambda _text: None, lambda _status: None)
+    voice.pause()
+    voice.pause()
+    voice.resume()
+    voice.close()
+    voice.resume()
+    assert voice._closed is True
+    assert voice._paused is True
