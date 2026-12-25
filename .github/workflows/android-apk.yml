@@ -68,6 +68,7 @@ jobs:
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
           echo "Android SDK: $SDK_ROOT"
           echo "SDK manager: $SDKMANAGER"
+          echo "JARVIS_SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
           "$SDKMANAGER" --version
       - name: Accept licenses and install stable Android SDK packages
         shell: bash
