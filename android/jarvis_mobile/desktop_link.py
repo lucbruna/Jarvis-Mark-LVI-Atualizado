@@ -20,7 +20,7 @@ class AndroidAesGcm:
 
     def encrypt(self, pairing_key: str, message: str) -> str:
         try:
-            from jnius import autoclass
+            from jnius import autoclass, jarray
             SecretKeyFactory = autoclass("javax.crypto.SecretKeyFactory")
             PBEKeySpec = autoclass("javax.crypto.spec.PBEKeySpec")
             SecretKeySpec = autoclass("javax.crypto.spec.SecretKeySpec")
@@ -30,16 +30,18 @@ class AndroidAesGcm:
             JString = autoclass("java.lang.String")
 
             chars = JString(pairing_key).toCharArray()
-            spec = PBEKeySpec(chars, self.SALT, self.ROUNDS, 256)
+            salt = jarray("b")([value if value < 128 else value - 256 for value in self.SALT])
+            spec = PBEKeySpec(chars, salt, self.ROUNDS, 256)
             factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
             key_bytes = factory.generateSecret(spec).getEncoded()
             key = SecretKeySpec(key_bytes, "AES")
-            nonce = bytearray(12)
+            nonce = jarray("b")([0] * 12)
             SecureRandom().nextBytes(nonce)
             cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, bytes(nonce)))
+            cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, nonce))
+            nonce_bytes = bytes((value + 256) % 256 for value in nonce)
             encrypted = bytes(cipher.doFinal(message.encode("utf-8")))
-            return base64.b64encode(bytes(nonce) + encrypted).decode("ascii")
+            return base64.b64encode(nonce_bytes + encrypted).decode("ascii")
         except Exception:
             raise DesktopLinkError(
                 "Não foi possível inicializar a criptografia Android para o PC."
