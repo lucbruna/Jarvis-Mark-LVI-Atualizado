@@ -79,7 +79,7 @@ class AndroidDeviceActions:
                 return "O Android não permitiu abrir esse painel de configuração."
 
         app_match = re.match(
-            r"^(?:abrir|abra|iniciar|inicie) (?:o aplicativo |o app |aplicativo |app )?(.+)$",
+            r"^(?:abrir|abra|iniciar|inicie) (?:o aplicativo |o app |aplicativo |app |o |a )?(.+)$",
             normalized,
         )
         if app_match:
