@@ -34,7 +34,13 @@ class OnlineAssistant:
         if len(self.api_key) > 4096:
             raise OnlineAssistantError("A chave de API informada é inválida.")
 
+    def close(self):
+        """Erase the session credential when the mobile app disconnects."""
+        self.api_key = ""
+
     def ask(self, prompt: str, history: list[dict] | None = None) -> str:
+        if not self.api_key:
+            raise OnlineAssistantError("A sessão da IA online foi encerrada. Conecte novamente.")
         question = " ".join(str(prompt or "").split())
         if not question:
             raise OnlineAssistantError("Digite uma pergunta para a IA.")
