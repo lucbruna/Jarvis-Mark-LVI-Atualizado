@@ -41,7 +41,7 @@ def test_mobile_engine_handles_date_time_and_unknown_commands(tmp_path):
     engine = MobileEngine(tmp_path)
     assert "Hoje é" in engine.handle("que dia é hoje").message
     assert "Agora são" in engine.handle("que horas são").message
-    assert "ainda não está disponível" in engine.handle("abra o navegador").message
+    assert "só está disponível no aplicativo Android" in engine.handle("abra o navegador").message
 
 
 def test_mobile_memory_persists_between_engine_instances(tmp_path):
@@ -200,6 +200,8 @@ def test_android_device_actions_only_allowlisted_app_names():
     assert actions.handle("abrir WhatsApp") == "Abri whatsapp."
     assert adapter.launched == [("whatsapp",)]
     assert actions.handle("abrir aplicativo desconhecido") is None
+    assert actions.handle("abrir navegador") == "Abri navegador."
+    assert actions.handle("abrir câmera") == "Abri câmera."
 
 
 def test_android_device_actions_opens_only_supported_settings():
@@ -227,3 +229,25 @@ def test_android_device_actions_reports_battery_level():
 
     actions = AndroidDeviceActions(android=FakeAndroid())
     assert actions.handle("porcentagem da bateria") == "A bateria está em 75 por cento."
+
+
+def test_mobile_engine_routes_native_android_commands_through_device_action_layer(tmp_path):
+    engine = MobileEngine(tmp_path)
+
+    class FakeDeviceActions:
+        def __init__(self):
+            self.commands = []
+
+        def handle(self, command):
+            self.commands.append(command)
+            if command.casefold() == "abrir navegador":
+                return "Abri navegador."
+            return None
+
+    fake = FakeDeviceActions()
+    engine.device_actions = fake
+
+    result = engine.handle("abrir navegador")
+
+    assert result.message == "Abri navegador."
+    assert fake.commands == ["abrir navegador"]
