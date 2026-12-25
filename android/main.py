@@ -18,6 +18,7 @@ from jarvis_mobile.engine import MobileEngine
 from jarvis_mobile.voice import AndroidVoice
 from jarvis_mobile.notifications import AndroidReminderScheduler
 from jarvis_mobile.online import OnlineAssistant, OnlineAssistantError
+from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
 
 
 class ReactorCore(Widget):
@@ -81,6 +82,9 @@ class JarvisMobileApp(App):
         self.online_history = []
         self.online_busy = False
         self.online_generation = 0
+        self.desktop_link = None
+        self.desktop_url = ""
+        self.desktop_busy = False
         self.reminder_scheduler = AndroidReminderScheduler()
         self.reminder_scheduler.sync(self.engine.all_reminders())
         self.voice = AndroidVoice(
@@ -161,9 +165,16 @@ class JarvisMobileApp(App):
             font_size="12sp",
         )
         online.bind(on_release=lambda *_: self._open_online_settings())
+        pc = Button(
+            text="PC", background_normal="", background_down="",
+            background_color=(0.08, 0.24, 0.31, 1), color=(0.45, 0.94, 1, 1),
+            font_size="12sp",
+        )
+        pc.bind(on_release=lambda *_: self._open_desktop_settings())
         actions.add_widget(send)
         actions.add_widget(mic)
         actions.add_widget(online)
+        actions.add_widget(pc)
         root.add_widget(actions)
 
         root.add_widget(Label(
@@ -253,6 +264,135 @@ class JarvisMobileApp(App):
         activate.bind(on_release=activate_online)
         popup.open()
 
+
+    def _open_desktop_settings(self):
+        panel = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(8))
+        panel.add_widget(Label(
+            text="CONECTAR AO JARVIS DESKTOP",
+            size_hint_y=None, height=dp(30), color=(0.45, 0.9, 1, 1),
+        ))
+        address = TextInput(
+            text=self.desktop_url, multiline=False, size_hint_y=None,
+            height=dp(43), hint_text="https://IP-DO-PC:8001",
+        )
+        pin = TextInput(
+            text="", multiline=False, password=True, size_hint_y=None,
+            height=dp(43), hint_text="Código temporário de 8 caracteres",
+        )
+        panel.add_widget(Label(text="ENDEREÇO HTTPS DO PC", size_hint_y=None, height=dp(18)))
+        panel.add_widget(address)
+        panel.add_widget(Label(text="CÓDIGO DE PAREAMENTO", size_hint_y=None, height=dp(18)))
+        panel.add_widget(pin)
+        panel.add_widget(Label(
+            text="Gere o código em Remote Control no PC. O certificado HTTPS precisa ser confiável no Android.",
+            size_hint_y=None, height=dp(48), font_size="10sp",
+        ))
+        buttons = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
+        cancel = Button(text="FECHAR")
+        connect = Button(text="PAREAR", background_color=(0.02, 0.42, 0.68, 1))
+        disconnect = Button(text="DESCONECTAR")
+        buttons.add_widget(cancel)
+        if self.desktop_link is not None:
+            buttons.add_widget(disconnect)
+        buttons.add_widget(connect)
+        panel.add_widget(buttons)
+        popup = Popup(
+            title="JARVIS / LINK LOCAL", content=panel,
+            size_hint=(0.94, 0.66), auto_dismiss=False,
+        )
+        cancel.bind(on_release=lambda *_: popup.dismiss())
+
+        def disconnect_pc(*_):
+            if self.desktop_link is not None:
+                self.desktop_link.close()
+            self.desktop_link = None
+            self._status("PC DESCONECTADO • MODO MÓVEL INDEPENDENTE")
+            popup.dismiss()
+
+        disconnect.bind(on_release=disconnect_pc)
+
+        def pair_pc(*_):
+            if self.desktop_busy:
+                self._status("AGUARDE A CONEXÃO ATUAL")
+                return
+            self.desktop_busy = True
+            self.desktop_url = address.text.strip()
+            pairing_code = pin.text
+            pin.text = ""
+            connect.disabled = True
+            self._status("PAREANDO COM O PC…")
+
+            def worker():
+                link = None
+                error = None
+                try:
+                    link = DesktopLink(self.desktop_url)
+                    link.pair(pairing_code)
+                except DesktopLinkError as exc:
+                    error = str(exc)
+                except Exception:
+                    error = "Falha inesperada ao conectar ao PC."
+                def finish(_dt):
+                    self.desktop_busy = False
+                    connect.disabled = False
+                    if error:
+                        if link is not None:
+                            link.close()
+                        self._status(error.upper())
+                        return
+                    previous = self.desktop_link
+                    self.desktop_link = link
+                    if previous is not None:
+                        previous.close()
+                    self._status("PC CONECTADO • CANAL HTTPS ATIVO")
+                    popup.dismiss()
+                Clock.schedule_once(finish, 0)
+
+            threading.Thread(target=worker, daemon=True, name="jarvis-desktop-pair").start()
+
+        connect.bind(on_release=pair_pc)
+        popup.open()
+
+    def _send_to_desktop(self, command):
+        if self.desktop_busy:
+            self._status("AGUARDE A CONEXÃO COM O PC")
+            return
+        link = self.desktop_link
+        if link is None:
+            message = "PC não conectado. Use o botão PC para parear; o modo móvel continua disponível."
+            self._append_exchange(command, message)
+            self._status("PC DESCONECTADO • COMANDO NÃO ENVIADO")
+            return
+        self.desktop_busy = True
+        self._status("ENVIANDO COMANDO CIFRADO AO PC…")
+
+        def worker():
+            error = None
+            try:
+                link.send_command(command)
+            except DesktopLinkError as exc:
+                error = str(exc)
+            except Exception:
+                error = "Falha inesperada ao enviar comando ao PC."
+            def finish(_dt):
+                self.desktop_busy = False
+                if error:
+                    self._append_exchange(command, error)
+                    self._status("PC INDISPONÍVEL OU SESSÃO EXPIRADA")
+                    if "sessão expirada" in error.casefold():
+                        link.close()
+                        if self.desktop_link is link:
+                            self.desktop_link = None
+                else:
+                    self._append_exchange(
+                        command,
+                        "Comando recebido pelo servidor do PC. A execução ainda depende do processamento no Windows."
+                    )
+                    self._status("COMANDO ACEITO PELO PC")
+            Clock.schedule_once(finish, 0)
+
+        threading.Thread(target=worker, daemon=True, name="jarvis-desktop-command").start()
+
     def _finish_online(self, generation, command, answer=None, error=None):
         if generation != self.online_generation:
             return
@@ -314,6 +454,12 @@ class JarvisMobileApp(App):
         if not command:
             return
         self.entry.text = ""
+        lowered = command.casefold()
+        if lowered.startswith("no pc ") or lowered.startswith("no computador "):
+            desktop_command = command.split(" ", 2)[-1].strip()
+            if desktop_command:
+                self._send_to_desktop(desktop_command)
+            return
         result = self.engine.handle(command)
         self.reminder_scheduler.sync(self.engine.all_reminders())
         if result.message.startswith("Esse comando ainda não está disponível") and self.online_assistant:
@@ -329,6 +475,9 @@ class JarvisMobileApp(App):
 
     def on_stop(self):
         self.voice.close()
+        if self.desktop_link is not None:
+            self.desktop_link.close()
+        self.desktop_link = None
         # Invalidate callbacks from requests that may still be finishing in the background.
         self.online_generation += 1
         # Drop the in-memory API credential and conversation when the app exits.
