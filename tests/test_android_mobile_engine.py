@@ -251,3 +251,13 @@ def test_mobile_engine_routes_native_android_commands_through_device_action_laye
 
     assert result.message == "Abri navegador."
     assert fake.commands == ["abrir navegador"]
+
+
+def test_online_assistant_close_erases_session_key_and_blocks_new_requests():
+    assistant = OnlineAssistant("https://example.com/chat", "model", "temporary-secret")
+
+    assistant.close()
+
+    assert assistant.api_key == ""
+    with pytest.raises(OnlineAssistantError, match="sessão.*encerrada"):
+        assistant.ask("teste")
