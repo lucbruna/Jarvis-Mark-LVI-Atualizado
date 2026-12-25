@@ -162,11 +162,20 @@
     // the parse for it would stall the whole page.
     (async () => {
       _encReady = _sessionKey ? await _initCrypto(_sessionKey) : false;
+      const cryptoState = document.getElementById('crypto-state');
       if (_encReady) {
         encBadge.className = 'enc-badge on';
+        if (cryptoState) {
+          cryptoState.textContent = 'AES-GCM ATIVO';
+          cryptoState.style.color = 'var(--green)';
+        }
       } else {
         encBadge.className = 'enc-badge off';
         encBadge.textContent = 'NO ENC';
+        if (cryptoState) {
+          cryptoState.textContent = 'INDISPONÍVEL';
+          cryptoState.style.color = 'var(--red)';
+        }
       }
     })();
 
@@ -180,9 +189,30 @@
     const _wsUrl   = `${_wsProto}://${location.host}/ws?token=${encodeURIComponent(_authToken)}`;
     const ws       = new WebSocket(_wsUrl);
 
-    ws.onopen    = () => { sys('Remote session active.'); toast('Connected to JARVIS'); };
-    ws.onclose   = () => sys('Connection lost — refresh to reconnect.');
-    ws.onerror   = () => sys('Connection error.');
+    const wsState = document.getElementById('ws-state');
+    const linkStateLabel = document.getElementById('link-state-label');
+
+    // Keep transport connectivity separate from the assistant's awake/sleeping state.
+    function setConnectionState(connected, detail) {
+      const label = connected ? 'CONECTADO' : 'DESCONECTADO';
+      if (wsState) {
+        wsState.textContent = label;
+        wsState.style.color = connected ? 'var(--green)' : 'var(--red)';
+      }
+      if (linkStateLabel) {
+        linkStateLabel.textContent = connected ? '● LINK CONECTADO' : '● LINK DESCONECTADO';
+        linkStateLabel.style.color = connected ? 'var(--green)' : 'var(--red)';
+      }
+      if (detail) sys(detail);
+    }
+
+    setConnectionState(false);
+    ws.onopen = () => {
+      setConnectionState(true, 'Remote session active.');
+      toast('Connected to JARVIS');
+    };
+    ws.onclose = () => setConnectionState(false, 'Connection lost — refresh to reconnect.');
+    ws.onerror = () => setConnectionState(false, 'Connection error.');
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
       if (m.type === 'log')           append(m.speaker, m.text);
