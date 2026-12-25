@@ -76,8 +76,10 @@ jobs:
           set -euo pipefail
           SDKMANAGER="$JARVIS_SDKMANAGER"
           yes | "$SDKMANAGER" --licenses || [ "$?" -eq 141 ]
-          "$SDKMANAGER" --install \
-            "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          # sdkmanager may request licenses for packages that are only exposed
+          # after repository metadata is refreshed; keep this step non-interactive.
+          yes | "$SDKMANAGER" --install \
+            "platform-tools" "platforms;android-36" "build-tools;36.0.0" || [ "$?" -eq 141 ]
       - name: Validate Android manifest fragments
         run: |
           python - <<'PY'
