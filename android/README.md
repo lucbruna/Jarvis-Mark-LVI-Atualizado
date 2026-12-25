@@ -40,3 +40,13 @@ A utilização pode gerar custos e está sujeita aos limites e à política de p
 ## Limites desta etapa
 
 O modo local cobre tarefas, notas e lembretes persistidos. O APK ainda precisa ser compilado e testado em aparelho real para confirmar permissões, notificações em segundo plano, comportamento após reinicialização e restrições específicas do fabricante. A sincronização segura com o desktop e automações nativas adicionais continuam como etapas próprias. A integração online foi implementada, mas ainda depende de validação com credenciais e provedor reais no aparelho. O app não controla Windows quando o PC está desligado.
+
+
+## Ações nativas locais do Android
+
+O núcleo móvel também reconhece um conjunto pequeno e explícito de ações locais:
+- abrir WhatsApp, YouTube, Chrome, Câmera, Telefone, Mensagens e Configurações, quando instalados;
+- abrir os painéis de Wi-Fi, Bluetooth, Tela, Som e Bateria;
+- consultar a porcentagem da bateria.
+
+Essas ações usam APIs Android via PyJNIus. O módulo não executa comandos shell, não dispara intents arbitrárias e não controla outros aplicativos por acessibilidade. Aplicativos fora da lista permitida continuam sem ação. Os testes usam um adaptador simulado; a execução real ainda precisa ser validada em aparelho Android.
