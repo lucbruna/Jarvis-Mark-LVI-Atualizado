@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from .device_actions import AndroidDeviceActions
+
 
 @dataclass(frozen=True)
 class EngineResult:
@@ -19,6 +21,7 @@ class MobileEngine:
         root = Path(data_dir)
         root.mkdir(parents=True, exist_ok=True)
         self.database = root / "jarvis_mobile.sqlite3"
+        self.device_actions = AndroidDeviceActions()
         self._initialize()
 
     def _connect(self):
@@ -67,6 +70,10 @@ class MobileEngine:
 
         if not text:
             return EngineResult("Não recebi nenhum comando.")
+
+        device_response = self.device_actions.handle(text)
+        if device_response is not None:
+            return EngineResult(device_response)
 
         if normalized in {"ajuda", "help", "o que você faz", "o que voce faz"}:
             return EngineResult(
