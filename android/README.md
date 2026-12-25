@@ -69,6 +69,9 @@ Foi adicionado o módulo experimental `jarvis_mobile.desktop_link.DesktopLink`, 
 - O cliente não tenta descobrir o PC, abrir portas, alterar firewall ou encaminhar conexões pela internet. A conexão é iniciada manualmente e sob demanda.
 - Ao encerrar a sessão, `close()` limpa o token e o código da memória do cliente. O código não é persistido em SQLite.
 - O certificado HTTPS autoassinado do desktop precisa ser confiado pelo Android; não desabilitamos a validação TLS.
-- Esta primeira entrega é o transporte e o protocolo, ainda sem tela de configuração/pareamento na interface móvel. Também depende de HTTPS habilitado no desktop. Não considerar a integração pronta até o fluxo de pareamento, o envio de comando e a resposta do PC serem testados em dois aparelhos reais na mesma rede.
+- A interface móvel agora tem o botão **PC**, com endereço HTTPS, código temporário, pareamento e opção de desconectar. O pareamento e o envio rodam em threads para não congelar a interface. O endereço fica apenas na memória desta sessão; token e código não são gravados em SQLite.
+- Para enviar um comando ao Windows, use explicitamente o prefixo `no pc ` (por exemplo, `no pc abrir navegador`). Comandos sem esse prefixo continuam no núcleo local/IA online e não são encaminhados automaticamente.
+- O app confirma apenas que o servidor desktop aceitou a mensagem na fila; isso não significa que a ação Windows terminou com sucesso. A confirmação de execução real ainda depende de retorno do executor, que será uma etapa posterior.
+- Também depende de HTTPS habilitado no desktop e de o certificado ser confiável no Android. Não desabilitamos a validação TLS. Não considerar a integração pronta até o fluxo completo ser testado em dois aparelhos reais na mesma rede.
 
 Se o PC estiver desligado, a conexão simplesmente falha com mensagem de indisponibilidade; tarefas, notas, lembretes e ações locais do Android continuam independentes.
