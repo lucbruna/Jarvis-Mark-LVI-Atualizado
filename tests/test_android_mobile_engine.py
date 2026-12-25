@@ -182,3 +182,48 @@ def test_online_assistant_rejects_oversized_prompt():
     assistant = OnlineAssistant("https://example.com/chat", "model", "secret")
     with pytest.raises(OnlineAssistantError, match="muito longa"):
         assistant.ask("x" * (OnlineAssistant.MAX_MESSAGE_CHARS + 1))
+
+
+
+def test_android_device_actions_only_allowlisted_app_names():
+    from jarvis_mobile.device_actions import AndroidDeviceActions
+
+    class FakeAndroid:
+        def __init__(self):
+            self.launched = []
+        def launch_app(self, aliases):
+            self.launched.append(aliases)
+            return True
+
+    adapter = FakeAndroid()
+    actions = AndroidDeviceActions(android=adapter)
+    assert actions.handle("abrir WhatsApp") == "Abri whatsapp."
+    assert adapter.launched == [("whatsapp",)]
+    assert actions.handle("abrir aplicativo desconhecido") is None
+
+
+def test_android_device_actions_opens_only_supported_settings():
+    from jarvis_mobile.device_actions import AndroidDeviceActions
+
+    class FakeAndroid:
+        def __init__(self):
+            self.opened = []
+        def open_settings(self, target):
+            self.opened.append(target)
+
+    adapter = FakeAndroid()
+    actions = AndroidDeviceActions(android=adapter)
+    assert actions.handle("abrir configurações de wifi") == "Abri as configurações de wifi."
+    assert adapter.opened == ["wifi"]
+    assert actions.handle("abrir configurações de rede avançada") is None
+
+
+def test_android_device_actions_reports_battery_level():
+    from jarvis_mobile.device_actions import AndroidDeviceActions
+
+    class FakeAndroid:
+        def battery(self):
+            return 75, 100
+
+    actions = AndroidDeviceActions(android=FakeAndroid())
+    assert actions.handle("porcentagem da bateria") == "A bateria está em 75 por cento."
