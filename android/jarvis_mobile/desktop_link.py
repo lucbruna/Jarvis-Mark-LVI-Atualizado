@@ -40,7 +40,10 @@ class AndroidAesGcm:
             cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, nonce))
             nonce_bytes = bytes((value + 256) % 256 for value in nonce)
-            encrypted = bytes(cipher.doFinal(message.encode("utf-8")))
+            encrypted = bytes(
+                (value + 256) % 256
+                for value in cipher.doFinal(message.encode("utf-8"))
+            )
             return base64.b64encode(nonce_bytes + encrypted).decode("ascii")
         except Exception:
             raise DesktopLinkError(
