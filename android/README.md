@@ -63,12 +63,13 @@ Não habilitamos escuta contínua nem serviço de primeiro plano nesta etapa: is
 
 Foi adicionado o módulo experimental `jarvis_mobile.desktop_link.DesktopLink`, cliente do servidor remoto já existente em `dashboard/server.py`. Ele reutiliza o fluxo `/login` e `/api/command`; não cria um segundo servidor no PC.
 
+- **Pré-requisito importante:** o servidor desktop atual vem com HTTPS desativado por padrão. Portanto, o endereço HTTP mostrado normalmente pelo painel não funciona neste cliente Android. Para habilitar a integração, o usuário precisa ativar `dashboard_https: true` na configuração local do desktop e reiniciar o Jarvis; o servidor então gera/usa o certificado local e atende HTTPS na porta 8001. Não alteramos nem copiamos `config/api_keys.json` neste PR.
 - O endereço precisa ser HTTPS e deve apontar para a porta HTTPS configurada no desktop (normalmente 8001). HTTP é recusado deliberadamente.
 - O pareamento usa o código temporário de 8 caracteres gerado no painel Remote Control do PC.
 - Os comandos são cifrados com AES-256-GCM; a chave é derivada do código com PBKDF2-HMAC-SHA256 (200.000 iterações), compatível com o protocolo atual do desktop.
 - O cliente não tenta descobrir o PC, abrir portas, alterar firewall ou encaminhar conexões pela internet. A conexão é iniciada manualmente e sob demanda.
 - Ao encerrar a sessão, `close()` limpa o token e o código da memória do cliente. O código não é persistido em SQLite.
-- O certificado HTTPS autoassinado do desktop precisa ser confiado pelo Android; não desabilitamos a validação TLS.
+- O certificado HTTPS autoassinado do desktop precisa ser confiado pelo Android; não desabilitamos a validação TLS. A instalação/confiabilidade desse certificado no Android ainda é um passo manual e precisa ser validada no aparelho; se o sistema não confiar nele, o pareamento falhará de forma segura.
 - A interface móvel agora tem o botão **PC**, com endereço HTTPS, código temporário, pareamento e opção de desconectar. O pareamento e o envio rodam em threads para não congelar a interface. O endereço fica apenas na memória desta sessão; token e código não são gravados em SQLite.
 - Para enviar um comando ao Windows, use explicitamente o prefixo `no pc ` (por exemplo, `no pc abrir navegador`). Comandos sem esse prefixo continuam no núcleo local/IA online e não são encaminhados automaticamente.
 - O app confirma apenas que o servidor desktop aceitou a mensagem na fila; isso não significa que a ação Windows terminou com sucesso. A confirmação de execução real ainda depende de retorno do executor, que será uma etapa posterior.
