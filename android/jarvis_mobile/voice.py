@@ -17,10 +17,14 @@ class AndroidVoice:
         self._tts_ready = False
         self._pending_speech: Optional[str] = None
         self._closed = False
+        self._paused = False
 
     def listen(self):
         if self._closed:
             self.on_status("VOZ INDISPONÍVEL: APLICAÇÃO ENCERRADA")
+            return
+        if self._paused:
+            self.on_status("VOZ DISPONÍVEL QUANDO O JARVIS ESTIVER EM PRIMEIRO PLANO")
             return
         if self._listening:
             self.on_status("JÁ ESTOU OUVINDO…")
@@ -74,6 +78,8 @@ class AndroidVoice:
 
                 @java_method("(I)V")
                 def onError(self, error):
+                    if not owner._listening:
+                        return
                     owner._listening = False
                     Clock.schedule_once(
                         lambda _dt: owner.on_status(owner._speech_error(error)), 0
@@ -81,6 +87,8 @@ class AndroidVoice:
 
                 @java_method("(Landroid/os/Bundle;)V")
                 def onResults(self, results):
+                    if not owner._listening:
+                        return
                     owner._listening = False
                     choices = results.getStringArrayList(RecognizerIntent.EXTRA_RESULTS)
                     if choices and choices.size() > 0:
@@ -139,6 +147,9 @@ class AndroidVoice:
         phrase = str(text or "").strip()
         if not phrase or self._closed:
             return
+        if self._paused:
+            self._pending_speech = phrase
+            return
 
         try:
             from jnius import PythonJavaClass, java_method, autoclass
@@ -175,6 +186,8 @@ class AndroidVoice:
                                         return
                                     owner._tts_ready = True
                                     pending = owner._pending_speech
+                                    if owner._paused:
+                                        return
                                     owner._pending_speech = None
                                     if pending:
                                         owner._tts.speak(
@@ -203,8 +216,48 @@ class AndroidVoice:
             self.on_status("SÍNTESE DE VOZ INDISPONÍVEL")
             print(f"[Jarvis Mobile] text-to-speech unavailable: {exc}")
 
+    def pause(self):
+        """Stop foreground-only audio while keeping the adapter reusable."""
+        if self._closed or self._paused:
+            return
+        self._paused = True
+        self._listening = False
+        try:
+            if self._recognizer is not None:
+                self._recognizer.cancel()
+                self._recognizer.destroy()
+        except Exception as exc:
+            print(f"[Jarvis Mobile] speech pause cleanup: {exc}")
+        finally:
+            self._recognizer = None
+            self._listener = None
+        try:
+            if self._tts is not None:
+                self._tts.stop()
+        except Exception as exc:
+            print(f"[Jarvis Mobile] TTS pause cleanup: {exc}")
+
+    def resume(self):
+        """Re-enable voice after the app returns to the foreground."""
+        if self._closed:
+            return
+        self._paused = False
+        pending = self._pending_speech
+        if pending and self._tts is not None and self._tts_ready:
+            self._pending_speech = None
+            try:
+                from jnius import autoclass
+                TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
+                self._tts.speak(
+                    pending, TextToSpeech.QUEUE_FLUSH, None, "jarvis-mobile"
+                )
+            except Exception as exc:
+                self._pending_speech = pending
+                print(f"[Jarvis Mobile] TTS resume error: {exc}")
+
     def close(self):
         self._closed = True
+        self._paused = True
         self._listening = False
         self._pending_speech = None
         try:
