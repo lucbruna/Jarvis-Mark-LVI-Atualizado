@@ -49,10 +49,18 @@ jobs:
             build-essential ccache
           python -m pip install --upgrade pip
           python -m pip install "buildozer==1.6.0" "Cython==0.29.34" legacy-cgi setuptools
-      - name: Install pinned Android SDK components
-        uses: android-actions/setup-android@v3
-      - name: Install stable Android SDK packages
-        run: sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+      - name: Configure preinstalled Android SDK
+        run: |
+          echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+          echo "/usr/local/lib/android/sdk/platform-tools" >> "$GITHUB_PATH"
+          echo "/usr/local/lib/android/sdk/cmdline-tools/16.0/bin" >> "$GITHUB_PATH"
+      - name: Accept licenses and install stable Android SDK packages
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager" --licenses
+          "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager" --install \
+            "platform-tools" "platforms;android-36" "build-tools;36.0.0"
       - name: Validate Android manifest fragments
         run: |
           python - <<'PY'
