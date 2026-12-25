@@ -79,6 +79,7 @@ class JarvisMobileApp(App):
         self.online_endpoint = OnlineAssistant.DEFAULT_ENDPOINT
         self.online_model = "gpt-4o-mini"
         self.online_history = []
+        self.online_busy = False
         self.reminder_scheduler = AndroidReminderScheduler()
         self.reminder_scheduler.sync(self.engine.all_reminders())
         self.voice = AndroidVoice(
@@ -184,8 +185,8 @@ class JarvisMobileApp(App):
 
     def _append_exchange(self, command, answer):
         self.feed.text += (
-            f"\\n\\n[b][color=67dfff]VOCÊ[/color][/b]\\n{command}"
-            f"\\n\\n[b][color=42d9ff]JARVIS[/color][/b]\\n{answer}"
+            f"\n\n[b][color=67dfff]VOCÊ[/color][/b]\n{command}"
+            f"\n\n[b][color=42d9ff]JARVIS[/color][/b]\n{answer}"
         )
         Clock.schedule_once(lambda _dt: self._scroll_history(), 0.05)
 
@@ -247,6 +248,7 @@ class JarvisMobileApp(App):
         popup.open()
 
     def _finish_online(self, command, answer=None, error=None):
+        self.online_busy = False
         if error:
             self._status("IA ONLINE INDISPONÍVEL")
             response = error
@@ -262,7 +264,14 @@ class JarvisMobileApp(App):
         self.voice.speak(response)
 
     def _ask_online(self, command):
+        if self.online_busy:
+            self._status("JÁ EXISTE UMA CONSULTA À IA EM ANDAMENTO")
+            return
         assistant = self.online_assistant
+        if assistant is None:
+            self._status("CONFIGURE A IA ONLINE PRIMEIRO")
+            return
+        self.online_busy = True
         history = list(self.online_history)
         self._status("CONSULTANDO IA ONLINE…")
 
@@ -294,7 +303,6 @@ class JarvisMobileApp(App):
         result = self.engine.handle(command)
         self.reminder_scheduler.sync(self.engine.all_reminders())
         if result.message.startswith("Esse comando ainda não está disponível") and self.online_assistant:
-            self._append_exchange(command, "Consultando a inteligência online…")
             self._ask_online(command)
             return
         self._append_exchange(command, result.message)
@@ -310,6 +318,7 @@ class JarvisMobileApp(App):
         # Drop the in-memory API credential and conversation when the app exits.
         self.online_assistant = None
         self.online_history.clear()
+        self.online_busy = False
 
 
 if __name__ == "__main__":
