@@ -80,6 +80,7 @@ class JarvisMobileApp(App):
         self.online_model = "gpt-4o-mini"
         self.online_history = []
         self.online_busy = False
+        self.online_generation = 0
         self.reminder_scheduler = AndroidReminderScheduler()
         self.reminder_scheduler.sync(self.engine.all_reminders())
         self.voice = AndroidVoice(
@@ -236,6 +237,11 @@ class JarvisMobileApp(App):
             except OnlineAssistantError as exc:
                 self._status(str(exc).upper())
                 return
+            previous_assistant = self.online_assistant
+            self.online_generation += 1
+            self.online_busy = False
+            if previous_assistant is not None:
+                previous_assistant.close()
             self.online_assistant = assistant
             self.online_endpoint = endpoint.text.strip()
             self.online_model = model.text.strip()
@@ -247,7 +253,9 @@ class JarvisMobileApp(App):
         activate.bind(on_release=activate_online)
         popup.open()
 
-    def _finish_online(self, command, answer=None, error=None):
+    def _finish_online(self, generation, command, answer=None, error=None):
+        if generation != self.online_generation:
+            return
         self.online_busy = False
         if error:
             self._status("IA ONLINE INDISPONÍVEL")
@@ -272,6 +280,8 @@ class JarvisMobileApp(App):
             self._status("CONFIGURE A IA ONLINE PRIMEIRO")
             return
         self.online_busy = True
+        self.online_generation += 1
+        generation = self.online_generation
         history = list(self.online_history)
         self._status("CONSULTANDO IA ONLINE…")
 
@@ -279,17 +289,21 @@ class JarvisMobileApp(App):
             try:
                 answer = assistant.ask(command, history)
                 Clock.schedule_once(
-                    lambda _dt: self._finish_online(command, answer=answer), 0
+                    lambda _dt: self._finish_online(generation, command, answer=answer), 0
                 )
             except OnlineAssistantError as exc:
+                message = str(exc)
                 Clock.schedule_once(
-                    lambda _dt: self._finish_online(command, error=str(exc)), 0
+                    lambda _dt, value=message: self._finish_online(
+                        generation, command, error=value
+                    ), 0
                 )
             except Exception as exc:
                 print(f"[Jarvis Mobile] online assistant failure: {exc}")
                 Clock.schedule_once(
                     lambda _dt: self._finish_online(
-                        command, error="Ocorreu uma falha inesperada na conexão com a IA."
+                        generation, command,
+                        error="Ocorreu uma falha inesperada na conexão com a IA."
                     ), 0
                 )
 
@@ -315,7 +329,11 @@ class JarvisMobileApp(App):
 
     def on_stop(self):
         self.voice.close()
+        # Invalidate callbacks from requests that may still be finishing in the background.
+        self.online_generation += 1
         # Drop the in-memory API credential and conversation when the app exits.
+        if self.online_assistant is not None:
+            self.online_assistant.close()
         self.online_assistant = None
         self.online_history.clear()
         self.online_busy = False
