@@ -2773,15 +2773,29 @@ class ResidentialVisionOverlay(_HudOverlay):
             }}
         """)
         self.setFixedWidth(self._OW)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)
         lay.setSpacing(6)
 
+        header = QHBoxLayout()
         hdr = QLabel("📷  VISÃO E SEGURANÇA RESIDENCIAL")
         hdr.setFont(QFont("Courier New", 11, QFont.Weight.Bold))
         hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
-        lay.addWidget(hdr)
+        header.addWidget(hdr, 1)
+        self._close_btn = QPushButton("✕  FECHAR")
+        self._close_btn.setFixedHeight(27)
+        self._close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._close_btn.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        self._close_btn.setStyleSheet(f"""
+            QPushButton {{ color: {C.TEXT_MED}; background: rgba(30, 8, 12, 180);
+                border: 1px solid {C.RED}; border-radius: 3px; padding: 0 9px; }}
+            QPushButton:hover {{ color: white; background: rgba(110, 15, 25, 220); }}
+        """)
+        self._close_btn.clicked.connect(self.hide)
+        header.addWidget(self._close_btn)
+        lay.addLayout(header)
 
         self._status_lbl = QLabel()
         self._status_lbl.setFont(QFont("Courier New", 8))
@@ -3387,8 +3401,16 @@ class ResidentialVisionOverlay(_HudOverlay):
         elif err:
             self._preview_lbl.setText(err[:40])
 
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key.Key_Escape:
+            self.hide()
+            e.accept()
+            return
+        super().keyPressEvent(e)
+
     def showEvent(self, e):
         super().showEvent(e)
+        self.setFocus(Qt.FocusReason.OtherFocusReason)
         self._events_timer.start()
         self._refresh()
 
@@ -8549,15 +8571,27 @@ class MainWindow(QMainWindow):
             return []
 
     def _open_residential_vision(self):
-        """Open the LAN-only camera panel; imported lazily on first click."""
+        """Toggle the LAN-only camera panel without creating duplicate overlays."""
+        ov = getattr(self, "_residential_overlay", None)
+        if ov is not None:
+            try:
+                if ov.isVisible():
+                    ov.hide()
+                    return
+                self._centre_overlay(ov)
+                ov.setFocus(Qt.FocusReason.OtherFocusReason)
+                return
+            except RuntimeError:
+                # Qt may have destroyed the wrapped C++ widget; recreate it.
+                self._residential_overlay = None
         try:
             ov = ResidentialVisionOverlay(parent=self.centralWidget())
         except Exception as e:
             self._log.append_log(f"ERR: Home security panel unavailable — {rv_safe(str(e))}")
             return
         ov.event_announced.connect(self._on_security_event)
-        self._centre_overlay(ov)
         self._residential_overlay = ov
+        self._centre_overlay(ov)
 
     def _on_security_event(self, message: str):
         self._log.append_log(f"SEC: {rv_safe(message)}")
