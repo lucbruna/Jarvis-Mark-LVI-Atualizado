@@ -27,8 +27,18 @@ class ReactorCore(Widget):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.phase = 0.0
+        self._animation_event = None
         self.bind(pos=self.redraw, size=self.redraw)
-        Clock.schedule_interval(self._tick, 1 / 30)
+        self.resume_animation()
+
+    def pause_animation(self):
+        if self._animation_event is not None:
+            self._animation_event.cancel()
+            self._animation_event = None
+
+    def resume_animation(self):
+        if self._animation_event is None:
+            self._animation_event = Clock.schedule_interval(self._tick, 1 / 30)
 
     def _tick(self, dt):
         self.phase = (self.phase + dt * 42.0) % 360.0
@@ -119,8 +129,8 @@ class JarvisMobileApp(App):
             )
         )
 
-        core = ReactorCore(size_hint_y=None, height=dp(178))
-        root.add_widget(core)
+        self.reactor_core = ReactorCore(size_hint_y=None, height=dp(178))
+        root.add_widget(self.reactor_core)
 
         self.feed = Label(
             text="[b][color=42d9ff]JARVIS[/color][/b]\nSistema móvel iniciado. Posso executar tarefas locais sem conexão com o PC.",
@@ -195,11 +205,13 @@ class JarvisMobileApp(App):
         # Voice capture and speech output are foreground-only; never keep the
         # microphone open after the user leaves the Jarvis screen.
         self.voice.pause()
+        self.reactor_core.pause_animation()
         return True
 
     def on_resume(self):
         # Recreate the recognizer lazily on the next explicit VOZ tap.
         self.voice.resume()
+        self.reactor_core.resume_animation()
         self._status("NÚCLEO LOCAL RETOMADO")
 
     def _sync_bg(self, widget, _value):
