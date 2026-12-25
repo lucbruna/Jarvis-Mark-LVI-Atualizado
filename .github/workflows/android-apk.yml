@@ -180,7 +180,38 @@ jobs:
         working-directory: android
         env:
           BUILDOZER_WARN_ON_ROOT: "0"
-        run: buildozer -v android debug
+        shell: bash
+        run: |
+          set -euo pipefail
+          log_file="${RUNNER_TEMP}/jarvis-buildozer.log"
+          max_attempts=3
+
+          for attempt in $(seq 1 "$max_attempts"); do
+            echo "Buildozer attempt ${attempt}/${max_attempts}"
+            set +e
+            buildozer -v android debug 2>&1 | tee "$log_file"
+            build_status=${PIPESTATUS[0]}
+            set -e
+
+            if [ "$build_status" -eq 0 ]; then
+              exit 0
+            fi
+
+            # Retry only transient Maven Central rate limiting.
+            if ! grep -Eq 'HTTP 429|status code 429|Too Many Requests' "$log_file"; then
+              echo "::error::Buildozer failed for a reason other than Maven Central rate limiting."
+              exit "$build_status"
+            fi
+
+            if [ "$attempt" -lt "$max_attempts" ]; then
+              delay=$((attempt * 30))
+              echo "Maven Central rate limit detected; retrying in ${delay}s."
+              sleep "$delay"
+            fi
+          done
+
+          echo "::error::Maven Central continued returning HTTP 429 after ${max_attempts} build attempts."
+          exit 1
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
