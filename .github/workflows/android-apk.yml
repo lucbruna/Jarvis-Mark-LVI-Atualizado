@@ -1,6 +1,12 @@
 name: Android APK
 
 on:
+  push:
+    branches:
+      - feat/jarvis-android-standalone
+    paths:
+      - "android/**"
+      - ".github/workflows/android-apk.yml"
   pull_request:
     paths:
       - "android/**"
