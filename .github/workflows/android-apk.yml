@@ -75,11 +75,21 @@ jobs:
         run: |
           set -euo pipefail
           SDKMANAGER="$JARVIS_SDKMANAGER"
-          yes | "$SDKMANAGER" --licenses || [ "$?" -eq 141 ]
-          # sdkmanager may request licenses for packages that are only exposed
-          # after repository metadata is refreshed; keep this step non-interactive.
-          yes | "$SDKMANAGER" --install \
-            "platform-tools" "platforms;android-36" "build-tools;36.0.0" || [ "$?" -eq 141 ]
+
+          # sdkmanager exits after consuming its prompts; the producer (yes)
+          # may then receive SIGPIPE. Ignore that producer status, but preserve
+          # the actual sdkmanager exit code so real installation failures fail CI.
+          run_sdkmanager_with_yes() {
+            set +o pipefail
+            yes | "$SDKMANAGER" "$@"
+            local sdk_status=$?
+            set -o pipefail
+            return "$sdk_status"
+          }
+
+          run_sdkmanager_with_yes --licenses
+          run_sdkmanager_with_yes --install \
+            "platform-tools" "platforms;android-36" "build-tools;36.0.0"
       - name: Validate Android manifest fragments
         run: |
           python - <<'PY'
