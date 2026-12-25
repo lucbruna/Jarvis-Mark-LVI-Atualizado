@@ -113,3 +113,72 @@ def test_mobile_engine_exposes_active_and_cancelled_reminders_for_android_sync(t
     assert reminders[0]["dismissed"] == 0
     assert reminders[1]["dismissed"] == 1
     assert reminders[0]["message"] == "consulta"
+
+from io import BytesIO
+from urllib.error import HTTPError
+
+import pytest
+
+from jarvis_mobile.online import OnlineAssistant, OnlineAssistantError
+
+
+def test_online_assistant_requires_https_model_and_key():
+    with pytest.raises(OnlineAssistantError, match="HTTPS"):
+        OnlineAssistant("http://example.com/chat", "model", "secret")
+    with pytest.raises(OnlineAssistantError, match="modelo"):
+        OnlineAssistant("https://example.com/chat", "", "secret")
+    with pytest.raises(OnlineAssistantError, match="chave"):
+        OnlineAssistant("https://example.com/chat", "model", "")
+
+
+def test_online_assistant_sends_compatible_request_and_returns_answer(monkeypatch):
+    captured = {}
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def read(self, _limit):
+            return b'{"choices":[{"message":{"content":"Ol\u00e1! Como posso ajudar?"}}]}'
+
+    def fake_urlopen(request, timeout):
+        captured["url"] = request.full_url
+        captured["headers"] = request.headers
+        captured["body"] = json.loads(request.data.decode("utf-8"))
+        captured["timeout"] = timeout
+        return Response()
+
+    import json
+    import jarvis_mobile.online as online_module
+    monkeypatch.setattr(online_module, "urlopen", fake_urlopen)
+
+    assistant = OnlineAssistant("https://example.com/v1/chat/completions", "test-model", "do-not-log")
+    answer = assistant.ask("  Oi   Jarvis ", [{"role": "assistant", "content": "Olá."}])
+
+    assert answer == "Olá! Como posso ajudar?"
+    assert captured["url"].startswith("https://")
+    assert captured["headers"]["Authorization"] == "Bearer do-not-log"
+    assert captured["body"]["model"] == "test-model"
+    assert captured["body"]["messages"][-1] == {"role": "user", "content": "Oi Jarvis"}
+    assert captured["timeout"] >= 5
+
+
+def test_online_assistant_sanitizes_authentication_and_rate_limit_errors(monkeypatch):
+    import jarvis_mobile.online as online_module
+
+    def unauthorized(_request, timeout):
+        raise HTTPError("https://example.com", 401, "unauthorized", {}, None)
+
+    monkeypatch.setattr(online_module, "urlopen", unauthorized)
+    assistant = OnlineAssistant("https://example.com/chat", "model", "secret")
+    with pytest.raises(OnlineAssistantError, match="chave de API"):
+        assistant.ask("teste")
+
+
+def test_online_assistant_rejects_oversized_prompt():
+    assistant = OnlineAssistant("https://example.com/chat", "model", "secret")
+    with pytest.raises(OnlineAssistantError, match="muito longa"):
+        assistant.ask("x" * (OnlineAssistant.MAX_MESSAGE_CHARS + 1))
