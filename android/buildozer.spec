@@ -10,10 +10,8 @@ orientation = portrait
 fullscreen = 0
 android.permissions = INTERNET,RECORD_AUDIO,VIBRATE,POST_NOTIFICATIONS,RECEIVE_BOOT_COMPLETED
 android.add_src = src
-# Receiver declarations live in src/android/manifest_application.xml and are
-# injected inside <application> by the workflow's p4a template patch (buildozer
-# only exposes root-level extra_manifest_xml, which would misplace <receiver>;
-# extra_manifest_application_xml is not a supported buildozer spec key).
+# The Android workflow injects this fragment inside <application> in the pinned
+# python-for-android SDL2 manifest template before packaging.
 android.api = 36
 android.minapi = 24
 android.ndk = 28c
