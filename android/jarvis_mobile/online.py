@@ -102,7 +102,7 @@ class OnlineAssistant:
             detail = " ".join(detail.split())[:240]
             suffix = f" Detalhe: {detail}" if detail else ""
             if exc.code in (401, 403):
-                raise OnlineAssistantError(f"A API recusou a chave ou a permissão (HTTP {exc.code}).{suffix}") from None
+                raise OnlineAssistantError(f"A API recusou a chave de API ou a permissão (HTTP {exc.code}).{suffix}") from None
             if exc.code == 404:
                 raise OnlineAssistantError(f"Endpoint ou modelo não encontrado (HTTP 404). Confira o modelo selecionado.{suffix}") from None
             if exc.code == 429:
