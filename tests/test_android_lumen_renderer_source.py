@@ -48,3 +48,12 @@ def test_lumen_shader_contains_spatial_orbits_and_reactive_particles():
     assert "float touchHalo" in source
     assert "for (int i = 0; i < 7; i++)" in source
     assert "motes += exp(-dot(delta, delta) * 2200.0)" in source
+
+
+
+def test_lumen_state_changes_are_eased_over_multiple_frames():
+    source = RENDERER.read_text(encoding="utf-8")
+    assert "self.target_palette = self.PALETTES[self.mode]" in source
+    assert "self.target_energy =" in source
+    assert "blend = min(1.0, delta * 4.5)" in source
+    assert "current + (target - current) * blend" in source
