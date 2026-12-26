@@ -335,7 +335,9 @@ class JarvisMobileApp(App):
             "DeepSeek": ("https://api.deepseek.com/chat/completions", "deepseek-chat"),
             "Personalizado": (self.online_endpoint, self.online_model),
         }
-        form = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(7))
+        form = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(7),
+                         size_hint_y=None)
+        form.bind(minimum_height=form.setter("height"))
         form.add_widget(Label(text="[b][color=45e7ff]J.A.R.V.I.S  /  AI MATRIX[/color][/b]",
             markup=True, size_hint_y=None, height=dp(32), font_size="16sp"))
         form.add_widget(Label(text="[color=8ab9ca]SELECIONE O PROVEDOR E GERENCIE SUAS CHAVES[/color]",
@@ -370,13 +372,18 @@ class JarvisMobileApp(App):
         form.add_widget(Label(text="Cadastre várias chaves por provedor e alterne entre elas. "
             "As credenciais ficam somente na memória desta sessão.",
             size_hint_y=None, height=dp(42), font_size="9sp", color=(0.65, 0.8, 0.88, 1)))
+        scroll = ScrollView(size_hint=(1, 1), do_scroll_x=False, bar_width=dp(3),
+                            scroll_type=["bars", "content"])
+        scroll.add_widget(form)
+        content = BoxLayout(orientation="vertical", spacing=dp(7), padding=dp(4))
+        content.add_widget(scroll)
         buttons = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(7))
         cancel = Button(text="FECHAR")
         save_key = Button(text="＋ SALVAR CHAVE")
         activate = Button(text="CONECTAR", background_color=(0.02, 0.42, 0.68, 1))
         buttons.add_widget(cancel); buttons.add_widget(save_key); buttons.add_widget(activate)
-        form.add_widget(buttons)
-        popup = Popup(title="JARVIS / MULTI-IA", content=form, size_hint=(0.96, 0.9),
+        content.add_widget(buttons)
+        popup = Popup(title="JARVIS / MULTI-IA", content=content, size_hint=(0.96, 0.9),
                       auto_dismiss=False)
         popup.bind(on_dismiss=lambda *_: setattr(Window, "softinput_mode", previous_softinput_mode))
         cancel.bind(on_release=lambda *_: popup.dismiss())
