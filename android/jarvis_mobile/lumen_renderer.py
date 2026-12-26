@@ -93,16 +93,19 @@ vec2 raymarchLumen(vec2 uv, float time, float aspect) {
         travel += max(sampleData.x * 0.82, 0.012);
         if (travel > 5.5) break;
     }
-    vec3 normal = lumenNormal(position, time);
-    vec3 lightDirection = normalize(vec3(-0.48, 0.72, 0.62));
-    vec3 viewDirection = normalize(origin - position);
-    vec3 halfDirection = normalize(lightDirection + viewDirection);
-    float diffuse = max(dot(normal, lightDirection), 0.0);
-    float specular = pow(max(dot(normal, halfDirection), 0.0), 36.0);
-    float fresnel = pow(1.0 - max(dot(normal, viewDirection), 0.0), 2.2);
-    float edgeLight = hit * (
-        0.16 + 0.48 * diffuse + 0.62 * specular + 0.38 * fresnel
-    );
+    float edgeLight = 0.0;
+    // Surface normals require six additional SDF evaluations. Only calculate
+    // lighting after a ray actually hits the geometry.
+    if (hit > 0.5) {
+        vec3 normal = lumenNormal(position, time);
+        vec3 lightDirection = normalize(vec3(-0.48, 0.72, 0.62));
+        vec3 viewDirection = normalize(origin - position);
+        vec3 halfDirection = normalize(lightDirection + viewDirection);
+        float diffuse = max(dot(normal, lightDirection), 0.0);
+        float specular = pow(max(dot(normal, halfDirection), 0.0), 36.0);
+        float fresnel = pow(1.0 - max(dot(normal, viewDirection), 0.0), 2.2);
+        edgeLight = 0.16 + 0.48 * diffuse + 0.62 * specular + 0.38 * fresnel;
+    }
     return vec2(edgeLight, material);
 }
 
