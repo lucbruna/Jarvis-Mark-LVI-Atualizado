@@ -4,6 +4,7 @@ import math
 import threading
 from kivy.app import App
 from kivy.clock import Clock
+from kivy.core.window import Window
 from kivy.graphics import Color, Ellipse, Line, Rectangle
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
@@ -291,43 +292,71 @@ class JarvisMobileApp(App):
         self.voice.speak(result.message)
 
     def _open_online_settings(self):
-        panel = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(8))
-        panel.add_widget(Label(
-            text="CONFIGURAR INTELIGÊNCIA ONLINE",
-            size_hint_y=None, height=dp(30), color=(0.45, 0.9, 1, 1),
+        # Keep the Android keyboard from covering the API fields and action buttons.
+        previous_softinput_mode = Window.softinput_mode
+        Window.softinput_mode = "below_target"
+
+        form = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(8),
+                         size_hint_y=None)
+        form.bind(minimum_height=form.setter("height"))
+        form.add_widget(Label(
+            text="[b]CONFIGURAR INTELIGÊNCIA ONLINE[/b]",
+            markup=True, size_hint_y=None, height=dp(34),
+            color=(0.45, 0.9, 1, 1),
         ))
         endpoint = TextInput(
             text=self.online_endpoint, multiline=False, size_hint_y=None,
-            height=dp(43), hint_text="Endpoint HTTPS compatível com Chat Completions",
+            height=dp(48), font_size="14sp",
+            hint_text="https://.../v1/chat/completions",
         )
         model = TextInput(
             text=self.online_model, multiline=False, size_hint_y=None,
-            height=dp(43), hint_text="Nome do modelo",
+            height=dp(48), font_size="14sp", hint_text="Nome do modelo",
         )
         api_key = TextInput(
             text="", multiline=False, password=True, size_hint_y=None,
-            height=dp(43), hint_text="Chave API (não será salva no aparelho)",
+            height=dp(48), font_size="14sp",
+            hint_text="Cole sua chave API aqui",
         )
-        panel.add_widget(Label(text="ENDPOINT HTTPS", size_hint_y=None, height=dp(18)))
-        panel.add_widget(endpoint)
-        panel.add_widget(Label(text="MODELO", size_hint_y=None, height=dp(18)))
-        panel.add_widget(model)
-        panel.add_widget(Label(text="CHAVE DE API", size_hint_y=None, height=dp(18)))
-        panel.add_widget(api_key)
-        panel.add_widget(Label(
-            text="A chave fica apenas na memória desta sessão. Use somente um provedor confiável.",
-            size_hint_y=None, height=dp(34), font_size="10sp",
+        for caption, field in (
+            ("ENDPOINT HTTPS", endpoint),
+            ("MODELO", model),
+            ("CHAVE DE API", api_key),
+        ):
+            form.add_widget(Label(
+                text=caption, size_hint_y=None, height=dp(20),
+                color=(0.45, 0.78, 0.9, 1), font_size="10sp",
+                halign="left",
+            ))
+            form.add_widget(field)
+        form.add_widget(Label(
+            text="A chave fica somente na memória desta sessão. "
+                 "A conexão não altera o painel principal do JARVIS.",
+            size_hint_y=None, height=dp(42), font_size="10sp",
+            color=(0.72, 0.82, 0.88, 1),
         ))
-        buttons = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
+
+        scroll = ScrollView(size_hint=(1, 1), do_scroll_x=False,
+                            bar_width=dp(3), scroll_type=["bars", "content"])
+        scroll.add_widget(form)
+        content = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(4))
+        content.add_widget(scroll)
+        buttons = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
         cancel = Button(text="CANCELAR")
         activate = Button(text="CONECTAR", background_color=(0.02, 0.42, 0.68, 1))
         buttons.add_widget(cancel)
         buttons.add_widget(activate)
-        panel.add_widget(buttons)
+        content.add_widget(buttons)
+
         popup = Popup(
-            title="JARVIS / CONEXÃO IA", content=panel,
-            size_hint=(0.94, 0.78), auto_dismiss=False,
+            title="JARVIS / CONEXÃO IA", content=content,
+            size_hint=(0.96, 0.86), auto_dismiss=False,
         )
+
+        def restore_keyboard_mode(*_):
+            Window.softinput_mode = previous_softinput_mode
+
+        popup.bind(on_dismiss=restore_keyboard_mode)
         cancel.bind(on_release=lambda *_: popup.dismiss())
 
         def activate_online(*_):
@@ -346,12 +375,12 @@ class JarvisMobileApp(App):
             self.online_model = model.text.strip()
             api_key.text = ""
             self.online_history.clear()
+            self.online_button.text = "IA  •"
             popup.dismiss()
-            self._status("IA ONLINE CONFIGURADA • CHAVE SOMENTE EM MEMÓRIA")
+            self._status("IA ONLINE CONFIGURADA • HUD MANTIDO • CHAVE EM MEMÓRIA")
 
         activate.bind(on_release=activate_online)
         popup.open()
-
 
     def _open_desktop_settings(self):
         panel = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(8))
