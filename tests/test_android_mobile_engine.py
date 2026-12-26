@@ -144,7 +144,7 @@ def test_online_assistant_sends_compatible_request_and_returns_answer(monkeypatc
         def read(self, _limit):
             return '{"choices":[{"message":{"content":"Olá! Como posso ajudar?"}}]}'.encode("utf-8")
 
-    def fake_urlopen(request, timeout):
+    def fake_urlopen(request, timeout, context=None):
         captured["url"] = request.full_url
         captured["headers"] = request.headers
         captured["body"] = json.loads(request.data.decode("utf-8"))
@@ -169,7 +169,7 @@ def test_online_assistant_sends_compatible_request_and_returns_answer(monkeypatc
 def test_online_assistant_sanitizes_authentication_and_rate_limit_errors(monkeypatch):
     import jarvis_mobile.online as online_module
 
-    def unauthorized(_request, timeout):
+    def unauthorized(_request, timeout, context=None):
         raise HTTPError("https://example.com", 401, "unauthorized", {}, None)
 
     monkeypatch.setattr(online_module, "urlopen", unauthorized)
