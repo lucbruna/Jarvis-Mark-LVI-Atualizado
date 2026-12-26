@@ -42,7 +42,7 @@ def test_packaged_wake_word_installer_uses_compatible_python():
     wake = (ROOT / "core" / "wake_word.py").read_text(encoding="utf-8")
     assert "import shutil" in wake
     assert "shutil.which(\"py\")" in wake
-    assert 'candidates.append([launcher, "-3.11", "-m", "pip"])' in wake
+    assert 'candidates.append([launcher, "-3.11-64", "-m", "pip"])' in wake
     assert "Python 3.11 (64-bit)" in wake
     assert '"--only-binary=:all:"' in wake
     assert '"--target", str(target), "openwakeword"' in wake
