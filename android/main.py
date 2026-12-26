@@ -15,6 +15,7 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 from kivy.uix.widget import Widget
 from kivy.uix.popup import Popup
+from kivy.uix.spinner import Spinner
 
 from jarvis_mobile.engine import MobileEngine
 from jarvis_mobile.voice import AndroidVoice
@@ -29,6 +30,7 @@ class ReactorCore(Widget):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.phase = 0.0
+        self.mode = "STANDBY"
         self._animation_event = None
         self.bind(pos=self.redraw, size=self.redraw)
         self.resume_animation()
@@ -50,7 +52,7 @@ class ReactorCore(Widget):
         self.canvas.clear()
         cx, cy = self.center
         radius = min(self.width, self.height) * 0.37
-        pulse = 1.0 + 0.035 * math.sin(math.radians(self.phase * 2.0))
+        pulse = 1.0 + 0.055 * math.sin(math.radians(self.phase * 2.0))
         with self.canvas:
             Color(0.04, 0.62, 0.92, 0.08)
             Ellipse(pos=(cx - radius * 1.35, cy - radius * 1.35),
@@ -79,8 +81,37 @@ class ReactorCore(Widget):
             Color(0.02, 0.12, 0.22, 1)
             Ellipse(pos=(cx - radius * 0.27, cy - radius * 0.27),
                     size=(radius * 0.54, radius * 0.54))
+            Color(0.12, 0.78, 1.0, 0.62)
+            Line(circle=(cx, cy, radius * 1.34, self.phase * 0.55,
+                         self.phase * 0.55 + 155), width=1.0)
+            Color(0.22, 0.86, 1.0, 0.38)
+            Line(circle=(cx, cy, radius * 1.08, -self.phase * 1.15,
+                         205 - self.phase * 1.15), width=1.0)
+            for index in range(48):
+                angle = math.radians(index * 7.5 + self.phase * 0.28)
+                inner = radius * (1.42 if index % 4 == 0 else 1.46)
+                outer = radius * (1.52 if index % 4 == 0 else 1.49)
+                Color(0.20, 0.82, 1.0, 0.68 if index % 4 == 0 else 0.24)
+                Line(points=[cx + math.cos(angle) * inner, cy + math.sin(angle) * inner,
+                             cx + math.cos(angle) * outer, cy + math.sin(angle) * outer],
+                     width=1.0)
+            for index in range(3):
+                angle = math.radians(self.phase * (1.0 if index % 2 else -0.72) + index * 120)
+                orbit = radius * (0.62 + index * 0.19)
+                px = cx + math.cos(angle) * orbit
+                py = cy + math.sin(angle) * orbit * 0.72
+                Color(0.36, 0.94, 1.0, 0.92)
+                Ellipse(pos=(px - dp(2.5), py - dp(2.5)), size=(dp(5), dp(5)))
+                Color(0.18, 0.72, 1.0, 0.24)
+                Line(points=[cx, cy, px, py], width=0.65)
             Color(0.42, 0.94, 1.0, 0.95)
             Line(circle=(cx, cy, radius * 0.2), width=1.1)
+            Color(0.02, 0.08, 0.15, 0.92)
+            Ellipse(pos=(cx - radius * 0.17, cy - radius * 0.17),
+                    size=(radius * 0.34, radius * 0.34))
+            Color(0.48, 0.96, 1.0, 0.96)
+            Line(points=[cx - radius * 0.12, cy, cx, cy + radius * 0.12,
+                         cx + radius * 0.12, cy], width=1.35)
 
 
 class JarvisMobileApp(App):
@@ -91,6 +122,8 @@ class JarvisMobileApp(App):
         self.online_assistant = None
         self.online_endpoint = OnlineAssistant.DEFAULT_ENDPOINT
         self.online_model = "gpt-4o-mini"
+        self.online_provider = "OpenAI"
+        self.online_profiles = {}
         self.online_history = []
         self.online_busy = False
         self.online_generation = 0
@@ -155,13 +188,13 @@ class JarvisMobileApp(App):
                                    font_size="8sp", size_hint_x=None, width=dp(94)))
         body.add_widget(telemetry)
 
-        hero = panel(dp(270), padding=(dp(8), dp(8)), spacing=dp(1))
-        hero.add_widget(Label(text="[color=39cfff]REACTOR CORE[/color]  "
-                                   "[color=557f99]//[/color] [color=75a9bd]STANDBY[/color]",
+        hero = panel(dp(310), padding=(dp(8), dp(8)), spacing=dp(1))
+        hero.add_widget(Label(text="[color=39cfff]HOLOGRAPHIC INTERFACE[/color]  "
+                                   "[color=557f99]//[/color] [color=75a9bd]NEURAL CORE[/color]",
                               markup=True, size_hint_y=None, height=dp(22), font_size="9sp"))
-        self.reactor_core = ReactorCore(size_hint_y=None, height=dp(205))
+        self.reactor_core = ReactorCore(size_hint_y=None, height=dp(238))
         hero.add_widget(self.reactor_core)
-        hero.add_widget(Label(text="[color=4d9db8]SISTEMA AUTÔNOMO  •  AGUARDANDO COMANDO[/color]",
+        hero.add_widget(Label(text="[color=4d9db8]◈  J.A.R.V.I.S  /  PROJEÇÃO HOLOGRÁFICA ATIVA  ◈[/color]",
                               markup=True, size_hint_y=None, height=dp(20), font_size="8sp"))
         body.add_widget(hero)
 
@@ -292,93 +325,97 @@ class JarvisMobileApp(App):
         self.voice.speak(result.message)
 
     def _open_online_settings(self):
-        # Keep the Android keyboard from covering the API fields and action buttons.
         previous_softinput_mode = Window.softinput_mode
         Window.softinput_mode = "below_target"
-
-        form = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(8),
-                         size_hint_y=None)
-        form.bind(minimum_height=form.setter("height"))
-        form.add_widget(Label(
-            text="[b]CONFIGURAR INTELIGÊNCIA ONLINE[/b]",
-            markup=True, size_hint_y=None, height=dp(34),
-            color=(0.45, 0.9, 1, 1),
-        ))
-        endpoint = TextInput(
-            text=self.online_endpoint, multiline=False, size_hint_y=None,
-            height=dp(48), font_size="14sp",
-            hint_text="https://.../v1/chat/completions",
-        )
-        model = TextInput(
-            text=self.online_model, multiline=False, size_hint_y=None,
-            height=dp(48), font_size="14sp", hint_text="Nome do modelo",
-        )
-        api_key = TextInput(
-            text="", multiline=False, password=True, size_hint_y=None,
-            height=dp(48), font_size="14sp",
-            hint_text="Cole sua chave API aqui",
-        )
-        for caption, field in (
-            ("ENDPOINT HTTPS", endpoint),
-            ("MODELO", model),
-            ("CHAVE DE API", api_key),
-        ):
-            form.add_widget(Label(
-                text=caption, size_hint_y=None, height=dp(20),
-                color=(0.45, 0.78, 0.9, 1), font_size="10sp",
-                halign="left",
-            ))
-            form.add_widget(field)
-        form.add_widget(Label(
-            text="A chave fica somente na memória desta sessão. "
-                 "A conexão não altera o painel principal do JARVIS.",
-            size_hint_y=None, height=dp(42), font_size="10sp",
-            color=(0.72, 0.82, 0.88, 1),
-        ))
-
-        scroll = ScrollView(size_hint=(1, 1), do_scroll_x=False,
-                            bar_width=dp(3), scroll_type=["bars", "content"])
-        scroll.add_widget(form)
-        content = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(4))
-        content.add_widget(scroll)
-        buttons = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
-        cancel = Button(text="CANCELAR")
+        providers = {
+            "Gemini": ("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "gemini-2.5-flash"),
+            "OpenAI": ("https://api.openai.com/v1/chat/completions", "gpt-4o-mini"),
+            "OpenRouter": ("https://openrouter.ai/api/v1/chat/completions", "openai/gpt-4o-mini"),
+            "Groq": ("https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile"),
+            "DeepSeek": ("https://api.deepseek.com/chat/completions", "deepseek-chat"),
+            "Personalizado": (self.online_endpoint, self.online_model),
+        }
+        form = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(7))
+        form.add_widget(Label(text="[b][color=45e7ff]J.A.R.V.I.S  /  AI MATRIX[/color][/b]",
+            markup=True, size_hint_y=None, height=dp(32), font_size="16sp"))
+        form.add_widget(Label(text="[color=8ab9ca]SELECIONE O PROVEDOR E GERENCIE SUAS CHAVES[/color]",
+            markup=True, size_hint_y=None, height=dp(22), font_size="9sp"))
+        provider = Spinner(text=self.online_provider if self.online_provider in providers else "Gemini",
+            values=tuple(providers.keys()), size_hint_y=None, height=dp(46))
+        endpoint = TextInput(text=self.online_endpoint, multiline=False, size_hint_y=None,
+            height=dp(44), font_size="13sp", hint_text="Endpoint HTTPS")
+        model = TextInput(text=self.online_model, multiline=False, size_hint_y=None,
+            height=dp(44), font_size="13sp", hint_text="Modelo")
+        api_key = TextInput(text="", multiline=False, password=True, size_hint_y=None,
+            height=dp(48), font_size="14sp", hint_text="Cole sua chave API")
+        saved = Spinner(text="CHAVES DESTA SESSÃO", values=(), size_hint_y=None, height=dp(42))
+        def provider_changed(_obj, value):
+            url, model_name = providers.get(value, providers["Gemini"])
+            endpoint.text, model.text = url, model_name
+            profiles = self.online_profiles.get(value, {})
+            saved.values = tuple(profiles.keys())
+            saved.text = "CHAVES DESTA SESSÃO"
+        provider.bind(text=provider_changed)
+        def select_saved(_obj, value):
+            profile = self.online_profiles.get(provider.text, {}).get(value)
+            if profile:
+                endpoint.text, model.text, api_key.text = profile
+        saved.bind(text=select_saved)
+        for caption, widget in (("PROVEDOR", provider), ("ENDPOINT HTTPS", endpoint),
+                                ("MODELO", model), ("CHAVE API", api_key),
+                                ("PERFIS SALVOS NA SESSÃO", saved)):
+            form.add_widget(Label(text=f"[color=54c9e8]{caption}[/color]", markup=True,
+                size_hint_y=None, height=dp(18), font_size="9sp", halign="left"))
+            form.add_widget(widget)
+        form.add_widget(Label(text="Cadastre várias chaves por provedor e alterne entre elas. "
+            "As credenciais ficam somente na memória desta sessão.",
+            size_hint_y=None, height=dp(42), font_size="9sp", color=(0.65, 0.8, 0.88, 1)))
+        buttons = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(7))
+        cancel = Button(text="FECHAR")
+        save_key = Button(text="＋ SALVAR CHAVE")
         activate = Button(text="CONECTAR", background_color=(0.02, 0.42, 0.68, 1))
-        buttons.add_widget(cancel)
-        buttons.add_widget(activate)
-        content.add_widget(buttons)
-
-        popup = Popup(
-            title="JARVIS / CONEXÃO IA", content=content,
-            size_hint=(0.96, 0.86), auto_dismiss=False,
-        )
-
-        def restore_keyboard_mode(*_):
-            Window.softinput_mode = previous_softinput_mode
-
-        popup.bind(on_dismiss=restore_keyboard_mode)
+        buttons.add_widget(cancel); buttons.add_widget(save_key); buttons.add_widget(activate)
+        form.add_widget(buttons)
+        popup = Popup(title="JARVIS / MULTI-IA", content=form, size_hint=(0.96, 0.9),
+                      auto_dismiss=False)
+        popup.bind(on_dismiss=lambda *_: setattr(Window, "softinput_mode", previous_softinput_mode))
         cancel.bind(on_release=lambda *_: popup.dismiss())
-
+        def save_profile(*_):
+            key = api_key.text.strip()
+            if not key:
+                self._status("INFORME UMA CHAVE API ANTES DE SALVAR")
+                return
+            profiles = self.online_profiles.setdefault(provider.text, {})
+            name = f"CHAVE {len(profiles) + 1}"
+            profiles[name] = (endpoint.text.strip(), model.text.strip(), key)
+            saved.values = tuple(profiles.keys())
+            saved.text = name
+            api_key.text = ""
+            self._status(f"{provider.text.upper()} • {name} SALVA NA SESSÃO")
+        save_key.bind(on_release=save_profile)
         def activate_online(*_):
+            key = api_key.text.strip()
+            endpoint_value, model_value = endpoint.text.strip(), model.text.strip()
+            if not key and saved.text in self.online_profiles.get(provider.text, {}):
+                endpoint_value, model_value, key = self.online_profiles[provider.text][saved.text]
             try:
-                assistant = OnlineAssistant(endpoint.text, model.text, api_key.text)
+                assistant = OnlineAssistant(endpoint_value, model_value, key)
             except OnlineAssistantError as exc:
                 self._status(str(exc).upper())
                 return
-            previous_assistant = self.online_assistant
+            previous = self.online_assistant
             self.online_generation += 1
             self.online_busy = False
-            if previous_assistant is not None:
-                previous_assistant.close()
+            if previous is not None:
+                previous.close()
             self.online_assistant = assistant
-            self.online_endpoint = endpoint.text.strip()
-            self.online_model = model.text.strip()
-            api_key.text = ""
+            self.online_endpoint, self.online_model = endpoint_value, model_value
+            self.online_provider = provider.text
             self.online_history.clear()
-            self.online_button.text = "IA  •"
+            api_key.text = ""
+            self.online_button.text = "IA •"
             popup.dismiss()
-            self._status("IA ONLINE CONFIGURADA • HUD MANTIDO • CHAVE EM MEMÓRIA")
-
+            self._status(f"{provider.text.upper()} ONLINE • HUD HOLOGRÁFICO PRESERVADO")
         activate.bind(on_release=activate_online)
         popup.open()
 
