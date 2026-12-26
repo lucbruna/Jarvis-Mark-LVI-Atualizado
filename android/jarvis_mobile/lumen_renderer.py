@@ -26,18 +26,6 @@ float sdSphere(vec3 p, float radius) {
     return length(p) - radius;
 }
 
-vec3 lumenNormal(vec3 p, float time) {
-    float epsilon = 0.004;
-    vec3 gradient = vec3(
-        lumenScene(p + vec3(epsilon, 0.0, 0.0), time).x
-            - lumenScene(p - vec3(epsilon, 0.0, 0.0), time).x,
-        lumenScene(p + vec3(0.0, epsilon, 0.0), time).x
-            - lumenScene(p - vec3(0.0, epsilon, 0.0), time).x,
-        lumenScene(p + vec3(0.0, 0.0, epsilon), time).x
-            - lumenScene(p - vec3(0.0, 0.0, epsilon), time).x
-    );
-    return normalize(gradient);
-}
 
 float sdTorus(vec3 p, vec2 torus) {
     return length(vec2(length(p.xz) - torus.x, p.y)) - torus.y;
@@ -71,6 +59,19 @@ vec2 lumenScene(vec3 p, float time) {
     if (ringB < result.x) result = vec2(ringB, 2.0);
     if (core < result.x) result = vec2(core, 3.0);
     return result;
+}
+
+vec3 lumenNormal(vec3 p, float time) {
+    float epsilon = 0.004;
+    vec3 gradient = vec3(
+        lumenScene(p + vec3(epsilon, 0.0, 0.0), time).x
+            - lumenScene(p - vec3(epsilon, 0.0, 0.0), time).x,
+        lumenScene(p + vec3(0.0, epsilon, 0.0), time).x
+            - lumenScene(p - vec3(0.0, epsilon, 0.0), time).x,
+        lumenScene(p + vec3(0.0, 0.0, epsilon), time).x
+            - lumenScene(p - vec3(0.0, 0.0, epsilon), time).x
+    );
+    return normalize(gradient);
 }
 
 vec2 raymarchLumen(vec2 uv, float time, float aspect) {
