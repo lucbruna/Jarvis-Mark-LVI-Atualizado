@@ -131,7 +131,9 @@ class LumenFieldGPU(Widget):
         self.phase = 0.0
         self.mode = "STANDBY"
         self.palette = self.PALETTES["STANDBY"]
+        self.target_palette = self.palette
         self.energy = 0.32
+        self.target_energy = self.energy
         self.focus = (0.5, 0.5)
         self._animation_event = None
 
@@ -160,15 +162,14 @@ class LumenFieldGPU(Widget):
 
     def set_mode(self, mode):
         self.mode = mode if mode in self.PALETTES else "STANDBY"
-        self.palette = self.PALETTES[self.mode]
-        self.energy = {
+        self.target_palette = self.PALETTES[self.mode]
+        self.target_energy = {
             "STANDBY": 0.32,
             "LISTENING": 0.92,
             "THINKING": 0.68,
             "SPEAKING": 0.78,
             "ALERT": 1.0,
         }[self.mode]
-        self._sync_uniforms()
 
     def pause_animation(self):
         if self._animation_event is not None:
@@ -180,8 +181,18 @@ class LumenFieldGPU(Widget):
             self._animation_event = Clock.schedule_interval(self._tick, 1.0 / 30.0)
 
     def _tick(self, dt):
-        self.phase = (self.phase + min(max(float(dt), 0.0), 0.1)) % 10000.0
+        delta = min(max(float(dt), 0.0), 0.1)
+        self.phase = (self.phase + delta) % 10000.0
+        # Ease palette and energy changes instead of snapping between modes.
+        blend = min(1.0, delta * 4.5)
+        self.palette = tuple(
+            current + (target - current) * blend
+            for current, target in zip(self.palette, self.target_palette)
+        )
+        self.energy += (self.target_energy - self.energy) * blend
         self.canvas["u_time"] = float(self.phase)
+        self.canvas["u_accent"] = self.palette
+        self.canvas["u_energy"] = float(self.energy)
 
     def on_touch_down(self, touch):
         if self.collide_point(*touch.pos):
