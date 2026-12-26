@@ -5,7 +5,7 @@ Este aplicativo é uma implementação separada do desktop PyQt6. O Android mant
 ## Recursos desta primeira base
 
 - Interface Kivy vertical, adaptada a celular.
-- Campo LUMEN renderizado por shader GLSL na GPU via Kivy RenderContext: fitas de luz, topografia animada, arcos orbitais, núcleo luminoso, partículas móveis, halo reativo ao toque e estados dinâmicos de voz/IA.
+- Campo LUMEN renderizado por shader GLSL na GPU via Kivy RenderContext: fitas de luz, topografia animada, arcos orbitais, núcleo luminoso, partículas móveis, halo reativo ao toque e estados dinâmicos de voz/IA com transições de cor e energia suavizadas.
 - Renderização em uma superfície GPU por quadro, com atualização de uniforms a 30 FPS e pausa ao sair do app. O shader GLES 2.0 também é compilado em CI com `glslangValidator` para detectar erros de sintaxe antes do APK.
 - Núcleo offline com data, hora e tarefas persistidas localmente.
 - Reconhecimento de fala do Android em português (serviço de reconhecimento do dispositivo).
