@@ -187,7 +187,23 @@ jobs:
           else:
               config = config.replace("[app]\n", f"[app]\n{setting}\n", 1)
           spec.write_text(config, encoding="utf-8")
-          print("Pinned python-for-android source prepared with ThorVG's bundled PNG loader")
+          # buildozer exposes only root-level extra_manifest_xml, but <receiver>
+          # must live inside <application>. Inject the fragment into p4a's sdl2
+          # template (pinned commit) so the manifest merger sees valid XML.
+          import os
+          manifest = p4a_dir / "pythonforandroid/bootstraps/_sdl_common/build/templates/AndroidManifest.tmpl.xml"
+          fragment = Path(os.environ["GITHUB_WORKSPACE"]) / "android/src/android/manifest_application.xml"
+          mtxt = manifest.read_text(encoding="utf-8")
+          marker = "    {{ args.extra_manifest_application_xml }}"
+          if marker not in mtxt:
+              raise SystemExit("p4a manifest application-xml marker not found")
+          frag = fragment.read_text(encoding="utf-8").rstrip()
+          if "<receiver" not in frag:
+              raise SystemExit("manifest fragment missing <receiver>")
+          if frag not in mtxt:
+              mtxt = mtxt.replace(marker, frag + "\n" + marker, 1)
+              manifest.write_text(mtxt, encoding="utf-8")
+          print("Pinned python-for-android source prepared with ThorVG's bundled PNG loader and app-manifest receivers")
           PY
       - name: Build debug APK
         working-directory: android
