@@ -6,7 +6,10 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 import ssl
 
-import certifi
+try:
+    import certifi
+except ImportError:  # Host-side tests may use the system trust store.
+    certifi = None
 
 
 class OnlineAssistantError(RuntimeError):
@@ -82,7 +85,9 @@ class OnlineAssistant:
             method="POST",
         )
         try:
-            tls_context = ssl.create_default_context(cafile=certifi.where())
+            tls_context = ssl.create_default_context(
+                cafile=certifi.where() if certifi is not None else None
+            )
             with urlopen(request, timeout=self.timeout, context=tls_context) as response:
                 payload = json.loads(response.read(1_000_000).decode("utf-8"))
         except HTTPError as exc:
