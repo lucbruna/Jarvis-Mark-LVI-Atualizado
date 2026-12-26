@@ -108,10 +108,25 @@ class OnlineAssistant:
             if exc.code == 429:
                 raise OnlineAssistantError(f"Limite de uso da API atingido (HTTP 429).{suffix}") from None
             raise OnlineAssistantError(f"A API respondeu com erro HTTP {exc.code}.{suffix}") from None
-        except ssl.SSLCertVerificationError:
-            raise OnlineAssistantError("Falha ao validar o certificado HTTPS. Atualize os certificados do app e tente novamente.") from None
-        except (URLError, TimeoutError, OSError):
-            raise OnlineAssistantError("Não foi possível conectar à IA. Verifique a internet e tente novamente.") from None
+        except ssl.SSLCertVerificationError as exc:
+            reason = getattr(exc, "verify_message", "") or str(exc)
+            reason = " ".join(reason.split())[:180]
+            suffix = f" Detalhe: {reason}" if reason else ""
+            raise OnlineAssistantError("O Android não confiou no certificado HTTPS do servidor." + suffix) from None
+        except URLError as exc:
+            reason = getattr(exc, "reason", None)
+            if isinstance(reason, ssl.SSLCertVerificationError):
+                detail = getattr(reason, "verify_message", "") or str(reason)
+                detail = " ".join(str(detail).split())[:180]
+                suffix = f" Detalhe: {detail}" if detail else ""
+                raise OnlineAssistantError("Falha de certificado SSL/TLS ao conectar ao Gemini." + suffix) from None
+            if isinstance(reason, ssl.SSLError):
+                detail = " ".join(str(reason).split())[:180]
+                suffix = f" Detalhe: {detail}" if detail else ""
+                raise OnlineAssistantError("Falha na negociação SSL/TLS." + suffix) from None
+            raise OnlineAssistantError("Não foi possível conectar à IA. Verifique internet, data e hora do Android.") from None
+        except (TimeoutError, OSError):
+            raise OnlineAssistantError("Não foi possível conectar à IA. Verifique internet e data/hora do Android.") from None
         except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
             raise OnlineAssistantError("O serviço de IA retornou uma resposta inválida.") from None
 
