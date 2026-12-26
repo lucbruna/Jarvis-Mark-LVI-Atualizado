@@ -370,26 +370,54 @@ class JarvisMobileApp(App):
         def activate_online(*_):
             key = api_key.text.strip()
             endpoint_value, model_value = endpoint.text.strip(), model.text.strip()
-            if not key and saved.text in self.online_profiles.get(provider.text, {}):
-                endpoint_value, model_value, key = self.online_profiles[provider.text][saved.text]
+            provider_value = provider.text
+            if not key and saved.text in self.online_profiles.get(provider_value, {}):
+                endpoint_value, model_value, key = self.online_profiles[provider_value][saved.text]
             try:
                 assistant = OnlineAssistant(endpoint_value, model_value, key)
             except OnlineAssistantError as exc:
                 self._status(str(exc).upper())
                 return
-            previous = self.online_assistant
-            self.online_generation += 1
-            self.online_busy = False
-            if previous is not None:
-                previous.close()
-            self.online_assistant = assistant
-            self.online_endpoint, self.online_model = endpoint_value, model_value
-            self.online_provider = provider.text
-            self.online_history.clear()
-            api_key.text = ""
-            self.online_button.text = "IA •"
-            popup.dismiss()
-            self._status(f"{provider.text.upper()} ONLINE • HUD HOLOGRÁFICO PRESERVADO")
+            if self.online_busy:
+                assistant.close()
+                self._status("AGUARDE A CONSULTA ATUAL À IA")
+                return
+            activate.disabled = True
+            self._status(f"TESTANDO CONEXÃO COM {provider_value.upper()}…")
+
+            def verify_connection():
+                error = None
+                try:
+                    assistant.ask("Responda somente com: JARVIS ONLINE.")
+                except OnlineAssistantError as exc:
+                    error = str(exc)
+                except Exception as exc:
+                    print(f"[Jarvis Mobile] provider verification failure: {exc}")
+                    error = "Falha inesperada ao validar a conexão com a IA."
+                def finish(_dt):
+                    activate.disabled = False
+                    if error:
+                        assistant.close()
+                        self._status(f"{provider_value.upper()}: {error}".upper())
+                        self.response_label.text = error
+                        return
+                    previous = self.online_assistant
+                    self.online_generation += 1
+                    self.online_busy = False
+                    if previous is not None:
+                        previous.close()
+                    self.online_assistant = assistant
+                    self.online_endpoint, self.online_model = endpoint_value, model_value
+                    self.online_provider = provider_value
+                    self.online_history.clear()
+                    api_key.text = ""
+                    self.online_button.text = "IA •"
+                    popup.dismiss()
+                    self._status(f"{provider_value.upper()} CONECTADO E TESTADO")
+                Clock.schedule_once(finish, 0)
+
+            threading.Thread(target=verify_connection, daemon=True,
+                             name="jarvis-ai-connection-test").start()
         activate.bind(on_release=activate_online)
         popup.open()
 
