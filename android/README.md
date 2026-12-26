@@ -5,7 +5,7 @@ Este aplicativo é uma implementação separada do desktop PyQt6. O Android mant
 ## Recursos desta primeira base
 
 - Interface Kivy vertical, adaptada a celular.
-- Campo LUMEN renderizado por shader GLSL na GPU via Kivy RenderContext: fitas de luz, topografia animada, arcos orbitais, núcleo luminoso, partículas móveis, halo reativo ao toque e estados dinâmicos de voz/IA com transições de cor e energia suavizadas.
+- Campo LUMEN renderizado por shader GLSL na GPU via Kivy RenderContext: topografia animada, fitas de luz, arcos orbitais, partículas móveis e geometria 3D procedural por ray marching/SDF (dois toros rotativos e núcleo esférico), com halo reativo ao toque e transições suaves dos estados de voz/IA.
 - Renderização em uma superfície GPU por quadro, com atualização de uniforms a 30 FPS e pausa ao sair do app. O shader GLES 2.0 também é compilado em CI com `glslangValidator` para detectar erros de sintaxe antes do APK.
 - Núcleo offline com data, hora e tarefas persistidas localmente.
 - Reconhecimento de fala do Android em português (serviço de reconhecimento do dispositivo).
@@ -83,4 +83,4 @@ Se o PC estiver desligado, a conexão simplesmente falha com mensagem de indispo
 
 ## Renderização LUMEN
 
-O palco visual usa um fragment shader GLSL executado pelo pipeline gráfico do Kivy. O efeito é uma composição espacial procedural acelerada por GPU, com aparência volumétrica e resposta ao toque; não é uma cena 3D geométrica completa nem uma projeção holográfica física. O shader usa o caminho OpenGL ES 2.0 compatível com Android. A compilação do APK não substitui a validação do shader em diferentes GPUs e aparelhos; essa verificação física continua pendente.
+O palco visual usa um fragment shader GLSL executado pelo pipeline gráfico do Kivy. Além do campo de luz, ele calcula geometria 3D procedural por ray marching de funções de distância assinada (SDF): dois anéis toroidais rotativos e um núcleo esférico, com perspectiva e profundidade. Não é uma malha poligonal 3D nem uma projeção holográfica física. O shader usa o caminho OpenGL ES 2.0 compatível com Android e limite fixo de iterações para manter o custo previsível. A compilação do shader em CI e do APK não substitui a validação de desempenho e imagem em diferentes GPUs e aparelhos; essa verificação física continua pendente.
