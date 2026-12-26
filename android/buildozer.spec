@@ -1,4 +1,4 @@
-﻿[app]
+[app]
 title = JARVIS Mobile
 package.name = jarvismobile
 package.domain = com.lucbruna
