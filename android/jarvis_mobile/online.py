@@ -4,6 +4,9 @@ import json
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
+import ssl
+
+import certifi
 
 
 class OnlineAssistantError(RuntimeError):
@@ -79,15 +82,29 @@ class OnlineAssistant:
             method="POST",
         )
         try:
-            with urlopen(request, timeout=self.timeout) as response:
+            tls_context = ssl.create_default_context(cafile=certifi.where())
+            with urlopen(request, timeout=self.timeout, context=tls_context) as response:
                 payload = json.loads(response.read(1_000_000).decode("utf-8"))
         except HTTPError as exc:
-            # Do not expose response bodies: providers may echo sensitive request data.
+            # Provider error messages help diagnose model, permission and quota issues.
+            # Keep the message short and never include request headers or credentials.
+            detail = ""
+            try:
+                error_payload = json.loads(exc.read(4096).decode("utf-8"))
+                detail = str(error_payload.get("error", {}).get("message", "")).strip()
+            except (ValueError, UnicodeDecodeError, AttributeError, TypeError):
+                pass
+            detail = " ".join(detail.split())[:240]
+            suffix = f" Detalhe: {detail}" if detail else ""
             if exc.code in (401, 403):
-                raise OnlineAssistantError("A chave de API foi recusada. Confira a configuração.") from None
+                raise OnlineAssistantError(f"A API recusou a chave ou a permissão (HTTP {exc.code}).{suffix}") from None
+            if exc.code == 404:
+                raise OnlineAssistantError(f"Endpoint ou modelo não encontrado (HTTP 404). Confira o modelo selecionado.{suffix}") from None
             if exc.code == 429:
-                raise OnlineAssistantError("O serviço de IA atingiu o limite de uso. Tente mais tarde.") from None
-            raise OnlineAssistantError(f"O serviço de IA respondeu com erro HTTP {exc.code}.") from None
+                raise OnlineAssistantError(f"Limite de uso da API atingido (HTTP 429).{suffix}") from None
+            raise OnlineAssistantError(f"A API respondeu com erro HTTP {exc.code}.{suffix}") from None
+        except ssl.SSLCertVerificationError:
+            raise OnlineAssistantError("Falha ao validar o certificado HTTPS. Atualize os certificados do app e tente novamente.") from None
         except (URLError, TimeoutError, OSError):
             raise OnlineAssistantError("Não foi possível conectar à IA. Verifique a internet e tente novamente.") from None
         except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
