@@ -1,0 +1,176 @@
+"""GPU-driven LUMEN field for the standalone Android interface.
+
+The fragment shader creates a layered spatial-light environment in one draw call.
+It is a real-time 2D GPU shader with a volumetric visual illusion, not a 3D mesh.
+"""
+from __future__ import annotations
+
+from kivy.clock import Clock
+from kivy.graphics import Color, Rectangle, RenderContext
+from kivy.metrics import dp
+from kivy.uix.widget import Widget
+
+
+_FRAGMENT_SHADER = r"""
+$HEADER$
+#ifdef GL_ES
+precision mediump float;
+#endif
+
+uniform vec2 u_resolution;
+uniform float u_time;
+uniform vec3 u_accent;
+uniform float u_energy;
+uniform vec2 u_focus;
+
+float lineGlow(float distanceToLine, float width) {
+    return exp(-abs(distanceToLine) / max(width, 0.0005));
+}
+
+void main(void) {
+    vec2 uv = tex_coord0;
+    vec2 p = (uv - vec2(0.5)) * vec2(
+        max(u_resolution.x / max(u_resolution.y, 1.0), 0.5), 1.0
+    );
+    float t = u_time;
+    float focusShift = (u_focus.x - 0.5) * 0.12;
+    float horizon = 0.49 + 0.025 * sin(t * 0.23) + focusShift;
+    float perspective = 1.0 / max(0.16, abs(uv.y - horizon) + 0.055);
+
+    float warp = sin(p.x * 8.2 + t * 0.48)
+               + 0.38 * sin(p.x * 17.0 - t * 0.31 + p.y * 5.0);
+    float contour = sin((uv.y - horizon) * (18.0 + perspective * 7.0)
+                      + warp * 0.20 - t * 0.72);
+    float contourLines = pow(max(0.0, 1.0 - abs(contour)), 12.0);
+
+    float waveA = sin(p.x * 8.0 + t * 0.65 + sin(p.y * 5.0 - t * 0.22));
+    float waveB = sin(p.x * 13.0 - t * 0.38 + p.y * 3.2);
+    float sheet = lineGlow(p.y - 0.12 * waveA - 0.035 * waveB, 0.018);
+    float sheet2 = lineGlow(p.y + 0.19 * waveB + 0.025 * waveA, 0.012);
+
+    float apertureX = 0.5 + 0.035 * sin((uv.y * 6.0) + t * 0.42)
+                            + focusShift * 0.25;
+    float aperture = lineGlow(uv.x - apertureX, 0.0028)
+                   * smoothstep(0.02, 0.22, uv.y)
+                   * (1.0 - smoothstep(0.78, 0.98, uv.y));
+
+    float horizonGlow = exp(-abs(uv.y - horizon) * 16.0);
+    float scan = 0.5 + 0.5 * sin(uv.y * u_resolution.y * 0.32 - t * 2.0);
+    float sideFade = smoothstep(0.0, 0.16, uv.x) * (1.0 - smoothstep(0.84, 1.0, uv.x));
+    float verticalFade = smoothstep(0.0, 0.13, uv.y) * (1.0 - smoothstep(0.86, 1.0, uv.y));
+    float vignette = sideFade * verticalFade;
+
+    vec3 base = vec3(0.004, 0.012, 0.022);
+    vec3 light = u_accent * (
+          0.16 * contourLines
+        + 0.28 * sheet
+        + 0.16 * sheet2
+        + 0.54 * aperture
+        + 0.22 * horizonGlow
+    );
+    float grid = lineGlow(fract((uv.y - horizon) * perspective * 0.72) - 0.5, 0.018);
+    light += u_accent * grid * 0.045 * smoothstep(0.42, 0.95, uv.y);
+    light += vec3(0.22, 0.72, 0.88) * scan * aperture * 0.12;
+
+    float pulse = 0.82 + 0.18 * sin(t * (1.1 + u_energy * 0.7));
+    vec3 color = base + light * vignette * pulse * (0.78 + u_energy * 0.38);
+    gl_FragColor = vec4(color, 1.0) * frag_color;
+}
+"""
+
+
+class LumenFieldGPU(Widget):
+    """Animated shader field; all visual animation runs in the GPU fragment stage."""
+
+    PALETTES = {
+        "STANDBY": (0.16, 0.82, 1.0),
+        "LISTENING": (0.18, 1.0, 0.68),
+        "THINKING": (0.78, 0.46, 1.0),
+        "SPEAKING": (0.22, 0.92, 1.0),
+        "ALERT": (1.0, 0.38, 0.26),
+    }
+
+    def __init__(self, **kwargs):
+        self.canvas = RenderContext(
+            use_parent_projection=True,
+            use_parent_modelview=True,
+        )
+        self.canvas.shader.fs = _FRAGMENT_SHADER
+        super().__init__(**kwargs)
+
+        self.phase = 0.0
+        self.mode = "STANDBY"
+        self.palette = self.PALETTES["STANDBY"]
+        self.energy = 0.32
+        self.focus = (0.5, 0.5)
+        self._animation_event = None
+
+        with self.canvas:
+            Color(1, 1, 1, 1)
+            self._surface = Rectangle(pos=self.pos, size=self.size)
+
+        self.bind(pos=self._sync_geometry, size=self._sync_geometry)
+        self._sync_geometry()
+        self._sync_uniforms()
+        self.resume_animation()
+
+    def _sync_geometry(self, *_):
+        self._surface.pos = self.pos
+        self._surface.size = self.size
+        self._sync_uniforms()
+
+    def _sync_uniforms(self):
+        width = max(float(self.width), 1.0)
+        height = max(float(self.height), 1.0)
+        self.canvas["u_resolution"] = (width, height)
+        self.canvas["u_time"] = float(self.phase)
+        self.canvas["u_accent"] = self.palette
+        self.canvas["u_energy"] = float(self.energy)
+        self.canvas["u_focus"] = self.focus
+
+    def set_mode(self, mode):
+        self.mode = mode if mode in self.PALETTES else "STANDBY"
+        self.palette = self.PALETTES[self.mode]
+        self.energy = {
+            "STANDBY": 0.32,
+            "LISTENING": 0.92,
+            "THINKING": 0.68,
+            "SPEAKING": 0.78,
+            "ALERT": 1.0,
+        }[self.mode]
+        self._sync_uniforms()
+
+    def pause_animation(self):
+        if self._animation_event is not None:
+            self._animation_event.cancel()
+            self._animation_event = None
+
+    def resume_animation(self):
+        if self._animation_event is None:
+            self._animation_event = Clock.schedule_interval(self._tick, 1.0 / 30.0)
+
+    def _tick(self, dt):
+        self.phase = (self.phase + min(max(float(dt), 0.0), 0.1)) % 10000.0
+        self.canvas["u_time"] = float(self.phase)
+
+    def on_touch_down(self, touch):
+        if self.collide_point(*touch.pos):
+            local_x = (touch.x - self.x) / max(self.width, 1.0)
+            local_y = (touch.y - self.y) / max(self.height, 1.0)
+            self.focus = (
+                min(1.0, max(0.0, local_x)),
+                min(1.0, max(0.0, local_y)),
+            )
+            self.canvas["u_focus"] = self.focus
+        return super().on_touch_down(touch)
+
+    def on_touch_move(self, touch):
+        if self.collide_point(*touch.pos) and getattr(touch, "grab_current", None) is self:
+            local_x = (touch.x - self.x) / max(self.width, 1.0)
+            local_y = (touch.y - self.y) / max(self.height, 1.0)
+            self.focus = (
+                min(1.0, max(0.0, local_x)),
+                min(1.0, max(0.0, local_y)),
+            )
+            self.canvas["u_focus"] = self.focus
+        return super().on_touch_move(touch)
