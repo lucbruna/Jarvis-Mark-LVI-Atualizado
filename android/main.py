@@ -566,6 +566,7 @@ class JarvisMobileApp(App):
             ])
             self.online_history = self.online_history[-8:]
             self._status("IA ONLINE PRONTA")
+        self.reminder_scheduler.sync(self.engine.all_reminders())
         self._append_exchange(command, response)
         self.voice.speak(response)
         Clock.schedule_once(lambda _dt: self.reactor_core.set_mode("STANDBY"), 2.5)
@@ -587,7 +588,7 @@ class JarvisMobileApp(App):
 
         def worker():
             try:
-                answer = assistant.ask(command, history)
+                answer = assistant.ask(command, history, tool_executor=self.engine.execute_tool)
                 Clock.schedule_once(
                     lambda _dt: self._finish_online(generation, command, answer=answer), 0
                 )
