@@ -13,10 +13,10 @@ android.add_src = src
 # The Android workflow injects this fragment inside <application> in the pinned
 # python-for-android SDL2 manifest template before packaging.
 android.api = 36
+android.extra_manifest_application_xml = src/android/manifest_application.xml
 android.minapi = 24
 android.ndk = 28c
 android.ndk_api = 24
-android.sdk = 36
 android.sdk_path = /usr/local/lib/android/sdk
 android.skip_update = True
 android.accept_sdk_license = True
