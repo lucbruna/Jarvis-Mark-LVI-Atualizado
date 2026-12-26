@@ -74,13 +74,13 @@ class GlassButton(Button):
         self._glass.opacity = 0.72 if self.state == "down" else 1.0
 
 
-class ReactorCore(Widget):
-    """Núcleo HUD pseudo-3D com anéis em perspectiva, órbitas e partículas."""
+class LumenField(Widget):
+    """Campo de luz cinético proprietário: camadas topológicas em perspectiva."""
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.phase = 0.0
         self.mode = "STANDBY"
-        self.palette = (0.08, 0.72, 1.0)
+        self.palette = (0.16, 0.82, 1.0)
         self._animation_event = None
         self.bind(pos=self.redraw, size=self.redraw)
         self.resume_animation()
@@ -88,10 +88,12 @@ class ReactorCore(Widget):
     def set_mode(self, mode):
         self.mode = mode
         self.palette = {
-            "STANDBY": (0.08, 0.72, 1.0), "LISTENING": (0.12, 1.0, 0.62),
-            "THINKING": (0.72, 0.38, 1.0), "SPEAKING": (0.08, 0.88, 1.0),
-            "ALERT": (1.0, 0.38, 0.22),
-        }.get(mode, (0.08, 0.72, 1.0))
+            "STANDBY": (0.16, 0.82, 1.0),
+            "LISTENING": (0.18, 1.0, 0.68),
+            "THINKING": (0.78, 0.46, 1.0),
+            "SPEAKING": (0.22, 0.92, 1.0),
+            "ALERT": (1.0, 0.38, 0.26),
+        }.get(mode, (0.16, 0.82, 1.0))
         self.redraw()
 
     def pause_animation(self):
@@ -101,73 +103,89 @@ class ReactorCore(Widget):
 
     def resume_animation(self):
         if self._animation_event is None:
-            self._animation_event = Clock.schedule_interval(self._tick, 1 / 24)
+            self._animation_event = Clock.schedule_interval(self._tick, 1 / 20)
 
     def _tick(self, dt):
-        self.phase = (self.phase + dt * 24.0) % 360.0
+        self.phase = (self.phase + dt * 34.0) % 10000.0
         self.redraw()
 
     def redraw(self, *_):
         self.canvas.clear()
+        if self.width <= 1 or self.height <= 1:
+            return
+        x0, y0 = self.pos
+        w, h = self.size
         cx, cy = self.center
-        radius = max(dp(24), min(self.width * 0.31, self.height * 0.39))
         r, g, b = self.palette
-        pulse = 1.0 + 0.035 * math.sin(math.radians(self.phase * 2))
+        phase = self.phase
+        listening = self.mode == "LISTENING"
+        thinking = self.mode == "THINKING"
+        amplitude = 1.28 if listening else (0.72 if thinking else 1.0)
         with self.canvas:
-            # Volumetric halo and floor projection.
-            Color(r, g, b, 0.055)
-            Ellipse(pos=(cx-radius*1.55, cy-radius*1.55), size=(radius*3.1, radius*3.1))
+            # A deep spatial vanishing field replaces the conventional circular reactor.
             Color(r, g, b, 0.10)
-            Ellipse(pos=(cx-radius*1.05, cy-radius*0.34), size=(radius*2.1, radius*0.68))
-            Color(r, g, b, 0.30)
-            Line(ellipse=(cx-radius*1.08, cy-radius*0.31, radius*1.08, radius*0.31), width=1.0)
+            for index in range(9):
+                yy = y0 + h * (0.12 + index * 0.095)
+                Line(points=[x0 + w*0.08, yy, x0 + w*0.92, yy], width=0.45)
 
-            # Three tilted elliptical rings create the 3D gyroscopic silhouette.
-            for ring, tilt, speed, alpha in ((1.22, 0.38, 1.0, 0.78),
-                                              (0.98, 0.58, -0.72, 0.56),
-                                              (0.76, 0.82, 1.35, 0.82)):
+            # Perspective rails converge into a luminous, shifting aperture.
+            for index in range(13):
+                side = -1 if index % 2 == 0 else 1
+                offset = (index // 2) / 6.0
+                Color(r, g, b, 0.12 + (index % 3) * 0.035)
+                Line(points=[
+                    cx + side*w*(0.48 - offset*0.11), y0 + h*0.12,
+                    cx + side*w*(0.035 + offset*0.018), cy + h*0.08,
+                    cx + side*w*(0.11 + offset*0.025), y0 + h*0.91
+                ], width=0.65)
+
+            # Six independent flowing sheets create parallax and a topographic light volume.
+            for layer in range(7):
+                depth = layer / 6.0
                 points = []
-                rotation = math.radians(self.phase * speed)
-                for step in range(97):
-                    angle = math.tau * step / 96
-                    x = math.cos(angle) * radius * ring
-                    y = math.sin(angle) * radius * ring * tilt
-                    px = cx + x * math.cos(rotation) - y * math.sin(rotation)
-                    py = cy + x * math.sin(rotation) + y * math.cos(rotation)
-                    points.extend((px, py))
-                Color(r, g, b, alpha)
-                Line(points=points, width=1.15)
+                for step in range(65):
+                    t = step / 64.0
+                    x = x0 + w*(0.045 + 0.91*t)
+                    envelope = math.sin(math.pi*t) ** 0.72
+                    carrier = math.sin(t*math.tau*1.45 - phase*0.026 + layer*0.72)
+                    secondary = math.sin(t*math.tau*3.1 + phase*0.018 - layer*0.43)
+                    displacement = (carrier*0.105 + secondary*0.028) * h * amplitude
+                    perspective = (depth - 0.5) * h * 0.30
+                    y = cy + perspective + displacement*envelope
+                    points.extend((x, y))
+                alpha = 0.18 + (1.0 - abs(depth-0.5)*1.7)*0.42
+                Color(r, g, b, max(0.08, min(0.68, alpha)))
+                Line(points=points, width=0.75 + (1.0-depth)*0.5)
 
-            # Segmented outer calibration ring.
-            for index in range(72):
-                angle = math.radians(index * 5 + self.phase * 0.32)
-                inner = radius * (1.34 if index % 6 == 0 else 1.39)
-                outer = radius * (1.48 if index % 6 == 0 else 1.43)
-                Color(r, g, b, 0.68 if index % 6 == 0 else 0.22)
-                Line(points=[cx+math.cos(angle)*inner, cy+math.sin(angle)*inner*0.55,
-                             cx+math.cos(angle)*outer, cy+math.sin(angle)*outer*0.55], width=1)
+            # The central seam is an animated light aperture, not a circular core.
+            seam = []
+            for step in range(41):
+                t = step / 40.0
+                y = y0 + h*(0.17 + 0.66*t)
+                x = cx + math.sin(t*math.pi*2 + phase*0.018)*w*0.035
+                seam.extend((x, y))
+            Color(0.72, 0.97, 1.0, 0.92)
+            Line(points=seam, width=1.45)
 
-            # Core glass sphere, luminous rim and animated orbiting nodes.
-            Color(r, g, b, 0.20)
-            Ellipse(pos=(cx-radius*0.58*pulse, cy-radius*0.58*pulse),
-                    size=(radius*1.16*pulse, radius*1.16*pulse))
-            Color(min(1, r*1.6), min(1, g*1.3), min(1, b*1.2), 0.82)
-            Line(circle=(cx, cy, radius*0.48), width=1.5)
-            Color(0.015, 0.075, 0.13, 0.94)
-            Ellipse(pos=(cx-radius*0.43, cy-radius*0.43), size=(radius*0.86, radius*0.86))
-            Color(0.50, 0.94, 1.0, 0.95)
-            Line(circle=(cx, cy, radius*0.22), width=1.2)
-            for index in range(4):
-                angle = math.radians(self.phase * (1 if index % 2 else -0.7) + index*90)
-                orbit = radius * (0.68 + (index % 2)*0.25)
-                px, py = cx+math.cos(angle)*orbit, cy+math.sin(angle)*orbit*0.62
-                Color(0.56, 0.96, 1.0, 0.95)
-                Ellipse(pos=(px-dp(2.5), py-dp(2.5)), size=(dp(5), dp(5)))
-                Color(r, g, b, 0.22)
-                Line(points=[cx, cy, px, py], width=0.7)
-            Color(0.68, 0.97, 1.0, 0.96)
-            Line(points=[cx-radius*0.12, cy, cx, cy+radius*0.12,
-                         cx+radius*0.12, cy], width=1.5)
+            # Floating data motes travel along the field; their positions imply depth.
+            for index in range(18):
+                t = ((index / 18.0) + phase*0.0018) % 1.0
+                envelope = math.sin(math.pi*t)
+                x = x0 + w*(0.10 + 0.80*t)
+                y = cy + math.sin(t*math.tau*1.45 - phase*0.026)*h*0.10*envelope
+                size = dp(1.2 + (index % 3)*0.65)
+                Color(0.70, 0.96, 1.0, 0.28 + envelope*0.58)
+                Ellipse(pos=(x-size, y-size), size=(size*2, size*2))
+
+            # Thin horizon blades and edge markers give the field a physical boundary.
+            for side in (-1, 1):
+                Color(r, g, b, 0.72)
+                Line(points=[cx + side*w*0.39, cy-h*0.31,
+                             cx + side*w*0.47, cy-h*0.31,
+                             cx + side*w*0.47, cy+h*0.31], width=0.9)
+                Color(r, g, b, 0.32)
+                Line(points=[cx + side*w*0.41, cy+h*0.35,
+                             cx + side*w*0.47, cy+h*0.35], width=0.7)
 
 
 class JarvisMobileApp(App):
@@ -232,16 +250,16 @@ class JarvisMobileApp(App):
         body = BoxLayout(orientation="vertical", spacing=dp(10), size_hint_y=None)
         body.bind(minimum_height=body.setter("height"))
 
-        stage = GlassPanel(orientation="vertical", size_hint_y=None, height=dp(350),
+        stage = GlassPanel(orientation="vertical", size_hint_y=None, height=dp(326),
             padding=(dp(10), dp(8)), spacing=dp(2),
             tint=(0.018, 0.075, 0.12, 0.52))
-        stage.add_widget(Label(text="[color=53e5ff]HOLOGRAPHIC COMMAND DECK[/color]   "
+        stage.add_widget(Label(text="[color=53e5ff]LUMEN FIELD  /  SPATIAL INTERFACE[/color]   "
             "[color=78a9bd]//[/color]   [color=9bc5d6]NEURAL INTERFACE[/color]",
             markup=True, size_hint_y=None, height=dp(24), font_size="9sp"))
-        self.reactor_core = ReactorCore(size_hint=(1, 1))
+        self.reactor_core = LumenField(size_hint=(1, 1))
         stage.add_widget(self.reactor_core)
         stage.add_widget(Label(text="[b][color=d6f8ff]J.A.R.V.I.S[/color][/b]   "
-            "[color=53cce9]SYSTEM CORE  /  3D FIELD ACTIVE[/color]",
+            "[color=53cce9]LIVE LIGHT-FIELD  /  SPATIAL MODE[/color]",
             markup=True, size_hint_y=None, height=dp(22), font_size="9sp"))
         body.add_widget(stage)
 
