@@ -1,0 +1,40 @@
+from pathlib import Path
+
+
+RENDERER = (
+    Path(__file__).resolve().parents[1]
+    / "android"
+    / "jarvis_mobile"
+    / "lumen_renderer.py"
+)
+
+
+def test_lumen_renderer_uses_a_gpu_fragment_shader():
+    source = RENDERER.read_text(encoding="utf-8")
+    assert "RenderContext(" in source
+    assert "self.canvas.shader.fs = _FRAGMENT_SHADER" in source
+    assert "gl_FragColor" in source
+    assert "uniform float u_time" in source
+    assert "uniform vec3 u_accent" in source
+
+
+def test_lumen_renderer_updates_uniforms_instead_of_rebuilding_canvas():
+    source = RENDERER.read_text(encoding="utf-8")
+    assert "Clock.schedule_interval(self._tick, 1.0 / 30.0)" in source
+    assert 'self.canvas["u_time"] = float(self.phase)' in source
+    assert "self.canvas.clear()" not in source
+    assert "for step in range(65)" not in source
+
+
+def test_lumen_renderer_keeps_all_jarvis_operating_states():
+    source = RENDERER.read_text(encoding="utf-8")
+    for state in ("STANDBY", "LISTENING", "THINKING", "SPEAKING", "ALERT"):
+        assert f'"{state}"' in source
+
+
+def test_lumen_renderer_has_touch_parallax_and_lifecycle_controls():
+    source = RENDERER.read_text(encoding="utf-8")
+    assert "def on_touch_down(self, touch):" in source
+    assert "def on_touch_move(self, touch):" in source
+    assert "def pause_animation(self):" in source
+    assert "def resume_animation(self):" in source
