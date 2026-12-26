@@ -12,10 +12,6 @@ from kivy.uix.widget import Widget
 
 _FRAGMENT_SHADER = r"""
 $HEADER$
-#ifdef GL_ES
-precision mediump float;
-#endif
-
 uniform vec2 u_resolution;
 uniform float u_time;
 uniform vec3 u_accent;
