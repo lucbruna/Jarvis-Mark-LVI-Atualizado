@@ -18,6 +18,7 @@ CPU. The pretrained wake phrase used here is "Hey Jarvis".
 from __future__ import annotations
 
 import queue
+import shutil
 import subprocess
 import sys
 import threading
@@ -50,10 +51,12 @@ def _activate_optional_packages() -> Path:
     return target
 
 def is_installed() -> bool:
-    """True if the openwakeword package is importable (no model check)."""
+    """True only when openwakeword AND its runtime dependencies can be imported."""
     try:
-        import importlib.util
-        return importlib.util.find_spec("openwakeword") is not None
+        _activate_optional_packages()
+        import openwakeword  # noqa: F401
+        from openwakeword.model import Model  # noqa: F401
+        return True
     except Exception:
         return False
 
@@ -96,33 +99,29 @@ def install_and_download(logger: Callable[[str], None] = print,
         if not is_installed():
             logger("Wake word: installing openwakeword (one-time)…")
             _tell("Wake word: installing openwakeword (one-time)…")
-            # In a Nuitka one-file build sys.executable is the JARVIS EXE,
-            # not Python. Re-running it with '-m pip' triggers Nuitka's
-            # self-execution deployment guard. Use an installed Python runtime.
-            if getattr(sys, "frozen", False) or "__compiled__" in globals():
-                candidates = []
-                launcher = shutil.which("py") if sys.platform == "win32" else None
-                if launcher:
-                    candidates.append([launcher, "-3.11", "-m", "pip"])
-                for name in ("python", "python3"):
-                    interpreter = shutil.which(name)
-                    if interpreter and Path(interpreter).resolve() != Path(sys.executable).resolve():
-                        candidates.append([interpreter, "-m", "pip"])
-                if not candidates:
-                    return False, (
-                        "No external Python interpreter was found. Install Python 3.11 "
-                        "and enable the Python Launcher, then retry Wake Word setup."
-                    )
-                # Install into a persistent directory visible to this
-                # Nuitka app on the next launch. External Python site-packages
-                # are not automatically importable by the packaged executable.
-                target = _optional_packages_dir()
-                target.mkdir(parents=True, exist_ok=True)
-                command = candidates[0] + [
-                    "install", "--upgrade", "--target", str(target), "openwakeword"
-                ]
-            else:
-                command = [sys.executable, "-m", "pip", "install", "openwakeword"]
+            # openwakeword depends on onnxruntime. Windows wheels are not
+            # available for every Python release, so use compatible Python 3.11.
+            # A Nuitka one-file executable is not a Python interpreter either.
+            packaged = getattr(sys, "frozen", False) or "__compiled__" in globals()
+            candidates: list[list[str]] = []
+            launcher = shutil.which("py") if sys.platform == "win32" else None
+            if launcher:
+                candidates.append([launcher, "-3.11", "-m", "pip"])
+            if not packaged and sys.version_info[:2] == (3, 11):
+                candidates.append([sys.executable, "-m", "pip"])
+            if not candidates:
+                return False, (
+                    "Wake Word requires Python 3.11 (64-bit) on Windows. "
+                    "Install Python 3.11 and the Python Launcher, then retry."
+                )
+
+            # Install optional wheels outside the one-file bundle.
+            target = _optional_packages_dir()
+            target.mkdir(parents=True, exist_ok=True)
+            command = candidates[0] + [
+                "install", "--upgrade", "--only-binary=:all:",
+                "--target", str(target), "openwakeword"
+            ]
             r = subprocess.run(
                 command, capture_output=True, text=True,
                 encoding="utf-8", errors="replace",
@@ -140,6 +139,13 @@ def install_and_download(logger: Callable[[str], None] = print,
                     f"(Python {sys.version.split()[0]}, {sys.platform}):\n{detail}"
                 )
                 return False, f"pip install failed:\n{detail}"
+            _activate_optional_packages()
+            if not is_installed():
+                return False, (
+                    "openwakeword was downloaded, but its runtime dependencies "
+                    "could not be imported. Confirm Python 3.11 (64-bit) and "
+                    "the ONNX Runtime wheel are available."
+                )
         # Download the pretrained melspectrogram/embedding + wake models.
         logger("Wake word: downloading models…")
         _tell("Wake word: downloading models…")
