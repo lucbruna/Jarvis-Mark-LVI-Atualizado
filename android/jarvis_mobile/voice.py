@@ -36,8 +36,20 @@ class AndroidVoice:
             from kivy.clock import Clock
 
             if not check_permission(Permission.RECORD_AUDIO):
-                request_permissions([Permission.RECORD_AUDIO])
-                self.on_status("PERMISSÃO DE MICROFONE: AUTORIZE E TOQUE NOVAMENTE")
+                def permission_result(_permissions, grants):
+                    granted = bool(grants) and all(bool(value) for value in grants)
+                    if granted and not self._closed and not self._paused:
+                        Clock.schedule_once(lambda _dt: self.listen(), 0)
+                    else:
+                        Clock.schedule_once(
+                            lambda _dt: self.on_status(
+                                "PERMISSÃO DE MICROFONE NEGADA. AUTORIZE NAS CONFIGURAÇÕES DO APP."
+                            ),
+                            0,
+                        )
+
+                self.on_status("AGUARDANDO PERMISSÃO DO MICROFONE…")
+                request_permissions([Permission.RECORD_AUDIO], permission_result)
                 return
 
             SpeechRecognizer = autoclass("android.speech.SpeechRecognizer")
