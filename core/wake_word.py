@@ -106,7 +106,7 @@ def install_and_download(logger: Callable[[str], None] = print,
             candidates: list[list[str]] = []
             launcher = shutil.which("py") if sys.platform == "win32" else None
             if launcher:
-                candidates.append([launcher, "-3.11", "-m", "pip"])
+                candidates.append([launcher, "-3.11-64", "-m", "pip"])
             if not packaged and sys.version_info[:2] == (3, 11):
                 candidates.append([sys.executable, "-m", "pip"])
             if not candidates:
