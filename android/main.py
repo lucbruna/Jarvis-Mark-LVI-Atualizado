@@ -9,6 +9,7 @@ from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.label import Label
+from kivy.uix.gridlayout import GridLayout
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 from kivy.uix.widget import Widget
@@ -101,100 +102,140 @@ class JarvisMobileApp(App):
             on_status=lambda value: Clock.schedule_once(lambda _dt: self._status(value), 0),
         )
 
-        root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(9))
+        root = BoxLayout(orientation="vertical", padding=(dp(12), dp(10)), spacing=dp(8))
         with root.canvas.before:
-            Color(0.012, 0.022, 0.052, 1)
+            Color(0.008, 0.016, 0.035, 1)
             self._bg = Rectangle(pos=root.pos, size=root.size)
         root.bind(pos=self._sync_bg, size=self._sync_bg)
 
-        header = BoxLayout(size_hint_y=None, height=dp(54), orientation="vertical", spacing=0)
-        header.add_widget(Label(
-            text="[b]J A R V I S[/b]", markup=True, font_size="25sp",
-            color=(0.78, 0.94, 1, 1), halign="center",
-        ))
-        header.add_widget(Label(
-            text="[color=36cfff]M O B I L E   / /   A U T O N O M O[/color]",
-            markup=True, font_size="9sp", halign="center",
-        ))
+        header = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
+        brand = BoxLayout(orientation="vertical", spacing=0)
+        brand.add_widget(Label(text="[b]J.A.R.V.I.S[/b]", markup=True, font_size="21sp",
+                               color=(0.72, 0.94, 1, 1), halign="left", valign="middle"))
+        brand.add_widget(Label(text="[color=39cfff]MOBILE COMMAND SYSTEM  /  V 1.0[/color]",
+                               markup=True, font_size="8sp", halign="left"))
+        header.add_widget(brand)
+        header.add_widget(Widget())
+        self.online_button = Button(text="IA", size_hint=(None, 1), width=dp(46),
+            background_normal="", background_down="", background_color=(0.025, 0.13, 0.2, 1),
+            color=(0.42, 0.88, 1, 1), font_size="12sp")
+        self.online_button.bind(on_release=lambda *_: self._open_online_settings())
+        self.pc_button = Button(text="PC", size_hint=(None, 1), width=dp(46),
+            background_normal="", background_down="", background_color=(0.025, 0.13, 0.2, 1),
+            color=(0.42, 0.88, 1, 1), font_size="12sp")
+        self.pc_button.bind(on_release=lambda *_: self._open_desktop_settings())
+        header.add_widget(self.online_button)
+        header.add_widget(self.pc_button)
         root.add_widget(header)
 
-        self.status = Label(
-            text="● NÚCLEO LOCAL PRONTO", color=(0.2, 0.9, 1, 1),
-            size_hint_y=None, height=dp(25), font_size="11sp",
-        )
-        root.add_widget(self.status)
         self.reminder_scheduler = AndroidReminderScheduler(
-            on_status=lambda value: Clock.schedule_once(
-                lambda _dt: self._status(value), 0
-            )
+            on_status=lambda value: Clock.schedule_once(lambda _dt: self._status(value), 0)
         )
 
-        self.reactor_core = ReactorCore(size_hint_y=None, height=dp(178))
-        root.add_widget(self.reactor_core)
+        def panel(height, padding=dp(10), spacing=dp(5)):
+            widget = BoxLayout(orientation="vertical", padding=padding, spacing=spacing,
+                               size_hint_y=None, height=height)
+            with widget.canvas.before:
+                Color(0.018, 0.047, 0.078, 0.96)
+                rect = Rectangle(pos=widget.pos, size=widget.size)
+            widget.bind(pos=lambda obj, _v: setattr(rect, "pos", obj.pos),
+                        size=lambda obj, _v: setattr(rect, "size", obj.size))
+            return widget
 
-        self.feed = Label(
-            text="[b][color=42d9ff]JARVIS[/color][/b]\nSistema móvel iniciado. Posso executar tarefas locais sem conexão com o PC.",
-            markup=True, halign="left", valign="top", size_hint_y=None,
-            color=(0.82, 0.91, 1, 1), font_size="14sp",
-        )
-        self.feed.bind(
-            width=lambda instance, value: setattr(instance, "text_size", (value, None)),
-            texture_size=lambda instance, value: setattr(instance, "height", value[1] + dp(20)),
-        )
-        history = ScrollView(
-            size_hint=(1, 1), do_scroll_x=False, bar_width=dp(3),
-            scroll_type=["bars", "content"],
-        )
-        history.add_widget(self.feed)
-        root.add_widget(history)
+        body = BoxLayout(orientation="vertical", spacing=dp(9), size_hint_y=None)
+        body.bind(minimum_height=body.setter("height"))
 
+        telemetry = BoxLayout(size_hint_y=None, height=dp(34), spacing=dp(6))
+        self.status = Label(text="[color=42e6c4]●[/color] NÚCLEO LOCAL ATIVO",
+                            markup=True, color=(0.55, 0.85, 0.94, 1), font_size="9sp",
+                            halign="left")
+        telemetry.add_widget(self.status)
+        telemetry.add_widget(Label(text="[color=3b7895]OFFLINE READY[/color]", markup=True,
+                                   font_size="8sp", size_hint_x=None, width=dp(94)))
+        body.add_widget(telemetry)
+
+        hero = panel(dp(270), padding=(dp(8), dp(8)), spacing=dp(1))
+        hero.add_widget(Label(text="[color=39cfff]REACTOR CORE[/color]  "
+                                   "[color=557f99]//[/color] [color=75a9bd]STANDBY[/color]",
+                              markup=True, size_hint_y=None, height=dp(22), font_size="9sp"))
+        self.reactor_core = ReactorCore(size_hint_y=None, height=dp(205))
+        hero.add_widget(self.reactor_core)
+        hero.add_widget(Label(text="[color=4d9db8]SISTEMA AUTÔNOMO  •  AGUARDANDO COMANDO[/color]",
+                              markup=True, size_hint_y=None, height=dp(20), font_size="8sp"))
+        body.add_widget(hero)
+
+        response = panel(dp(106), padding=(dp(12), dp(8)), spacing=dp(4))
+        response.add_widget(Label(text="[color=42d9ff]ÚLTIMA ATIVIDADE[/color]", markup=True,
+                                  size_hint_y=None, height=dp(18), font_size="9sp", halign="left"))
+        self.command_label = Label(
+            text="[color=6f9eb4]Nenhum comando executado nesta sessão.[/color]",
+            markup=True, size_hint_y=None, height=dp(24), font_size="10sp",
+            halign="left", valign="middle")
+        self.command_label.bind(size=lambda obj, value: setattr(obj, "text_size", value))
+        response.add_widget(self.command_label)
+        self.response_label = Label(
+            text="Núcleo móvel pronto. Seus dados permanecem neste aparelho.",
+            size_hint_y=None, height=dp(42), font_size="11sp",
+            color=(0.78, 0.88, 0.94, 1), halign="left", valign="top")
+        self.response_label.bind(size=lambda obj, value: setattr(obj, "text_size", value))
+        response.add_widget(self.response_label)
+        body.add_widget(response)
+
+        body.add_widget(Label(text="[color=39cfff]MÓDULOS DO SISTEMA[/color]", markup=True,
+                              size_hint_y=None, height=dp(20), font_size="9sp", halign="left"))
+        modules = GridLayout(cols=2, spacing=dp(8), size_hint_y=None,
+                             row_default_height=dp(62), row_force_default=True)
+        modules.bind(minimum_height=modules.setter("height"))
+
+        def module_button(caption, detail, command):
+            button = Button(
+                text=f"[b]{caption}[/b]\\n[size=9sp][color=8eb8ca]{detail}[/color][/size]",
+                markup=True, halign="left", valign="middle", background_normal="",
+                background_down="", background_color=(0.025, 0.09, 0.14, 1),
+                color=(0.48, 0.88, 1, 1), font_size="12sp")
+            button.bind(size=lambda obj, value: setattr(obj, "text_size",
+                                                        (value[0] - dp(16), value[1])))
+            button.bind(on_release=lambda *_: self._quick_command(command))
+            return button
+
+        modules.add_widget(module_button("01  TAREFAS", "LISTA LOCAL", "listar tarefas"))
+        modules.add_widget(module_button("02  LEMBRETES", "AGENDA OFFLINE", "listar lembretes"))
+        modules.add_widget(module_button("03  MEMÓRIA", "NOTAS SALVAS", "minha memória"))
+        modules.add_widget(module_button("04  AJUDA", "COMANDOS DISPONÍVEIS", "ajuda"))
+        body.add_widget(modules)
+
+        body.add_widget(Label(text="[color=3d7894]CONTROLE DE VOZ E COMANDO[/color]",
+                              markup=True, size_hint_y=None, height=dp(20), font_size="9sp",
+                              halign="left"))
+        scroll = ScrollView(size_hint=(1, 1), do_scroll_x=False, bar_width=dp(2),
+                            scroll_type=["bars", "content"])
+        scroll.add_widget(body)
+        root.add_widget(scroll)
+
+        command_bar = BoxLayout(orientation="vertical", size_hint_y=None,
+                                height=dp(100), spacing=dp(7))
         self.entry = TextInput(
-            hint_text="Fale ou digite um comando…", multiline=False,
-            size_hint_y=None, height=dp(49), font_size="15sp",
-            background_normal="", background_active="",
-            background_color=(0.035, 0.075, 0.13, 1),
-            foreground_color=(0.9, 0.97, 1, 1),
-            hint_text_color=(0.38, 0.58, 0.7, 1),
-            cursor_color=(0.2, 0.85, 1, 1), padding=(dp(12), dp(13)),
-        )
+            hint_text="Digite um comando para o JARVIS…", multiline=False,
+            size_hint_y=None, height=dp(45), font_size="14sp",
+            background_normal="", background_active="", background_color=(0.025, 0.065, 0.105, 1),
+            foreground_color=(0.9, 0.97, 1, 1), hint_text_color=(0.34, 0.55, 0.68, 1),
+            cursor_color=(0.2, 0.85, 1, 1), padding=(dp(12), dp(12)))
         self.entry.bind(on_text_validate=lambda *_: self._send())
-        root.add_widget(self.entry)
+        command_bar.add_widget(self.entry)
 
-        actions = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(9))
-        send = Button(
-            text="EXECUTAR", background_normal="", background_down="",
-            background_color=(0.02, 0.42, 0.68, 1), color=(0.92, 0.98, 1, 1),
-            font_size="13sp",
-        )
-        send.bind(on_release=lambda *_: self._send())
-        mic = Button(
-            text="◉  VOZ", background_normal="", background_down="",
-            background_color=(0.055, 0.16, 0.27, 1), color=(0.35, 0.88, 1, 1),
-            font_size="13sp",
-        )
-        mic.bind(on_release=lambda *_: self.voice.listen())
-        online = Button(
-            text="IA ONLINE", background_normal="", background_down="",
-            background_color=(0.08, 0.24, 0.31, 1), color=(0.45, 0.94, 1, 1),
-            font_size="12sp",
-        )
-        online.bind(on_release=lambda *_: self._open_online_settings())
-        pc = Button(
-            text="PC", background_normal="", background_down="",
-            background_color=(0.08, 0.24, 0.31, 1), color=(0.45, 0.94, 1, 1),
-            font_size="12sp",
-        )
-        pc.bind(on_release=lambda *_: self._open_desktop_settings())
-        actions.add_widget(send)
-        actions.add_widget(mic)
-        actions.add_widget(online)
-        actions.add_widget(pc)
-        root.add_widget(actions)
-
-        root.add_widget(Label(
-            text="[color=32718d]MODO INDEPENDENTE  •  PC OPCIONAL[/color]",
-            markup=True, size_hint_y=None, height=dp(18), font_size="9sp",
-        ))
+        controls = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
+        self.voice_button = Button(text="◉  ATIVAR VOZ", background_normal="", background_down="",
+            background_color=(0.015, 0.35, 0.48, 1), color=(0.78, 0.97, 1, 1), font_size="12sp")
+        self.voice_button.bind(on_release=lambda *_: self.voice.listen())
+        execute = Button(text="EXECUTAR  ›", background_normal="", background_down="",
+            background_color=(0.02, 0.48, 0.72, 1), color=(0.96, 0.99, 1, 1), font_size="12sp")
+        execute.bind(on_release=lambda *_: self._send())
+        controls.add_widget(self.voice_button)
+        controls.add_widget(execute)
+        command_bar.add_widget(controls)
+        root.add_widget(command_bar)
+        root.add_widget(Label(text="[color=34718c]MODO INDEPENDENTE  •  PC É OPCIONAL[/color]",
+                              markup=True, size_hint_y=None, height=dp(14), font_size="8sp"))
         return root
 
     def on_start(self):
@@ -227,11 +268,15 @@ class JarvisMobileApp(App):
         self._send()
 
     def _append_exchange(self, command, answer):
-        self.feed.text += (
-            f"\n\n[b][color=67dfff]VOCÊ[/color][/b]\n{command}"
-            f"\n\n[b][color=42d9ff]JARVIS[/color][/b]\n{answer}"
-        )
-        Clock.schedule_once(lambda _dt: self._scroll_history(), 0.05)
+        # A console presents the latest operation, not a generic chat transcript.
+        self.command_label.text = f"[b][color=67dfff]COMANDO  /  {command}[/color][/b]"
+        self.response_label.text = str(answer)
+
+    def _quick_command(self, command):
+        result = self.engine.handle(command)
+        self.reminder_scheduler.sync(self.engine.all_reminders())
+        self._append_exchange(command, result.message)
+        self.voice.speak(result.message)
 
     def _open_online_settings(self):
         panel = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(8))
