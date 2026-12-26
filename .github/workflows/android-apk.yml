@@ -11,6 +11,7 @@ on:
   pull_request:
     paths:
       - "android/**"
+      - "tests/test_android_*.py"
       - ".github/workflows/android-apk.yml"
   workflow_dispatch:
 
