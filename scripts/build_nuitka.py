@@ -18,6 +18,11 @@ args = [
     # CI is non-interactive: allow Nuitka to fetch required build tools (e.g. Dependency Walker).
     "--assume-yes-for-downloads",
     "--enable-plugin=pyqt6",
+    # Qt's Python modules can be present while native multimedia backend DLLs
+    # are absent. Include the backend category so QMediaPlayer can create a sink.
+    "--include-qt-plugins=multimedia",
+    "--include-module=PyQt6.QtMultimedia",
+    "--include-module=PyQt6.QtMultimediaWidgets",
     "--include-package=core", "--include-package=actions",
     "--include-package=plugins", "--include-package=providers",
     "--include-package=memory", "--include-package=dashboard",

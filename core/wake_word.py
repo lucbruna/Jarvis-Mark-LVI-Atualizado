@@ -18,6 +18,7 @@ CPU. The pretrained wake phrase used here is "Hey Jarvis".
 from __future__ import annotations
 
 import queue
+import shutil
 import subprocess
 import sys
 import threading
@@ -32,11 +33,30 @@ DEFAULT_THRESHOLD = 0.5
 SAMPLE_RATE = 16000
 
 
+
+def _optional_packages_dir() -> Path:
+    """Persistent target for opt-in wheels installed outside a one-file EXE."""
+    import os
+    if sys.platform == "win32":
+        root = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        return root / "MarkLVI" / "optional-python"
+    return Path.home() / ".local" / "share" / "marklvi" / "optional-python"
+
+
+def _activate_optional_packages() -> Path:
+    target = _optional_packages_dir()
+    value = str(target)
+    if target.is_dir() and value not in sys.path:
+        sys.path.insert(0, value)
+    return target
+
 def is_installed() -> bool:
-    """True if the openwakeword package is importable (no model check)."""
+    """True only when openwakeword AND its runtime dependencies can be imported."""
     try:
-        import importlib.util
-        return importlib.util.find_spec("openwakeword") is not None
+        _activate_optional_packages()
+        import openwakeword  # noqa: F401
+        from openwakeword.model import Model  # noqa: F401
+        return True
     except Exception:
         return False
 
@@ -79,9 +99,32 @@ def install_and_download(logger: Callable[[str], None] = print,
         if not is_installed():
             logger("Wake word: installing openwakeword (one-time)…")
             _tell("Wake word: installing openwakeword (one-time)…")
+            # openwakeword depends on onnxruntime. Windows wheels are not
+            # available for every Python release, so use compatible Python 3.11.
+            # A Nuitka one-file executable is not a Python interpreter either.
+            packaged = getattr(sys, "frozen", False) or "__compiled__" in globals()
+            candidates: list[list[str]] = []
+            launcher = shutil.which("py") if sys.platform == "win32" else None
+            if launcher:
+                candidates.append([launcher, "-3.11-64", "-m", "pip"])
+            if not packaged and sys.version_info[:2] == (3, 11):
+                candidates.append([sys.executable, "-m", "pip"])
+            if not candidates:
+                return False, (
+                    "Wake Word requires Python 3.11 (64-bit) on Windows. "
+                    "Install Python 3.11 and the Python Launcher, then retry."
+                )
+
+            # Install optional wheels outside the one-file bundle.
+            target = _optional_packages_dir()
+            target.mkdir(parents=True, exist_ok=True)
+            command = candidates[0] + [
+                "install", "--upgrade", "--only-binary=:all:",
+                "--target", str(target), "openwakeword"
+            ]
             r = subprocess.run(
-                [sys.executable, "-m", "pip", "install", "openwakeword"],
-                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                command, capture_output=True, text=True,
+                encoding="utf-8", errors="replace",
             )
             if r.returncode != 0:
                 # Keep the resolver's conflict explanation; the final pip line
@@ -96,6 +139,13 @@ def install_and_download(logger: Callable[[str], None] = print,
                     f"(Python {sys.version.split()[0]}, {sys.platform}):\n{detail}"
                 )
                 return False, f"pip install failed:\n{detail}"
+            _activate_optional_packages()
+            if not is_installed():
+                return False, (
+                    "openwakeword was downloaded, but its runtime dependencies "
+                    "could not be imported. Confirm Python 3.11 (64-bit) and "
+                    "the ONNX Runtime wheel are available."
+                )
         # Download the pretrained melspectrogram/embedding + wake models.
         logger("Wake word: downloading models…")
         _tell("Wake word: downloading models…")

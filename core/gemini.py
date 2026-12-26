@@ -72,8 +72,8 @@ import threading
 from pathlib import Path
 from typing import Optional
 
-if getattr(sys, "frozen", False):
-    _BASE = Path(sys.executable).parent
+if getattr(sys, "frozen", False) or "__compiled__" in globals():
+    _BASE = Path(sys.executable).resolve().parent
 else:
     _BASE = Path(__file__).resolve().parent.parent
 

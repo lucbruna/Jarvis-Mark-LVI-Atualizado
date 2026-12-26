@@ -304,6 +304,17 @@ def discover_plugins(plugins_dir: Path, core_tool_names: set[str],
     file is skipped — they NEVER raise out of this function and never abort the scan
     of remaining files.
     """
+    plugins_dir = Path(plugins_dir).resolve()
+    # The compiled package is extracted to a temporary one-file directory;
+    # plugin modules remain beside the installed EXE. Add that directory to
+    # Python's package search path so relative helper imports resolve.
+    install_root = str(plugins_dir.parent)
+    if install_root not in sys.path:
+        sys.path.insert(0, install_root)
+    package = sys.modules.get("plugins")
+    package_path = getattr(package, "__path__", None)
+    if package_path is not None and str(plugins_dir) not in package_path:
+        package_path.append(str(plugins_dir))
     plugins_dir.mkdir(parents=True, exist_ok=True)
     valid: dict[str, PluginRecord] = {}
     all_records: list[PluginRecord] = []
