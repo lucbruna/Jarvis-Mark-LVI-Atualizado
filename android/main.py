@@ -5,7 +5,7 @@ import threading
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.window import Window
-from kivy.graphics import Color, Ellipse, Line, Rectangle
+from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
@@ -24,9 +24,58 @@ from jarvis_mobile.online import OnlineAssistant, OnlineAssistantError
 from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
 
 
-class ReactorCore(Widget):
-    """Lightweight animated HUD core drawn with Kivy primitives (no GPU assets)."""
+class GlassPanel(BoxLayout):
+    """Painel translúcido com borda luminosa e profundidade simulada."""
+    def __init__(self, tint=(0.025, 0.10, 0.16, 0.66), **kwargs):
+        super().__init__(**kwargs)
+        self.tint = tint
+        with self.canvas.before:
+            Color(0.02, 0.72, 1.0, 0.055)
+            self._glow = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(18)])
+            Color(*self.tint)
+            self._surface = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(16)])
+            Color(0.20, 0.82, 1.0, 0.34)
+            self._edge = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(16)), width=0.8)
+            Color(0.55, 0.94, 1.0, 0.18)
+            self._sheen = Line(points=[self.x + dp(14), self.top - dp(2),
+                                       self.right - dp(14), self.top - dp(2)], width=1)
+        self.bind(pos=self._sync, size=self._sync)
 
+    def _sync(self, *_):
+        self._glow.pos = (self.x - dp(2), self.y - dp(2))
+        self._glow.size = (self.width + dp(4), self.height + dp(4))
+        self._surface.pos, self._surface.size = self.pos, self.size
+        self._edge.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(16))
+        self._sheen.points = [self.x + dp(14), self.top - dp(2),
+                              self.right - dp(14), self.top - dp(2)]
+
+
+class GlassButton(Button):
+    """Botão de vidro fumê; mantém o evento on_release padrão do Kivy."""
+    def __init__(self, accent=(0.10, 0.78, 1.0), **kwargs):
+        kwargs.setdefault("background_normal", "")
+        kwargs.setdefault("background_down", "")
+        kwargs.setdefault("background_color", (0, 0, 0, 0))
+        kwargs.setdefault("color", (0.82, 0.96, 1, 1))
+        self.accent = accent
+        super().__init__(**kwargs)
+        with self.canvas.before:
+            Color(0.02, 0.12, 0.19, 0.72)
+            self._glass = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(13)])
+            Color(*accent, 0.58)
+            self._stroke = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(13)), width=0.9)
+        self.bind(pos=self._sync_glass, size=self._sync_glass, state=self._state_glass)
+
+    def _sync_glass(self, *_):
+        self._glass.pos, self._glass.size = self.pos, self.size
+        self._stroke.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(13))
+
+    def _state_glass(self, *_):
+        self._glass.opacity = 0.72 if self.state == "down" else 1.0
+
+
+class ReactorCore(Widget):
+    """Núcleo HUD pseudo-3D com anéis em perspectiva, órbitas e partículas."""
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.phase = 0.0
@@ -38,14 +87,11 @@ class ReactorCore(Widget):
 
     def set_mode(self, mode):
         self.mode = mode
-        palettes = {
-            "STANDBY": (0.08, 0.72, 1.0),
-            "LISTENING": (0.12, 1.0, 0.62),
-            "THINKING": (0.72, 0.38, 1.0),
-            "SPEAKING": (0.08, 0.88, 1.0),
+        self.palette = {
+            "STANDBY": (0.08, 0.72, 1.0), "LISTENING": (0.12, 1.0, 0.62),
+            "THINKING": (0.72, 0.38, 1.0), "SPEAKING": (0.08, 0.88, 1.0),
             "ALERT": (1.0, 0.38, 0.22),
-        }
-        self.palette = palettes.get(mode, palettes["STANDBY"])
+        }.get(mode, (0.08, 0.72, 1.0))
         self.redraw()
 
     def pause_animation(self):
@@ -55,78 +101,73 @@ class ReactorCore(Widget):
 
     def resume_animation(self):
         if self._animation_event is None:
-            self._animation_event = Clock.schedule_interval(self._tick, 1 / 30)
+            self._animation_event = Clock.schedule_interval(self._tick, 1 / 24)
 
     def _tick(self, dt):
-        self.phase = (self.phase + dt * 42.0) % 360.0
+        self.phase = (self.phase + dt * 24.0) % 360.0
         self.redraw()
 
     def redraw(self, *_):
         self.canvas.clear()
         cx, cy = self.center
-        radius = min(self.width, self.height) * 0.37
-        intensity = 1.0 if self.mode == "STANDBY" else 1.65
-        pulse = 1.0 + (0.055 if self.mode == "STANDBY" else 0.095) * math.sin(math.radians(self.phase * 2.0))
+        radius = max(dp(24), min(self.width * 0.31, self.height * 0.39))
         r, g, b = self.palette
+        pulse = 1.0 + 0.035 * math.sin(math.radians(self.phase * 2))
         with self.canvas:
-            Color(0.04, 0.62, 0.92, 0.08)
-            Ellipse(pos=(cx - radius * 1.35, cy - radius * 1.35),
-                    size=(radius * 2.7, radius * 2.7))
-            Color(r, g, b, 0.72)
-            Line(circle=(cx, cy, radius * 1.18, self.phase * intensity, self.phase * intensity + 235), width=1.35)
-            Color(r, g, b, 0.5)
-            Line(circle=(cx, cy, radius * 0.96, -self.phase * 0.7,
-                         270 - self.phase * 0.7), width=1.0)
-            Color(r * 0.75, g * 0.8, b, 0.75)
-            Line(circle=(cx, cy, radius * 0.72), width=1.0)
-            for index in range(12):
-                angle = math.radians(self.phase + index * 30)
-                inner = radius * 0.82
-                outer = radius * (0.91 if index % 3 == 0 else 0.87)
-                Line(points=[
-                    cx + math.cos(angle) * inner, cy + math.sin(angle) * inner,
-                    cx + math.cos(angle) * outer, cy + math.sin(angle) * outer,
-                ], width=1.1)
-            Color(r, g, b, 0.22)
-            Ellipse(pos=(cx - radius * 0.53 * pulse, cy - radius * 0.53 * pulse),
-                    size=(radius * 1.06 * pulse, radius * 1.06 * pulse))
-            Color(min(1, r * 1.8), min(1, g * 1.2), min(1, b * 1.1), 0.95)
-            Ellipse(pos=(cx - radius * 0.34, cy - radius * 0.34),
-                    size=(radius * 0.68, radius * 0.68))
-            Color(0.02, 0.12, 0.22, 1)
-            Ellipse(pos=(cx - radius * 0.27, cy - radius * 0.27),
-                    size=(radius * 0.54, radius * 0.54))
-            Color(0.12, 0.78, 1.0, 0.62)
-            Line(circle=(cx, cy, radius * 1.34, self.phase * 0.55,
-                         self.phase * 0.55 + 155), width=1.0)
-            Color(0.22, 0.86, 1.0, 0.38)
-            Line(circle=(cx, cy, radius * 1.08, -self.phase * 1.15,
-                         205 - self.phase * 1.15), width=1.0)
-            for index in range(48):
-                angle = math.radians(index * 7.5 + self.phase * 0.28)
-                inner = radius * (1.42 if index % 4 == 0 else 1.46)
-                outer = radius * (1.52 if index % 4 == 0 else 1.49)
-                Color(0.20, 0.82, 1.0, 0.68 if index % 4 == 0 else 0.24)
-                Line(points=[cx + math.cos(angle) * inner, cy + math.sin(angle) * inner,
-                             cx + math.cos(angle) * outer, cy + math.sin(angle) * outer],
-                     width=1.0)
-            for index in range(3):
-                angle = math.radians(self.phase * (1.0 if index % 2 else -0.72) + index * 120)
-                orbit = radius * (0.62 + index * 0.19)
-                px = cx + math.cos(angle) * orbit
-                py = cy + math.sin(angle) * orbit * 0.72
-                Color(0.36, 0.94, 1.0, 0.92)
-                Ellipse(pos=(px - dp(2.5), py - dp(2.5)), size=(dp(5), dp(5)))
-                Color(0.18, 0.72, 1.0, 0.24)
-                Line(points=[cx, cy, px, py], width=0.65)
-            Color(0.42, 0.94, 1.0, 0.95)
-            Line(circle=(cx, cy, radius * 0.2), width=1.1)
-            Color(0.02, 0.08, 0.15, 0.92)
-            Ellipse(pos=(cx - radius * 0.17, cy - radius * 0.17),
-                    size=(radius * 0.34, radius * 0.34))
-            Color(0.48, 0.96, 1.0, 0.96)
-            Line(points=[cx - radius * 0.12, cy, cx, cy + radius * 0.12,
-                         cx + radius * 0.12, cy], width=1.35)
+            # Volumetric halo and floor projection.
+            Color(r, g, b, 0.055)
+            Ellipse(pos=(cx-radius*1.55, cy-radius*1.55), size=(radius*3.1, radius*3.1))
+            Color(r, g, b, 0.10)
+            Ellipse(pos=(cx-radius*1.05, cy-radius*0.34), size=(radius*2.1, radius*0.68))
+            Color(r, g, b, 0.30)
+            Line(ellipse=(cx-radius*1.08, cy-radius*0.31, radius*1.08, radius*0.31), width=1.0)
+
+            # Three tilted elliptical rings create the 3D gyroscopic silhouette.
+            for ring, tilt, speed, alpha in ((1.22, 0.38, 1.0, 0.78),
+                                              (0.98, 0.58, -0.72, 0.56),
+                                              (0.76, 0.82, 1.35, 0.82)):
+                points = []
+                rotation = math.radians(self.phase * speed)
+                for step in range(97):
+                    angle = math.tau * step / 96
+                    x = math.cos(angle) * radius * ring
+                    y = math.sin(angle) * radius * ring * tilt
+                    px = cx + x * math.cos(rotation) - y * math.sin(rotation)
+                    py = cy + x * math.sin(rotation) + y * math.cos(rotation)
+                    points.extend((px, py))
+                Color(r, g, b, alpha)
+                Line(points=points, width=1.15)
+
+            # Segmented outer calibration ring.
+            for index in range(72):
+                angle = math.radians(index * 5 + self.phase * 0.32)
+                inner = radius * (1.34 if index % 6 == 0 else 1.39)
+                outer = radius * (1.48 if index % 6 == 0 else 1.43)
+                Color(r, g, b, 0.68 if index % 6 == 0 else 0.22)
+                Line(points=[cx+math.cos(angle)*inner, cy+math.sin(angle)*inner*0.55,
+                             cx+math.cos(angle)*outer, cy+math.sin(angle)*outer*0.55], width=1)
+
+            # Core glass sphere, luminous rim and animated orbiting nodes.
+            Color(r, g, b, 0.20)
+            Ellipse(pos=(cx-radius*0.58*pulse, cy-radius*0.58*pulse),
+                    size=(radius*1.16*pulse, radius*1.16*pulse))
+            Color(min(1, r*1.6), min(1, g*1.3), min(1, b*1.2), 0.82)
+            Line(circle=(cx, cy, radius*0.48), width=1.5)
+            Color(0.015, 0.075, 0.13, 0.94)
+            Ellipse(pos=(cx-radius*0.43, cy-radius*0.43), size=(radius*0.86, radius*0.86))
+            Color(0.50, 0.94, 1.0, 0.95)
+            Line(circle=(cx, cy, radius*0.22), width=1.2)
+            for index in range(4):
+                angle = math.radians(self.phase * (1 if index % 2 else -0.7) + index*90)
+                orbit = radius * (0.68 + (index % 2)*0.25)
+                px, py = cx+math.cos(angle)*orbit, cy+math.sin(angle)*orbit*0.62
+                Color(0.56, 0.96, 1.0, 0.95)
+                Ellipse(pos=(px-dp(2.5), py-dp(2.5)), size=(dp(5), dp(5)))
+                Color(r, g, b, 0.22)
+                Line(points=[cx, cy, px, py], width=0.7)
+            Color(0.68, 0.97, 1.0, 0.96)
+            Line(points=[cx-radius*0.12, cy, cx, cy+radius*0.12,
+                         cx+radius*0.12, cy], width=1.5)
 
 
 class JarvisMobileApp(App):
@@ -145,158 +186,148 @@ class JarvisMobileApp(App):
         self.desktop_link = None
         self.desktop_url = ""
         self.desktop_busy = False
-        self.reminder_scheduler = None
+        self.reminder_scheduler = AndroidReminderScheduler(
+            on_status=lambda value: Clock.schedule_once(lambda _dt: self._status(value), 0)
+        )
         self.voice = AndroidVoice(
             on_text=lambda value: Clock.schedule_once(lambda _dt: self._on_voice(value), 0),
             on_status=lambda value: Clock.schedule_once(lambda _dt: self._status(value), 0),
         )
 
-        root = BoxLayout(orientation="vertical", padding=(dp(12), dp(10)), spacing=dp(8))
+        root = BoxLayout(orientation="vertical", padding=(dp(14), dp(10)), spacing=dp(8))
         with root.canvas.before:
-            Color(0.008, 0.016, 0.035, 1)
+            Color(0.006, 0.014, 0.030, 1)
             self._bg = Rectangle(pos=root.pos, size=root.size)
+            Color(0.025, 0.34, 0.48, 0.10)
+            self._ambient = Ellipse(pos=(0, 0), size=(dp(360), dp(360)))
         root.bind(pos=self._sync_bg, size=self._sync_bg)
 
-        header = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
-        brand = BoxLayout(orientation="vertical", spacing=0)
-        brand.add_widget(Label(text="[b]J.A.R.V.I.S[/b]", markup=True, font_size="21sp",
-                               color=(0.72, 0.94, 1, 1), halign="left", valign="middle"))
-        brand.add_widget(Label(text="[color=39cfff]MOBILE COMMAND SYSTEM  /  V 1.0[/color]",
-                               markup=True, font_size="8sp", halign="left"))
+        header = BoxLayout(size_hint_y=None, height=dp(54), spacing=dp(8))
+        brand = BoxLayout(orientation="vertical", spacing=dp(1))
+        brand.add_widget(Label(text="[b]J.A.R.V.I.S[/b]", markup=True, font_size="23sp",
+            color=(0.78, 0.96, 1, 1), halign="left", valign="middle"))
+        brand.add_widget(Label(text="[color=4edfff]PERSONAL INTELLIGENCE  /  MOBILE NODE[/color]",
+            markup=True, font_size="8sp", halign="left"))
         header.add_widget(brand)
         header.add_widget(Widget())
-        self.online_button = Button(text="IA", size_hint=(None, 1), width=dp(46),
-            background_normal="", background_down="", background_color=(0.025, 0.13, 0.2, 1),
-            color=(0.42, 0.88, 1, 1), font_size="12sp")
+        self.online_button = GlassButton(text="AI", size_hint=(None, 1), width=dp(48),
+            font_size="12sp", accent=(0.40, 0.78, 1.0))
         self.online_button.bind(on_release=lambda *_: self._open_online_settings())
-        self.pc_button = Button(text="PC", size_hint=(None, 1), width=dp(46),
-            background_normal="", background_down="", background_color=(0.025, 0.13, 0.2, 1),
-            color=(0.42, 0.88, 1, 1), font_size="12sp")
+        self.pc_button = GlassButton(text="PC", size_hint=(None, 1), width=dp(48),
+            font_size="12sp", accent=(0.15, 0.90, 0.95))
         self.pc_button.bind(on_release=lambda *_: self._open_desktop_settings())
         header.add_widget(self.online_button)
         header.add_widget(self.pc_button)
         root.add_widget(header)
 
-        self.reminder_scheduler = AndroidReminderScheduler(
-            on_status=lambda value: Clock.schedule_once(lambda _dt: self._status(value), 0)
-        )
+        telemetry = GlassPanel(orientation="horizontal", size_hint_y=None, height=dp(38),
+            padding=(dp(12), dp(5)), spacing=dp(5))
+        self.status = Label(text="[color=5bf0c8]●[/color] CORE ONLINE", markup=True,
+            color=(0.65, 0.88, 0.96, 1), font_size="9sp", halign="left")
+        telemetry.add_widget(self.status)
+        telemetry.add_widget(Label(text="[color=55a9c7]LOCAL / OFFLINE[/color]",
+            markup=True, font_size="8sp", size_hint_x=None, width=dp(104)))
+        root.add_widget(telemetry)
 
-        def panel(height, padding=dp(10), spacing=dp(5)):
-            widget = BoxLayout(orientation="vertical", padding=padding, spacing=spacing,
-                               size_hint_y=None, height=height)
-            with widget.canvas.before:
-                Color(0.018, 0.047, 0.078, 0.96)
-                rect = Rectangle(pos=widget.pos, size=widget.size)
-            widget.bind(pos=lambda obj, _v: setattr(rect, "pos", obj.pos),
-                        size=lambda obj, _v: setattr(rect, "size", obj.size))
-            return widget
-
-        body = BoxLayout(orientation="vertical", spacing=dp(9), size_hint_y=None)
+        body = BoxLayout(orientation="vertical", spacing=dp(10), size_hint_y=None)
         body.bind(minimum_height=body.setter("height"))
 
-        telemetry = BoxLayout(size_hint_y=None, height=dp(34), spacing=dp(6))
-        self.status = Label(text="[color=42e6c4]●[/color] NÚCLEO LOCAL ATIVO",
-                            markup=True, color=(0.55, 0.85, 0.94, 1), font_size="9sp",
-                            halign="left")
-        telemetry.add_widget(self.status)
-        telemetry.add_widget(Label(text="[color=3b7895]OFFLINE READY[/color]", markup=True,
-                                   font_size="8sp", size_hint_x=None, width=dp(94)))
-        body.add_widget(telemetry)
+        stage = GlassPanel(orientation="vertical", size_hint_y=None, height=dp(350),
+            padding=(dp(10), dp(8)), spacing=dp(2),
+            tint=(0.018, 0.075, 0.12, 0.52))
+        stage.add_widget(Label(text="[color=53e5ff]HOLOGRAPHIC COMMAND DECK[/color]   "
+            "[color=78a9bd]//[/color]   [color=9bc5d6]NEURAL INTERFACE[/color]",
+            markup=True, size_hint_y=None, height=dp(24), font_size="9sp"))
+        self.reactor_core = ReactorCore(size_hint=(1, 1))
+        stage.add_widget(self.reactor_core)
+        stage.add_widget(Label(text="[b][color=d6f8ff]J.A.R.V.I.S[/color][/b]   "
+            "[color=53cce9]SYSTEM CORE  /  3D FIELD ACTIVE[/color]",
+            markup=True, size_hint_y=None, height=dp(22), font_size="9sp"))
+        body.add_widget(stage)
 
-        hero = panel(dp(310), padding=(dp(8), dp(8)), spacing=dp(1))
-        hero.add_widget(Label(text="[color=39cfff]HOLOGRAPHIC INTERFACE[/color]  "
-                                   "[color=557f99]//[/color] [color=75a9bd]NEURAL CORE[/color]",
-                              markup=True, size_hint_y=None, height=dp(22), font_size="9sp"))
-        self.reactor_core = ReactorCore(size_hint_y=None, height=dp(238))
-        hero.add_widget(self.reactor_core)
-        hero.add_widget(Label(text="[color=4d9db8]◈  J.A.R.V.I.S  /  PROJEÇÃO HOLOGRÁFICA ATIVA  ◈[/color]",
-                              markup=True, size_hint_y=None, height=dp(20), font_size="8sp"))
-        body.add_widget(hero)
-
-        response = panel(dp(106), padding=(dp(12), dp(8)), spacing=dp(4))
-        response.add_widget(Label(text="[color=42d9ff]ÚLTIMA ATIVIDADE[/color]", markup=True,
-                                  size_hint_y=None, height=dp(18), font_size="9sp", halign="left"))
-        self.command_label = Label(
-            text="[color=6f9eb4]Nenhum comando executado nesta sessão.[/color]",
-            markup=True, size_hint_y=None, height=dp(24), font_size="10sp",
+        readout = GlassPanel(orientation="vertical", size_hint_y=None, height=dp(112),
+            padding=(dp(12), dp(8)), spacing=dp(4))
+        readout.add_widget(Label(text="[color=54ddff]MISSION FEED   /   ÚLTIMA ATIVIDADE[/color]",
+            markup=True, size_hint_y=None, height=dp(19), font_size="9sp", halign="left"))
+        self.command_label = Label(text="[color=78c4d8]Aguardando instruções.[/color]",
+            markup=True, size_hint_y=None, height=dp(25), font_size="10sp",
             halign="left", valign="middle")
-        self.command_label.bind(
-            width=lambda obj, value: setattr(obj, "text_size", (max(0, value - dp(4)), None)),
-            texture_size=lambda obj, value: setattr(obj, "height", max(dp(24), value[1] + dp(4))),
-        )
-        response.add_widget(self.command_label)
+        self.command_label.bind(width=lambda obj, value: setattr(
+            obj, "text_size", (max(0, value-dp(4)), None)))
+        self.command_label.bind(texture_size=lambda obj, value: setattr(
+            obj, "height", max(dp(25), value[1]+dp(3))))
         self.response_label = Label(
-            text="Núcleo móvel pronto. Seus dados permanecem neste aparelho.",
+            text="Núcleo móvel independente. PC permanece como nó opcional.",
             size_hint_y=None, height=dp(42), font_size="11sp",
-            color=(0.78, 0.88, 0.94, 1), halign="left", valign="top")
-        self.response_label.bind(
-            width=lambda obj, value: setattr(obj, "text_size", (max(0, value - dp(4)), None)),
-            texture_size=lambda obj, value: setattr(obj, "height", max(dp(42), value[1] + dp(6))),
-        )
+            color=(0.82, 0.91, 0.96, 1), halign="left", valign="top")
+        self.response_label.bind(width=lambda obj, value: setattr(
+            obj, "text_size", (max(0, value-dp(4)), None)))
+        self.response_label.bind(texture_size=lambda obj, value: setattr(
+            obj, "height", max(dp(38), value[1]+dp(4))))
+        def resize_readout(*_):
+            readout.height = dp(42) + self.command_label.height + self.response_label.height
+        self.command_label.bind(height=resize_readout)
+        self.response_label.bind(height=resize_readout)
+        readout.add_widget(self.command_label)
+        readout.add_widget(self.response_label)
+        body.add_widget(readout)
 
-        def resize_activity_panel(*_):
-            response.height = dp(42) + self.command_label.height + self.response_label.height
-
-        self.command_label.bind(height=resize_activity_panel)
-        self.response_label.bind(height=resize_activity_panel)
-        response.add_widget(self.response_label)
-        body.add_widget(response)
-
-        body.add_widget(Label(text="[color=39cfff]MÓDULOS DO SISTEMA[/color]", markup=True,
-                              size_hint_y=None, height=dp(20), font_size="9sp", halign="left"))
-        modules = GridLayout(cols=2, spacing=dp(8), size_hint_y=None,
-                             row_default_height=dp(62), row_force_default=True)
+        body.add_widget(Label(text="[color=59dff7]SYSTEM MODULES[/color]   "
+            "[color=5b8399]//  LOCAL CONTROL[/color]", markup=True,
+            size_hint_y=None, height=dp(20), font_size="9sp", halign="left"))
+        modules = GridLayout(cols=2, spacing=dp(9), size_hint_y=None,
+            row_default_height=dp(72), row_force_default=True)
         modules.bind(minimum_height=modules.setter("height"))
-
-        def module_button(caption, detail, command):
-            button = Button(
-                text=f"[b]{caption}[/b]\n[size=9sp][color=8eb8ca]{detail}[/color][/size]",
-                markup=True, halign="left", valign="middle", background_normal="",
-                background_down="", background_color=(0.025, 0.09, 0.14, 1),
-                color=(0.48, 0.88, 1, 1), font_size="12sp")
-            button.bind(size=lambda obj, value: setattr(obj, "text_size",
-                                                        (value[0] - dp(16), value[1])))
+        def module_button(index, title, detail, command, accent):
+            button = GlassButton(
+                text=f"[color=54dfff]{index}[/color]   [b]{title}[/b]\n"
+                     f"[size=9sp][color=91b7c7]{detail}[/color][/size]",
+                markup=True, halign="left", valign="middle", font_size="11sp",
+                accent=accent)
+            button.bind(size=lambda obj, value: setattr(
+                obj, "text_size", (value[0]-dp(18), value[1]-dp(8))))
             button.bind(on_release=lambda *_: self._quick_command(command))
             return button
-
-        modules.add_widget(module_button("01  TAREFAS", "LISTA LOCAL", "listar tarefas"))
-        modules.add_widget(module_button("02  LEMBRETES", "AGENDA OFFLINE", "listar lembretes"))
-        modules.add_widget(module_button("03  MEMÓRIA", "NOTAS SALVAS", "minha memória"))
-        modules.add_widget(module_button("04  AJUDA", "COMANDOS DISPONÍVEIS", "ajuda"))
+        modules.add_widget(module_button("01", "TAREFAS", "TASK MATRIX / OFFLINE",
+            "listar tarefas", (0.12, 0.84, 1.0)))
+        modules.add_widget(module_button("02", "LEMBRETES", "TEMPORAL / ALERTS",
+            "listar lembretes", (0.16, 0.96, 0.78)))
+        modules.add_widget(module_button("03", "MEMÓRIA", "LOCAL KNOWLEDGE",
+            "minha memória", (0.55, 0.64, 1.0)))
+        modules.add_widget(module_button("04", "SISTEMA", "COMMAND DIRECTORY",
+            "ajuda", (0.18, 0.78, 0.92)))
         body.add_widget(modules)
 
-        body.add_widget(Label(text="[color=3d7894]CONTROLE DE VOZ E COMANDO[/color]",
-                              markup=True, size_hint_y=None, height=dp(20), font_size="9sp",
-                              halign="left"))
-        scroll = ScrollView(size_hint=(1, 1), do_scroll_x=False, bar_width=dp(2),
-                            scroll_type=["bars", "content"])
+        scroll = ScrollView(size_hint=(1, 1), do_scroll_x=False,
+            bar_width=dp(2), scroll_type=["bars", "content"])
         scroll.add_widget(body)
         root.add_widget(scroll)
 
-        command_bar = BoxLayout(orientation="vertical", size_hint_y=None,
-                                height=dp(100), spacing=dp(7))
-        self.entry = TextInput(
-            hint_text="Digite um comando para o JARVIS…", multiline=False,
-            size_hint_y=None, height=dp(45), font_size="14sp",
-            background_normal="", background_active="", background_color=(0.025, 0.065, 0.105, 1),
-            foreground_color=(0.9, 0.97, 1, 1), hint_text_color=(0.34, 0.55, 0.68, 1),
-            cursor_color=(0.2, 0.85, 1, 1), padding=(dp(12), dp(12)))
+        command_deck = GlassPanel(orientation="vertical", size_hint_y=None,
+            height=dp(108), padding=(dp(9), dp(8)), spacing=dp(7),
+            tint=(0.02, 0.085, 0.13, 0.88))
+        self.entry = TextInput(hint_text="Transmitir comando ao JARVIS...",
+            multiline=False, size_hint_y=None, height=dp(44), font_size="14sp",
+            background_normal="", background_active="",
+            background_color=(0.02, 0.075, 0.12, 0.88),
+            foreground_color=(0.91, 0.98, 1, 1),
+            hint_text_color=(0.39, 0.61, 0.72, 1),
+            cursor_color=(0.28, 0.88, 1, 1), padding=(dp(12), dp(11)))
         self.entry.bind(on_text_validate=lambda *_: self._send())
-        command_bar.add_widget(self.entry)
-
-        controls = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
-        self.voice_button = Button(text="◉  ATIVAR VOZ", background_normal="", background_down="",
-            background_color=(0.015, 0.35, 0.48, 1), color=(0.78, 0.97, 1, 1), font_size="12sp")
+        command_deck.add_widget(self.entry)
+        controls = BoxLayout(size_hint_y=None, height=dp(42), spacing=dp(8))
+        self.voice_button = GlassButton(text="◉  VOZ", font_size="11sp",
+            accent=(0.15, 0.96, 0.75))
         self.voice_button.bind(on_release=lambda *_: self._activate_voice())
-        execute = Button(text="EXECUTAR  ›", background_normal="", background_down="",
-            background_color=(0.02, 0.48, 0.72, 1), color=(0.96, 0.99, 1, 1), font_size="12sp")
+        execute = GlassButton(text="EXECUTAR  ›", font_size="11sp",
+            accent=(0.12, 0.78, 1.0))
         execute.bind(on_release=lambda *_: self._send())
         controls.add_widget(self.voice_button)
         controls.add_widget(execute)
-        command_bar.add_widget(controls)
-        root.add_widget(command_bar)
-        root.add_widget(Label(text="[color=34718c]MODO INDEPENDENTE  •  PC É OPCIONAL[/color]",
-                              markup=True, size_hint_y=None, height=dp(14), font_size="8sp"))
+        command_deck.add_widget(controls)
+        root.add_widget(command_deck)
+        root.add_widget(Label(text="[color=4c8199]ANDROID AUTONOMOUS NODE   •   PC OPTIONAL[/color]",
+            markup=True, size_hint_y=None, height=dp(13), font_size="8sp"))
         return root
 
     def on_start(self):
