@@ -61,7 +61,7 @@ class GlassButton(Button):
         self.accent = accent
         super().__init__(**kwargs)
         with self.canvas.before:
-            Color(0.02, 0.12, 0.19, 0.72)
+            self._glass_color = Color(0.02, 0.12, 0.19, 0.72)
             self._glass = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(13)])
             Color(*accent, 0.58)
             self._stroke = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(13)), width=0.9)
@@ -72,7 +72,9 @@ class GlassButton(Button):
         self._stroke.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(13))
 
     def _state_glass(self, *_):
-        self._glass.opacity = 0.72 if self.state == "down" else 1.0
+        # Kivy graphics shapes do not expose Widget.opacity. Update the
+        # preceding Color instruction so a press never raises AttributeError.
+        self._glass_color.a = 0.48 if self.state == "down" else 0.72
 
 
 class JarvisMobileApp(App):
