@@ -38,3 +38,13 @@ def test_lumen_renderer_has_touch_parallax_and_lifecycle_controls():
     assert "def on_touch_move(self, touch):" in source
     assert "def pause_animation(self):" in source
     assert "def resume_animation(self):" in source
+
+
+
+def test_lumen_shader_contains_spatial_orbits_and_reactive_particles():
+    source = RENDERER.read_text(encoding="utf-8")
+    assert "float orbitalArcs" in source
+    assert "float coreGlow" in source
+    assert "float touchHalo" in source
+    assert "for (int i = 0; i < 7; i++)" in source
+    assert "motes += exp(-dot(delta, delta) * 2200.0)" in source
