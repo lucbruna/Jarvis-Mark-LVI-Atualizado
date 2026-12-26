@@ -395,3 +395,78 @@ def test_android_voice_pause_is_idempotent_and_close_stays_final():
     voice.resume()
     assert voice._closed is True
     assert voice._paused is True
+
+
+def test_mobile_tool_executor_only_runs_validated_android_actions(tmp_path):
+    engine = MobileEngine(tmp_path)
+
+    class FakeDeviceActions:
+        def __init__(self):
+            self.commands = []
+        def handle(self, command):
+            self.commands.append(command)
+            return "Abri WhatsApp." if command == "abrir whatsapp" else None
+
+    fake = FakeDeviceActions()
+    engine.device_actions = fake
+
+    assert engine.execute_tool("open_android_app", {"app": "WhatsApp"}) == "Abri WhatsApp."
+    assert fake.commands == ["abrir whatsapp"]
+    assert "recusada" in engine.execute_tool("open_android_app", {"app": "Terminal"}).casefold()
+    assert "recusada" in engine.execute_tool("open_android_app", {"app": "WhatsApp", "package": "evil"}).casefold()
+
+    saved = engine.execute_tool("create_task", {"description": "comprar leite"})
+    assert "Tarefa salva" in saved
+    assert "comprar leite" in engine.execute_tool("list_tasks", {})
+    assert "não reconhecida" in engine.execute_tool("run_shell", {"command": "whoami"})
+
+
+def test_online_assistant_executes_provider_tool_call_and_returns_final_answer(monkeypatch):
+    import json
+    import jarvis_mobile.online as online_module
+
+    requests = []
+    responses = [
+        {"choices": [{"message": {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [{
+                "id": "call_battery_1",
+                "type": "function",
+                "function": {"name": "get_battery_level", "arguments": "{}"},
+            }],
+        }}]},
+        {"choices": [{"message": {
+            "role": "assistant",
+            "content": "A bateria está em 75 por cento.",
+        }}]},
+    ]
+
+    class Response:
+        def __init__(self, payload):
+            self.payload = payload
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return None
+        def read(self, _limit):
+            return json.dumps(self.payload).encode("utf-8")
+
+    def fake_urlopen(request, timeout, context=None):
+        requests.append(json.loads(request.data.decode("utf-8")))
+        return Response(responses.pop(0))
+
+    monkeypatch.setattr(online_module, "urlopen", fake_urlopen)
+    executed = []
+    def executor(name, arguments):
+        executed.append((name, arguments))
+        return "A bateria está em 75 por cento."
+
+    assistant = OnlineAssistant("https://example.com/v1/chat/completions", "gemini-test", "temporary-key")
+    answer = assistant.ask("Quanto tenho de bateria?", tool_executor=executor)
+
+    assert answer == "A bateria está em 75 por cento."
+    assert executed == [("get_battery_level", {})]
+    assert requests[0]["tool_choice"] == "auto"
+    assert any(item["role"] == "tool" and item["tool_call_id"] == "call_battery_1"
+               for item in requests[1]["messages"])
