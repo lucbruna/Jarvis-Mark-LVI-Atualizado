@@ -26,6 +26,19 @@ float sdSphere(vec3 p, float radius) {
     return length(p) - radius;
 }
 
+vec3 lumenNormal(vec3 p, float time) {
+    float epsilon = 0.004;
+    vec3 gradient = vec3(
+        lumenScene(p + vec3(epsilon, 0.0, 0.0), time).x
+            - lumenScene(p - vec3(epsilon, 0.0, 0.0), time).x,
+        lumenScene(p + vec3(0.0, epsilon, 0.0), time).x
+            - lumenScene(p - vec3(0.0, epsilon, 0.0), time).x,
+        lumenScene(p + vec3(0.0, 0.0, epsilon), time).x
+            - lumenScene(p - vec3(0.0, 0.0, epsilon), time).x
+    );
+    return normalize(gradient);
+}
+
 float sdTorus(vec3 p, vec2 torus) {
     return length(vec2(length(p.xz) - torus.x, p.y)) - torus.y;
 }
@@ -79,7 +92,16 @@ vec2 raymarchLumen(vec2 uv, float time, float aspect) {
         travel += max(sampleData.x * 0.82, 0.012);
         if (travel > 5.5) break;
     }
-    float edgeLight = hit * (0.58 + 0.42 * abs(sin(position.y * 7.0 + time)));
+    vec3 normal = lumenNormal(position, time);
+    vec3 lightDirection = normalize(vec3(-0.48, 0.72, 0.62));
+    vec3 viewDirection = normalize(origin - position);
+    vec3 halfDirection = normalize(lightDirection + viewDirection);
+    float diffuse = max(dot(normal, lightDirection), 0.0);
+    float specular = pow(max(dot(normal, halfDirection), 0.0), 36.0);
+    float fresnel = pow(1.0 - max(dot(normal, viewDirection), 0.0), 2.2);
+    float edgeLight = hit * (
+        0.16 + 0.48 * diffuse + 0.62 * specular + 0.38 * fresnel
+    );
     return vec2(edgeLight, material);
 }
 
