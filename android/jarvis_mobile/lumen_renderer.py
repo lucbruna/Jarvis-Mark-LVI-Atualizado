@@ -49,6 +49,36 @@ void main(void) {
                    * smoothstep(0.02, 0.22, uv.y)
                    * (1.0 - smoothstep(0.78, 0.98, uv.y));
 
+    // Concentric orbital traces create a layered spatial focal structure.
+    vec2 radial = vec2(
+        (uv.x - (0.5 + focusShift * 0.30)) * 1.18,
+        (uv.y - 0.50) * 0.76
+    );
+    float radius = length(radial);
+    float ringField = lineGlow(fract(radius * 15.0 - t * 0.085) - 0.5, 0.032);
+    float angle = atan(radial.y, radial.x);
+    float arcMask = smoothstep(-0.35, 0.72, sin(angle * 3.0 + t * 0.19));
+    float orbitalArcs = ringField * arcMask;
+    float coreGlow = exp(-dot(radial, radial) * 42.0);
+    float touchHalo = exp(-dot(
+        (uv - u_focus) * vec2(max(u_resolution.x / max(u_resolution.y, 1.0), 0.5), 1.0),
+        (uv - u_focus) * vec2(max(u_resolution.x / max(u_resolution.y, 1.0), 0.5), 1.0)
+    ) * 34.0);
+
+    // A small fixed particle field stays inexpensive on mobile GLES 2.0.
+    float motes = 0.0;
+    for (int i = 0; i < 7; i++) {
+        float seed = float(i);
+        vec2 motePos = vec2(
+            fract(seed * 0.618 + t * (0.018 + seed * 0.0015)),
+            fract(seed * 0.371 + 0.17 + sin(t * 0.18 + seed) * 0.16)
+        );
+        vec2 delta = (uv - motePos) * vec2(
+            max(u_resolution.x / max(u_resolution.y, 1.0), 0.5), 1.0
+        );
+        motes += exp(-dot(delta, delta) * 2200.0);
+    }
+
     float horizonGlow = exp(-abs(uv.y - horizon) * 16.0);
     float scan = 0.5 + 0.5 * sin(uv.y * u_resolution.y * 0.32 - t * 2.0);
     float sideFade = smoothstep(0.0, 0.16, uv.x) * (1.0 - smoothstep(0.84, 1.0, uv.x));
@@ -62,10 +92,15 @@ void main(void) {
         + 0.16 * sheet2
         + 0.54 * aperture
         + 0.22 * horizonGlow
+        + 0.24 * orbitalArcs
+        + 0.22 * coreGlow
+        + 0.10 * touchHalo
+        + 0.48 * motes
     );
     float grid = lineGlow(fract((uv.y - horizon) * perspective * 0.72) - 0.5, 0.018);
     light += u_accent * grid * 0.045 * smoothstep(0.42, 0.95, uv.y);
     light += vec3(0.22, 0.72, 0.88) * scan * aperture * 0.12;
+    light += vec3(0.28, 0.82, 1.0) * motes * 0.18;
 
     float pulse = 0.82 + 0.18 * sin(t * (1.1 + u_energy * 0.7));
     vec3 color = base + light * vignette * pulse * (0.78 + u_energy * 0.38);
