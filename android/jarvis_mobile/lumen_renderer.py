@@ -1,7 +1,7 @@
 """GPU-driven LUMEN field for the standalone Android interface.
 
-The fragment shader creates a layered spatial-light environment in one draw call.
-It is a real-time 2D GPU shader with a volumetric visual illusion, not a 3D mesh.
+The fragment shader combines a spatial light field with ray-marched 3D
+signed-distance geometry. It renders procedural 3D forms without polygon meshes.
 """
 from __future__ import annotations
 
@@ -187,7 +187,7 @@ void main(void) {
 
 
 class LumenFieldGPU(Widget):
-    """Animated shader field; all visual animation runs in the GPU fragment stage."""
+    """Animated 3D SDF scene and spatial-light field rendered by the GPU."""
 
     PALETTES = {
         "STANDBY": (0.16, 0.82, 1.0),
