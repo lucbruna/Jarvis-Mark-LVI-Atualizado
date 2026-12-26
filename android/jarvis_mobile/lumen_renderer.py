@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from kivy.clock import Clock
 from kivy.graphics import Color, Rectangle, RenderContext
-from kivy.metrics import dp
 from kivy.uix.widget import Widget
 
 
@@ -155,6 +154,7 @@ class LumenFieldGPU(Widget):
 
     def on_touch_down(self, touch):
         if self.collide_point(*touch.pos):
+            touch.grab(self)
             local_x = (touch.x - self.x) / max(self.width, 1.0)
             local_y = (touch.y - self.y) / max(self.height, 1.0)
             self.focus = (
@@ -165,7 +165,7 @@ class LumenFieldGPU(Widget):
         return super().on_touch_down(touch)
 
     def on_touch_move(self, touch):
-        if self.collide_point(*touch.pos) and getattr(touch, "grab_current", None) is self:
+        if getattr(touch, "grab_current", None) is self:
             local_x = (touch.x - self.x) / max(self.width, 1.0)
             local_y = (touch.y - self.y) / max(self.height, 1.0)
             self.focus = (
@@ -174,3 +174,9 @@ class LumenFieldGPU(Widget):
             )
             self.canvas["u_focus"] = self.focus
         return super().on_touch_move(touch)
+
+    def on_touch_up(self, touch):
+        if getattr(touch, "grab_current", None) is self:
+            touch.ungrab(self)
+            return True
+        return super().on_touch_up(touch)
