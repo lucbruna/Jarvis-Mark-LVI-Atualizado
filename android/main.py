@@ -31,9 +31,22 @@ class ReactorCore(Widget):
         super().__init__(**kwargs)
         self.phase = 0.0
         self.mode = "STANDBY"
+        self.palette = (0.08, 0.72, 1.0)
         self._animation_event = None
         self.bind(pos=self.redraw, size=self.redraw)
         self.resume_animation()
+
+    def set_mode(self, mode):
+        self.mode = mode
+        palettes = {
+            "STANDBY": (0.08, 0.72, 1.0),
+            "LISTENING": (0.12, 1.0, 0.62),
+            "THINKING": (0.72, 0.38, 1.0),
+            "SPEAKING": (0.08, 0.88, 1.0),
+            "ALERT": (1.0, 0.38, 0.22),
+        }
+        self.palette = palettes.get(mode, palettes["STANDBY"])
+        self.redraw()
 
     def pause_animation(self):
         if self._animation_event is not None:
@@ -52,17 +65,19 @@ class ReactorCore(Widget):
         self.canvas.clear()
         cx, cy = self.center
         radius = min(self.width, self.height) * 0.37
-        pulse = 1.0 + 0.055 * math.sin(math.radians(self.phase * 2.0))
+        intensity = 1.0 if self.mode == "STANDBY" else 1.65
+        pulse = 1.0 + (0.055 if self.mode == "STANDBY" else 0.095) * math.sin(math.radians(self.phase * 2.0))
+        r, g, b = self.palette
         with self.canvas:
             Color(0.04, 0.62, 0.92, 0.08)
             Ellipse(pos=(cx - radius * 1.35, cy - radius * 1.35),
                     size=(radius * 2.7, radius * 2.7))
-            Color(0.08, 0.72, 1.0, 0.72)
-            Line(circle=(cx, cy, radius * 1.18, self.phase, self.phase + 235), width=1.15)
-            Color(0.18, 0.9, 1.0, 0.5)
+            Color(r, g, b, 0.72)
+            Line(circle=(cx, cy, radius * 1.18, self.phase * intensity, self.phase * intensity + 235), width=1.35)
+            Color(r, g, b, 0.5)
             Line(circle=(cx, cy, radius * 0.96, -self.phase * 0.7,
                          270 - self.phase * 0.7), width=1.0)
-            Color(0.08, 0.55, 0.9, 0.75)
+            Color(r * 0.75, g * 0.8, b, 0.75)
             Line(circle=(cx, cy, radius * 0.72), width=1.0)
             for index in range(12):
                 angle = math.radians(self.phase + index * 30)
@@ -72,10 +87,10 @@ class ReactorCore(Widget):
                     cx + math.cos(angle) * inner, cy + math.sin(angle) * inner,
                     cx + math.cos(angle) * outer, cy + math.sin(angle) * outer,
                 ], width=1.1)
-            Color(0.12, 0.72, 1.0, 0.22)
+            Color(r, g, b, 0.22)
             Ellipse(pos=(cx - radius * 0.53 * pulse, cy - radius * 0.53 * pulse),
                     size=(radius * 1.06 * pulse, radius * 1.06 * pulse))
-            Color(0.22, 0.88, 1.0, 0.95)
+            Color(min(1, r * 1.8), min(1, g * 1.2), min(1, b * 1.1), 0.95)
             Ellipse(pos=(cx - radius * 0.34, cy - radius * 0.34),
                     size=(radius * 0.68, radius * 0.68))
             Color(0.02, 0.12, 0.22, 1)
@@ -272,7 +287,7 @@ class JarvisMobileApp(App):
         controls = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
         self.voice_button = Button(text="◉  ATIVAR VOZ", background_normal="", background_down="",
             background_color=(0.015, 0.35, 0.48, 1), color=(0.78, 0.97, 1, 1), font_size="12sp")
-        self.voice_button.bind(on_release=lambda *_: self.voice.listen())
+        self.voice_button.bind(on_release=lambda *_: self._activate_voice())
         execute = Button(text="EXECUTAR  ›", background_normal="", background_down="",
             background_color=(0.02, 0.48, 0.72, 1), color=(0.96, 0.99, 1, 1), font_size="12sp")
         execute.bind(on_release=lambda *_: self._send())
@@ -308,8 +323,22 @@ class JarvisMobileApp(App):
 
     def _status(self, value):
         self.status.text = "● " + value
+        if any(word in value.upper() for word in ("CONSULTANDO", "PROCESSANDO", "PAREANDO", "ENVIANDO")):
+            self.reactor_core.set_mode("THINKING")
+        elif any(word in value.upper() for word in ("ESCUTANDO", "OUVINDO", "MICROFONE")):
+            self.reactor_core.set_mode("LISTENING")
+        elif any(word in value.upper() for word in ("ERRO", "INDISPONÍVEL", "FALHA", "RECUSADA")):
+            self.reactor_core.set_mode("ALERT")
+        elif any(word in value.upper() for word in ("PRONTA", "ATIVO", "CONECTADO")):
+            self.reactor_core.set_mode("STANDBY")
+
+    def _activate_voice(self):
+        self.reactor_core.set_mode("LISTENING")
+        self._status("ESCUTANDO COMANDO DE VOZ")
+        self.voice.listen()
 
     def _on_voice(self, value):
+        self.reactor_core.set_mode("THINKING")
         self.entry.text = value
         self._send()
 
@@ -319,10 +348,12 @@ class JarvisMobileApp(App):
         self.response_label.text = str(answer)
 
     def _quick_command(self, command):
+        self.reactor_core.set_mode("THINKING")
         result = self.engine.handle(command)
         self.reminder_scheduler.sync(self.engine.all_reminders())
         self._append_exchange(command, result.message)
         self.voice.speak(result.message)
+        Clock.schedule_once(lambda _dt: self.reactor_core.set_mode("STANDBY"), 2.5)
 
     def _open_online_settings(self):
         previous_softinput_mode = Window.softinput_mode
@@ -559,9 +590,11 @@ class JarvisMobileApp(App):
             return
         self.online_busy = False
         if error:
+            self.reactor_core.set_mode("ALERT")
             self._status("IA ONLINE INDISPONÍVEL")
             response = error
         else:
+            self.reactor_core.set_mode("SPEAKING")
             response = answer
             self.online_history.extend([
                 {"role": "user", "content": command},
@@ -571,6 +604,7 @@ class JarvisMobileApp(App):
             self._status("IA ONLINE PRONTA")
         self._append_exchange(command, response)
         self.voice.speak(response)
+        Clock.schedule_once(lambda _dt: self.reactor_core.set_mode("STANDBY"), 2.5)
 
     def _ask_online(self, command):
         if self.online_busy:
@@ -581,6 +615,7 @@ class JarvisMobileApp(App):
             self._status("CONFIGURE A IA ONLINE PRIMEIRO")
             return
         self.online_busy = True
+        self.reactor_core.set_mode("THINKING")
         self.online_generation += 1
         generation = self.online_generation
         history = list(self.online_history)
