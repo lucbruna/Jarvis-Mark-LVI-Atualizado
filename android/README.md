@@ -85,16 +85,7 @@ Se o PC estiver desligado, a conexão simplesmente falha com mensagem de indispo
 
 O palco visual usa um fragment shader GLSL executado pelo pipeline gráfico do Kivy. Além do campo de luz, ele calcula geometria 3D procedural por ray marching de funções de distância assinada (SDF): dois anéis toroidais rotativos e um núcleo esférico, com perspectiva e profundidade. Não é uma malha poligonal 3D nem uma projeção holográfica física. O shader usa o caminho OpenGL ES 2.0 compatível com Android e limite fixo de iterações para manter o custo previsível. A compilação do shader em CI e do APK não substitui a validação de desempenho e imagem em diferentes GPUs e aparelhos; essa verificação física continua pendente.
 
+## Módulos carregados por `main.py`
 
-## Ferramentas da IA online no Android
-
-A IA online pode solicitar ferramentas estruturadas pelo protocolo OpenAI Chat Completions (incluindo provedores compatíveis como Gemini). O aplicativo executa as solicitações por uma allowlist local e devolve o resultado ao modelo antes de produzir a resposta final.
-
-Ferramentas expostas nesta etapa:
-- abrir somente WhatsApp, YouTube, Chrome, Câmera, Telefone, Mensagens e Configurações;
-- abrir painéis de Wi-Fi, Bluetooth, Tela, Som e Bateria;
-- consultar o nível da bateria;
-- criar/listar tarefas locais;
-- salvar anotações e listar lembretes locais.
-
-O executor valida nome, campos, tipos, limites e valores permitidos; não existe ferramenta de shell, acesso arbitrário a arquivos, controle irrestrito de outros apps ou execução de intents fornecidas pelo modelo. A IA só deve afirmar sucesso após receber o retorno da ferramenta. A chamada ao provedor e a execução permanecem em thread de trabalho; a sincronização de lembretes retorna à thread da interface. A compatibilidade real de chamadas de ferramentas depende do provedor/modelo escolhido e ainda precisa ser confirmada no aparelho com uma chave válida.
+- `jarvis_mobile/extras.py`: Gemini nativo, voz natural, anexos e OCR, modo conversa, chave e histórico salvos.
+- `jarvis_mobile/tool_layer.py` e `tools.py`: ferramentas do Gemini com lista fechada e validação de argumentos.

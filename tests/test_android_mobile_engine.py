@@ -142,9 +142,9 @@ def test_online_assistant_sends_compatible_request_and_returns_answer(monkeypatc
             return None
 
         def read(self, _limit):
-            return '{"choices":[{"message":{"content":"Olá! Como posso ajudar?"}}]}'.encode("utf-8")
+            return b'{"choices":[{"message":{"content":"Ol\u00e1! Como posso ajudar?"}}]}'
 
-    def fake_urlopen(request, timeout, context=None):
+    def fake_urlopen(request, timeout):
         captured["url"] = request.full_url
         captured["headers"] = request.headers
         captured["body"] = json.loads(request.data.decode("utf-8"))
@@ -169,7 +169,7 @@ def test_online_assistant_sends_compatible_request_and_returns_answer(monkeypatc
 def test_online_assistant_sanitizes_authentication_and_rate_limit_errors(monkeypatch):
     import jarvis_mobile.online as online_module
 
-    def unauthorized(_request, timeout, context=None):
+    def unauthorized(_request, timeout):
         raise HTTPError("https://example.com", 401, "unauthorized", {}, None)
 
     monkeypatch.setattr(online_module, "urlopen", unauthorized)
@@ -397,76 +397,30 @@ def test_android_voice_pause_is_idempotent_and_close_stays_final():
     assert voice._paused is True
 
 
-def test_mobile_tool_executor_only_runs_validated_android_actions(tmp_path):
-    engine = MobileEngine(tmp_path)
+def test_ai_tools_are_allowlisted_and_validated(tmp_path):
+    from jarvis_mobile import tools
 
-    class FakeDeviceActions:
-        def __init__(self):
-            self.commands = []
-        def handle(self, command):
-            self.commands.append(command)
-            return "Abri WhatsApp." if command == "abrir whatsapp" else None
+    class FakeAndroid:
+        opened = []
 
-    fake = FakeDeviceActions()
-    engine.device_actions = fake
+        def abrir_app(self, app):
+            self.opened.append(app)
 
-    assert engine.execute_tool("open_android_app", {"app": "WhatsApp"}) == "Abri WhatsApp."
-    assert fake.commands == ["abrir whatsapp"]
-    assert "recusada" in engine.execute_tool("open_android_app", {"app": "Terminal"}).casefold()
-    assert "recusada" in engine.execute_tool("open_android_app", {"app": "WhatsApp", "package": "evil"}).casefold()
-
-    saved = engine.execute_tool("create_task", {"description": "comprar leite"})
-    assert "Tarefa salva" in saved
-    assert "comprar leite" in engine.execute_tool("list_tasks", {})
-    assert "não reconhecida" in engine.execute_tool("run_shell", {"command": "whoami"})
+    run = tools.Executor(MobileEngine(tmp_path), FakeAndroid()).executar_lote
+    assert "recusada" in run([{"name": "shell", "args": {"cmd": "ls"}}])
+    assert "recusada" in run([{"name": "abrir_app", "args": {"app": "terminal"}}])
+    assert "recusada" in run([{"name": "criar_tarefa", "args": {"descricao": "x"}},
+                              {"name": "rm", "args": {}}])
+    assert FakeAndroid.opened == []
+    run([{"name": "criar_tarefa", "args": {"descricao": "comprar leite"}}])
+    listed = run([{"name": "listar_tarefas", "args": {}}])
+    assert "comprar leite" in listed and isinstance(listed, tools.Privado)
 
 
-def test_online_assistant_executes_provider_tool_call_and_returns_final_answer(monkeypatch):
-    import json
-    import jarvis_mobile.online as online_module
+def test_local_commands_only_match_allowlisted_phrases():
+    from jarvis_mobile.tools import comando_local
 
-    requests = []
-    responses = [
-        {"choices": [{"message": {
-            "role": "assistant",
-            "content": None,
-            "tool_calls": [{
-                "id": "call_battery_1",
-                "type": "function",
-                "function": {"name": "get_battery_level", "arguments": "{}"},
-            }],
-        }}]},
-        {"choices": [{"message": {
-            "role": "assistant",
-            "content": "A bateria está em 75 por cento.",
-        }}]},
-    ]
-
-    class Response:
-        def __init__(self, payload):
-            self.payload = payload
-        def __enter__(self):
-            return self
-        def __exit__(self, *_args):
-            return None
-        def read(self, _limit):
-            return json.dumps(self.payload).encode("utf-8")
-
-    def fake_urlopen(request, timeout, context=None):
-        requests.append(json.loads(request.data.decode("utf-8")))
-        return Response(responses.pop(0))
-
-    monkeypatch.setattr(online_module, "urlopen", fake_urlopen)
-    executed = []
-    def executor(name, arguments):
-        executed.append((name, arguments))
-        return "A bateria está em 75 por cento."
-
-    assistant = OnlineAssistant("https://example.com/v1/chat/completions", "gemini-test", "temporary-key")
-    answer = assistant.ask("Quanto tenho de bateria?", tool_executor=executor)
-
-    assert answer == "A bateria está em 75 por cento."
-    assert executed == [("get_battery_level", {})]
-    assert requests[0]["tool_choice"] == "auto"
-    assert any(item["role"] == "tool" and item["tool_call_id"] == "call_battery_1"
-               for item in requests[1]["messages"])
+    assert comando_local("Abra o YouTube.") == ("abrir_app", {"app": "youtube"})
+    assert comando_local("abrir configurações de Wi-Fi") == ("abrir_configuracao", {"painel": "wifi"})
+    assert comando_local("abrir spotify") is None
+    assert comando_local("abrir whatsapp; rm -rf /") is None
