@@ -103,3 +103,6 @@ def test_lumen_sdf_uses_surface_normals_and_specular_lighting():
     assert "float diffuse = max(dot(normal, lightDirection), 0.0);" in source
     assert "float specular = pow(max(dot(normal, halfDirection), 0.0), 36.0);" in source
     assert "float fresnel = pow(1.0 - max(dot(normal, viewDirection), 0.0), 2.2);" in source
+    shader = source.split("vec2 raymarchLumen", 1)[1].split("\\n}\\n\\nvoid main", 1)[0]
+    assert "if (hit > 0.5)" in shader
+    assert shader.index("if (hit > 0.5)") < shader.index("lumenNormal(position, time)")
