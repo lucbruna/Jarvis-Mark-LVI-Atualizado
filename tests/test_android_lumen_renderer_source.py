@@ -74,3 +74,14 @@ def test_mobile_app_pauses_and_resumes_lumen_with_foreground_lifecycle():
     assert "self.voice.pause()" in pause
     assert "self.reactor_core.resume_animation()" in resume
     assert "self.voice.resume()" in resume
+
+
+
+def test_lumen_contains_raymarched_3d_signed_distance_geometry():
+    source = RENDERER.read_text(encoding="utf-8")
+    assert "float sdTorus(vec3 p, vec2 torus)" in source
+    assert "float sdSphere(vec3 p, float radius)" in source
+    assert "vec2 lumenScene(vec3 p, float time)" in source
+    assert "vec2 raymarchLumen(vec2 uv, float time, float aspect)" in source
+    assert "for (int step = 0; step < 20; step++)" in source
+    assert "light += objectTint * objectHit * 1.15" in source
