@@ -64,6 +64,68 @@ class MobileEngine:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def execute_tool(self, name: str, arguments: dict) -> str:
+        """Execute only explicitly exposed, validated Android/mobile tools."""
+        if not isinstance(arguments, dict):
+            return "Ação recusada: argumentos inválidos."
+
+        if name == "open_android_app":
+            app = arguments.get("app")
+            allowed = {
+                "WhatsApp": "whatsapp", "YouTube": "youtube", "Chrome": "chrome",
+                "Câmera": "camera", "Telefone": "telefone",
+                "Mensagens": "mensagens", "Configurações": "configuracoes",
+            }
+            if app not in allowed or set(arguments) != {"app"}:
+                return "Ação recusada: aplicativo fora da lista permitida."
+            result = self.device_actions.handle("abrir " + allowed[app])
+            return result or "Não foi possível abrir esse aplicativo."
+
+        if name == "open_android_settings":
+            section = arguments.get("section")
+            allowed = {"Wi-Fi": "wifi", "Bluetooth": "bluetooth", "Tela": "tela",
+                       "Som": "som", "Bateria": "bateria"}
+            if section not in allowed or set(arguments) != {"section"}:
+                return "Ação recusada: painel não permitido."
+            result = self.device_actions.handle("abrir configurações de " + allowed[section])
+            return result or "Não foi possível abrir esse painel."
+
+        if name == "get_battery_level":
+            if arguments:
+                return "Ação recusada: argumentos inesperados."
+            result = self.device_actions.handle("porcentagem da bateria")
+            return result or "Não foi possível consultar a bateria."
+
+        if name == "create_task":
+            description = arguments.get("description")
+            if set(arguments) != {"description"} or not isinstance(description, str):
+                return "Ação recusada: descrição inválida."
+            description = description.strip()
+            if not description or len(description) > 300:
+                return "Ação recusada: descrição vazia ou muito longa."
+            return self.handle("anote " + description).message
+
+        if name == "list_tasks":
+            if arguments:
+                return "Ação recusada: argumentos inesperados."
+            return self.handle("listar tarefas").message
+
+        if name == "save_note":
+            content = arguments.get("content")
+            if set(arguments) != {"content"} or not isinstance(content, str):
+                return "Ação recusada: anotação inválida."
+            content = content.strip()
+            if not content or len(content) > 1000:
+                return "Ação recusada: anotação vazia ou muito longa."
+            return self.handle("lembre que " + content).message
+
+        if name == "list_reminders":
+            if arguments:
+                return "Ação recusada: argumentos inesperados."
+            return self.handle("listar lembretes").message
+
+        return "Ação recusada: ferramenta não reconhecida."
+
     def handle(self, command: str) -> EngineResult:
         text = " ".join(command.strip().split())
         normalized = text.casefold()
