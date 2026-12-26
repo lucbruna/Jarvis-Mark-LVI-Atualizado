@@ -93,3 +93,13 @@ def test_lumen_raymarch_is_bounded_to_the_focal_volume():
     assert "float objectRegion = length(objectPlane);" in source
     assert "if (objectRegion < 0.54)" in source
     assert "spatialObject.x *= 1.0 - smoothstep(0.48, 0.54, objectRegion);" in source
+
+
+
+def test_lumen_sdf_uses_surface_normals_and_specular_lighting():
+    source = RENDERER.read_text(encoding="utf-8")
+    assert "vec3 lumenNormal(vec3 p, float time)" in source
+    assert "float epsilon = 0.004;" in source
+    assert "float diffuse = max(dot(normal, lightDirection), 0.0);" in source
+    assert "float specular = pow(max(dot(normal, halfDirection), 0.0), 36.0);" in source
+    assert "float fresnel = pow(1.0 - max(dot(normal, viewDirection), 0.0), 2.2);" in source
