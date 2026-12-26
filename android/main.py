@@ -171,13 +171,25 @@ class JarvisMobileApp(App):
             text="[color=6f9eb4]Nenhum comando executado nesta sessão.[/color]",
             markup=True, size_hint_y=None, height=dp(24), font_size="10sp",
             halign="left", valign="middle")
-        self.command_label.bind(size=lambda obj, value: setattr(obj, "text_size", value))
+        self.command_label.bind(
+            width=lambda obj, value: setattr(obj, "text_size", (max(0, value - dp(4)), None)),
+            texture_size=lambda obj, value: setattr(obj, "height", max(dp(24), value[1] + dp(4))),
+        )
         response.add_widget(self.command_label)
         self.response_label = Label(
             text="Núcleo móvel pronto. Seus dados permanecem neste aparelho.",
             size_hint_y=None, height=dp(42), font_size="11sp",
             color=(0.78, 0.88, 0.94, 1), halign="left", valign="top")
-        self.response_label.bind(size=lambda obj, value: setattr(obj, "text_size", value))
+        self.response_label.bind(
+            width=lambda obj, value: setattr(obj, "text_size", (max(0, value - dp(4)), None)),
+            texture_size=lambda obj, value: setattr(obj, "height", max(dp(42), value[1] + dp(6))),
+        )
+
+        def resize_activity_panel(*_):
+            response.height = dp(42) + self.command_label.height + self.response_label.height
+
+        self.command_label.bind(height=resize_activity_panel)
+        self.response_label.bind(height=resize_activity_panel)
         response.add_widget(self.response_label)
         body.add_widget(response)
 
