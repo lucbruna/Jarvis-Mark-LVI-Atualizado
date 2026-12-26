@@ -142,9 +142,16 @@ void main(void) {
 
     // Ray-marched signed-distance geometry: two rotating toroidal rings and a core.
     // Fixed iteration count keeps the GLES 2.0 path predictable on mobile GPUs.
-    vec2 spatialObject = raymarchLumen(
-        uv, t, max(u_resolution.x / max(u_resolution.y, 1.0), 0.5)
-    );
+    float objectAspect = max(u_resolution.x / max(u_resolution.y, 1.0), 0.5);
+    vec2 objectPlane = (uv - vec2(0.5)) * vec2(objectAspect, 1.0);
+    float objectRegion = length(objectPlane);
+    vec2 spatialObject = vec2(0.0);
+    // Skip the expensive SDF ray march outside the visible focal volume.
+    // This keeps the fixed-step 3D calculation concentrated around the object.
+    if (objectRegion < 0.54) {
+        spatialObject = raymarchLumen(uv, t, objectAspect);
+        spatialObject.x *= 1.0 - smoothstep(0.48, 0.54, objectRegion);
+    }
     float objectHit = spatialObject.x;
     float objectMaterial = spatialObject.y;
 
