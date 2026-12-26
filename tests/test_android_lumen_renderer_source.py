@@ -85,3 +85,11 @@ def test_lumen_contains_raymarched_3d_signed_distance_geometry():
     assert "vec2 raymarchLumen(vec2 uv, float time, float aspect)" in source
     assert "for (int step = 0; step < 20; step++)" in source
     assert "light += objectTint * objectHit * 1.15" in source
+
+
+
+def test_lumen_raymarch_is_bounded_to_the_focal_volume():
+    source = RENDERER.read_text(encoding="utf-8")
+    assert "float objectRegion = length(objectPlane);" in source
+    assert "if (objectRegion < 0.54)" in source
+    assert "spatialObject.x *= 1.0 - smoothstep(0.48, 0.54, objectRegion);" in source
