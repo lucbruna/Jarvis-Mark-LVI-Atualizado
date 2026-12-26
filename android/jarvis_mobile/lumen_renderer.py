@@ -22,6 +22,67 @@ float lineGlow(float distanceToLine, float width) {
     return exp(-abs(distanceToLine) / max(width, 0.0005));
 }
 
+float sdSphere(vec3 p, float radius) {
+    return length(p) - radius;
+}
+
+float sdTorus(vec3 p, vec2 torus) {
+    return length(vec2(length(p.xz) - torus.x, p.y)) - torus.y;
+}
+
+vec3 rotateX(vec3 p, float angle) {
+    float s = sin(angle);
+    float c = cos(angle);
+    return vec3(p.x, c * p.y - s * p.z, s * p.y + c * p.z);
+}
+
+vec3 rotateY(vec3 p, float angle) {
+    float s = sin(angle);
+    float c = cos(angle);
+    return vec3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z);
+}
+
+vec3 rotateZ(vec3 p, float angle) {
+    float s = sin(angle);
+    float c = cos(angle);
+    return vec3(c * p.x - s * p.y, s * p.x + c * p.y, p.z);
+}
+
+vec2 lumenScene(vec3 p, float time) {
+    vec3 a = rotateX(rotateY(p, time * 0.24), 0.88 + sin(time * 0.17) * 0.12);
+    vec3 b = rotateZ(rotateY(p, -time * 0.19), 1.12);
+    float ringA = sdTorus(a, vec2(0.62, 0.026));
+    float ringB = sdTorus(b, vec2(0.48, 0.018));
+    float core = sdSphere(p, 0.17);
+    vec2 result = vec2(ringA, 1.0);
+    if (ringB < result.x) result = vec2(ringB, 2.0);
+    if (core < result.x) result = vec2(core, 3.0);
+    return result;
+}
+
+vec2 raymarchLumen(vec2 uv, float time, float aspect) {
+    vec2 screen = (uv - vec2(0.5)) * vec2(aspect, 1.0);
+    vec3 origin = vec3(0.0, 0.0, 2.85);
+    vec3 direction = normalize(vec3(screen * 1.48, -1.85));
+    float travel = 0.0;
+    float material = 0.0;
+    float hit = 0.0;
+    vec3 position = origin;
+    for (int step = 0; step < 20; step++) {
+        position = origin + direction * travel;
+        vec2 sampleData = lumenScene(position, time);
+        if (sampleData.x < 0.006) {
+            material = sampleData.y;
+            hit = 1.0;
+            break;
+        }
+        travel += max(sampleData.x * 0.82, 0.012);
+        if (travel > 5.5) break;
+    }
+    float edgeLight = hit * (0.58 + 0.42 * abs(sin(position.y * 7.0 + time)));
+    return vec2(edgeLight, material);
+}
+
 void main(void) {
     vec2 uv = tex_coord0;
     vec2 p = (uv - vec2(0.5)) * vec2(
@@ -79,6 +140,14 @@ void main(void) {
         motes += exp(-dot(delta, delta) * 2200.0);
     }
 
+    // Ray-marched signed-distance geometry: two rotating toroidal rings and a core.
+    // Fixed iteration count keeps the GLES 2.0 path predictable on mobile GPUs.
+    vec2 spatialObject = raymarchLumen(
+        uv, t, max(u_resolution.x / max(u_resolution.y, 1.0), 0.5)
+    );
+    float objectHit = spatialObject.x;
+    float objectMaterial = spatialObject.y;
+
     float horizonGlow = exp(-abs(uv.y - horizon) * 16.0);
     float scan = 0.5 + 0.5 * sin(uv.y * u_resolution.y * 0.32 - t * 2.0);
     float sideFade = smoothstep(0.0, 0.16, uv.x) * (1.0 - smoothstep(0.84, 1.0, uv.x));
@@ -101,6 +170,14 @@ void main(void) {
     light += u_accent * grid * 0.045 * smoothstep(0.42, 0.95, uv.y);
     light += vec3(0.22, 0.72, 0.88) * scan * aperture * 0.12;
     light += vec3(0.28, 0.82, 1.0) * motes * 0.18;
+
+    vec3 objectTint = u_accent;
+    if (objectMaterial > 1.5 && objectMaterial < 2.5) {
+        objectTint = mix(u_accent, vec3(0.72, 0.48, 1.0), 0.42);
+    } else if (objectMaterial > 2.5) {
+        objectTint = vec3(0.66, 0.96, 1.0);
+    }
+    light += objectTint * objectHit * 1.15;
 
     float pulse = 0.82 + 0.18 * sin(t * (1.1 + u_energy * 0.7));
     vec3 color = base + light * vignette * pulse * (0.78 + u_energy * 0.38);
