@@ -5,6 +5,8 @@ Este aplicativo é uma implementação separada do desktop PyQt6. O Android mant
 ## Recursos desta primeira base
 
 - Interface Kivy vertical, adaptada a celular.
+- Campo LUMEN renderizado por shader GLSL no GPU via Kivy RenderContext: fitas de luz, linhas topográficas, abertura central, parallax por toque e estados dinâmicos de voz/IA.
+- Renderização em uma superfície GPU por quadro, com atualização de uniforms a 30 FPS e pausa ao sair do app para reduzir trabalho em segundo plano.
 - Núcleo offline com data, hora e tarefas persistidas localmente.
 - Reconhecimento de fala do Android em português (serviço de reconhecimento do dispositivo).
 - Síntese de voz Android em português quando disponível.
@@ -78,3 +80,7 @@ Foi adicionado o módulo experimental `jarvis_mobile.desktop_link.DesktopLink`, 
 - Também depende de HTTPS habilitado no desktop e de o certificado ser confiável no Android. Não desabilitamos a validação TLS. Não considerar a integração pronta até o fluxo completo ser testado em dois aparelhos reais na mesma rede.
 
 Se o PC estiver desligado, a conexão simplesmente falha com mensagem de indisponibilidade; tarefas, notas, lembretes e ações locais do Android continuam independentes.
+
+## Renderização LUMEN
+
+O palco visual usa um fragment shader GLSL executado pelo pipeline gráfico do Kivy. O efeito é uma composição espacial procedural acelerada por GPU, com aparência volumétrica e resposta ao toque; não é uma cena 3D geométrica completa nem uma projeção holográfica física. O shader usa o caminho OpenGL ES 2.0 compatível com Android. A compilação do APK não substitui a validação do shader em diferentes GPUs e aparelhos; essa verificação física continua pendente.
