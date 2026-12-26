@@ -22,6 +22,7 @@ from jarvis_mobile.voice import AndroidVoice
 from jarvis_mobile.notifications import AndroidReminderScheduler
 from jarvis_mobile.online import OnlineAssistant, OnlineAssistantError
 from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
+from jarvis_mobile.lumen_renderer import LumenFieldGPU as LumenField
 
 
 class GlassPanel(BoxLayout):
@@ -72,120 +73,6 @@ class GlassButton(Button):
 
     def _state_glass(self, *_):
         self._glass.opacity = 0.72 if self.state == "down" else 1.0
-
-
-class LumenField(Widget):
-    """Campo de luz cinético proprietário: camadas topológicas em perspectiva."""
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        self.phase = 0.0
-        self.mode = "STANDBY"
-        self.palette = (0.16, 0.82, 1.0)
-        self._animation_event = None
-        self.bind(pos=self.redraw, size=self.redraw)
-        self.resume_animation()
-
-    def set_mode(self, mode):
-        self.mode = mode
-        self.palette = {
-            "STANDBY": (0.16, 0.82, 1.0),
-            "LISTENING": (0.18, 1.0, 0.68),
-            "THINKING": (0.78, 0.46, 1.0),
-            "SPEAKING": (0.22, 0.92, 1.0),
-            "ALERT": (1.0, 0.38, 0.26),
-        }.get(mode, (0.16, 0.82, 1.0))
-        self.redraw()
-
-    def pause_animation(self):
-        if self._animation_event is not None:
-            self._animation_event.cancel()
-            self._animation_event = None
-
-    def resume_animation(self):
-        if self._animation_event is None:
-            self._animation_event = Clock.schedule_interval(self._tick, 1 / 20)
-
-    def _tick(self, dt):
-        self.phase = (self.phase + dt * 34.0) % 10000.0
-        self.redraw()
-
-    def redraw(self, *_):
-        self.canvas.clear()
-        if self.width <= 1 or self.height <= 1:
-            return
-        x0, y0 = self.pos
-        w, h = self.size
-        cx, cy = self.center
-        r, g, b = self.palette
-        phase = self.phase
-        listening = self.mode == "LISTENING"
-        thinking = self.mode == "THINKING"
-        amplitude = 1.28 if listening else (0.72 if thinking else 1.0)
-        with self.canvas:
-            # A deep spatial vanishing field replaces the conventional circular reactor.
-            Color(r, g, b, 0.10)
-            for index in range(9):
-                yy = y0 + h * (0.12 + index * 0.095)
-                Line(points=[x0 + w*0.08, yy, x0 + w*0.92, yy], width=0.45)
-
-            # Perspective rails converge into a luminous, shifting aperture.
-            for index in range(13):
-                side = -1 if index % 2 == 0 else 1
-                offset = (index // 2) / 6.0
-                Color(r, g, b, 0.12 + (index % 3) * 0.035)
-                Line(points=[
-                    cx + side*w*(0.48 - offset*0.11), y0 + h*0.12,
-                    cx + side*w*(0.035 + offset*0.018), cy + h*0.08,
-                    cx + side*w*(0.11 + offset*0.025), y0 + h*0.91
-                ], width=0.65)
-
-            # Six independent flowing sheets create parallax and a topographic light volume.
-            for layer in range(7):
-                depth = layer / 6.0
-                points = []
-                for step in range(65):
-                    t = step / 64.0
-                    x = x0 + w*(0.045 + 0.91*t)
-                    envelope = math.sin(math.pi*t) ** 0.72
-                    carrier = math.sin(t*math.tau*1.45 - phase*0.026 + layer*0.72)
-                    secondary = math.sin(t*math.tau*3.1 + phase*0.018 - layer*0.43)
-                    displacement = (carrier*0.105 + secondary*0.028) * h * amplitude
-                    perspective = (depth - 0.5) * h * 0.30
-                    y = cy + perspective + displacement*envelope
-                    points.extend((x, y))
-                alpha = 0.18 + (1.0 - abs(depth-0.5)*1.7)*0.42
-                Color(r, g, b, max(0.08, min(0.68, alpha)))
-                Line(points=points, width=0.75 + (1.0-depth)*0.5)
-
-            # The central seam is an animated light aperture, not a circular core.
-            seam = []
-            for step in range(41):
-                t = step / 40.0
-                y = y0 + h*(0.17 + 0.66*t)
-                x = cx + math.sin(t*math.pi*2 + phase*0.018)*w*0.035
-                seam.extend((x, y))
-            Color(0.72, 0.97, 1.0, 0.92)
-            Line(points=seam, width=1.45)
-
-            # Floating data motes travel along the field; their positions imply depth.
-            for index in range(18):
-                t = ((index / 18.0) + phase*0.0018) % 1.0
-                envelope = math.sin(math.pi*t)
-                x = x0 + w*(0.10 + 0.80*t)
-                y = cy + math.sin(t*math.tau*1.45 - phase*0.026)*h*0.10*envelope
-                size = dp(1.2 + (index % 3)*0.65)
-                Color(0.70, 0.96, 1.0, 0.28 + envelope*0.58)
-                Ellipse(pos=(x-size, y-size), size=(size*2, size*2))
-
-            # Thin horizon blades and edge markers give the field a physical boundary.
-            for side in (-1, 1):
-                Color(r, g, b, 0.72)
-                Line(points=[cx + side*w*0.39, cy-h*0.31,
-                             cx + side*w*0.47, cy-h*0.31,
-                             cx + side*w*0.47, cy+h*0.31], width=0.9)
-                Color(r, g, b, 0.32)
-                Line(points=[cx + side*w*0.41, cy+h*0.35,
-                             cx + side*w*0.47, cy+h*0.35], width=0.7)
 
 
 class JarvisMobileApp(App):
@@ -253,13 +140,13 @@ class JarvisMobileApp(App):
         stage = GlassPanel(orientation="vertical", size_hint_y=None, height=dp(326),
             padding=(dp(10), dp(8)), spacing=dp(2),
             tint=(0.018, 0.075, 0.12, 0.52))
-        stage.add_widget(Label(text="[color=53e5ff]LUMEN FIELD  /  SPATIAL INTERFACE[/color]   "
+        stage.add_widget(Label(text="[color=53e5ff]LUMEN  /  GPU FIELD ENGINE[/color]   "
             "[color=78a9bd]//[/color]   [color=9bc5d6]NEURAL INTERFACE[/color]",
             markup=True, size_hint_y=None, height=dp(24), font_size="9sp"))
         self.reactor_core = LumenField(size_hint=(1, 1))
         stage.add_widget(self.reactor_core)
         stage.add_widget(Label(text="[b][color=d6f8ff]J.A.R.V.I.S[/color][/b]   "
-            "[color=53cce9]LIVE LIGHT-FIELD  /  SPATIAL MODE[/color]",
+            "[color=53cce9]REAL-TIME SHADER  /  DEPTH FIELD[/color]",
             markup=True, size_hint_y=None, height=dp(22), font_size="9sp"))
         body.add_widget(stage)
 
