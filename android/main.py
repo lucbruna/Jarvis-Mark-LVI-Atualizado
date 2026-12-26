@@ -61,7 +61,7 @@ class GlassButton(Button):
         self.accent = accent
         super().__init__(**kwargs)
         with self.canvas.before:
-            self._glass_color = Color(0.02, 0.12, 0.19, 0.72)
+            Color(0.02, 0.12, 0.19, 0.72)
             self._glass = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(13)])
             Color(*accent, 0.58)
             self._stroke = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(13)), width=0.9)
@@ -72,9 +72,7 @@ class GlassButton(Button):
         self._stroke.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(13))
 
     def _state_glass(self, *_):
-        # Kivy graphics shapes do not expose Widget.opacity. Update the
-        # preceding Color instruction so a press never raises AttributeError.
-        self._glass_color.a = 0.48 if self.state == "down" else 0.72
+        self.opacity = 0.72 if self.state == "down" else 1.0
 
 
 class JarvisMobileApp(App):
@@ -129,7 +127,7 @@ class JarvisMobileApp(App):
 
         telemetry = GlassPanel(orientation="horizontal", size_hint_y=None, height=dp(38),
             padding=(dp(12), dp(5)), spacing=dp(5))
-        self.status = Label(text="[color=5bf0c8]●[/color] CORE ONLINE", markup=True,
+        self.status = Label(text="[color=5bf0c8]•[/color] CORE ONLINE", markup=True,
             color=(0.65, 0.88, 0.96, 1), font_size="9sp", halign="left")
         telemetry.add_widget(self.status)
         telemetry.add_widget(Label(text="[color=55a9c7]LOCAL / OFFLINE[/color]",
@@ -223,7 +221,7 @@ class JarvisMobileApp(App):
         self.entry.bind(on_text_validate=lambda *_: self._send())
         command_deck.add_widget(self.entry)
         controls = BoxLayout(size_hint_y=None, height=dp(42), spacing=dp(8))
-        self.voice_button = GlassButton(text="◉  VOZ", font_size="11sp",
+        self.voice_button = GlassButton(text="VOZ", font_size="11sp",
             accent=(0.15, 0.96, 0.75))
         self.voice_button.bind(on_release=lambda *_: self._activate_voice())
         execute = GlassButton(text="EXECUTAR  ›", font_size="11sp",
@@ -260,7 +258,7 @@ class JarvisMobileApp(App):
         self._bg.size = widget.size
 
     def _status(self, value):
-        self.status.text = "● " + value
+        self.status.text = "• " + value
         if any(word in value.upper() for word in ("CONSULTANDO", "PROCESSANDO", "PAREANDO", "ENVIANDO")):
             self.reactor_core.set_mode("THINKING")
         elif any(word in value.upper() for word in ("ESCUTANDO", "OUVINDO", "MICROFONE")):
@@ -372,54 +370,26 @@ class JarvisMobileApp(App):
         def activate_online(*_):
             key = api_key.text.strip()
             endpoint_value, model_value = endpoint.text.strip(), model.text.strip()
-            provider_value = provider.text
-            if not key and saved.text in self.online_profiles.get(provider_value, {}):
-                endpoint_value, model_value, key = self.online_profiles[provider_value][saved.text]
+            if not key and saved.text in self.online_profiles.get(provider.text, {}):
+                endpoint_value, model_value, key = self.online_profiles[provider.text][saved.text]
             try:
                 assistant = OnlineAssistant(endpoint_value, model_value, key)
             except OnlineAssistantError as exc:
                 self._status(str(exc).upper())
                 return
-            if self.online_busy:
-                assistant.close()
-                self._status("AGUARDE A CONSULTA ATUAL À IA")
-                return
-            activate.disabled = True
-            self._status(f"TESTANDO CONEXÃO COM {provider_value.upper()}…")
-
-            def verify_connection():
-                error = None
-                try:
-                    assistant.ask("Responda somente com: JARVIS ONLINE.")
-                except OnlineAssistantError as exc:
-                    error = str(exc)
-                except Exception as exc:
-                    print(f"[Jarvis Mobile] provider verification failure: {exc}")
-                    error = "Falha inesperada ao validar a conexão com a IA."
-                def finish(_dt):
-                    activate.disabled = False
-                    if error:
-                        assistant.close()
-                        self._status(f"{provider_value.upper()}: {error}".upper())
-                        self.response_label.text = error
-                        return
-                    previous = self.online_assistant
-                    self.online_generation += 1
-                    self.online_busy = False
-                    if previous is not None:
-                        previous.close()
-                    self.online_assistant = assistant
-                    self.online_endpoint, self.online_model = endpoint_value, model_value
-                    self.online_provider = provider_value
-                    self.online_history.clear()
-                    api_key.text = ""
-                    self.online_button.text = "IA •"
-                    popup.dismiss()
-                    self._status(f"{provider_value.upper()} CONECTADO E TESTADO")
-                Clock.schedule_once(finish, 0)
-
-            threading.Thread(target=verify_connection, daemon=True,
-                             name="jarvis-ai-connection-test").start()
+            previous = self.online_assistant
+            self.online_generation += 1
+            self.online_busy = False
+            if previous is not None:
+                previous.close()
+            self.online_assistant = assistant
+            self.online_endpoint, self.online_model = endpoint_value, model_value
+            self.online_provider = provider.text
+            self.online_history.clear()
+            api_key.text = ""
+            self.online_button.text = "IA •"
+            popup.dismiss()
+            self._status(f"{provider.text.upper()} ONLINE • HUD HOLOGRÁFICO PRESERVADO")
         activate.bind(on_release=activate_online)
         popup.open()
 
@@ -568,7 +538,6 @@ class JarvisMobileApp(App):
             ])
             self.online_history = self.online_history[-8:]
             self._status("IA ONLINE PRONTA")
-        self.reminder_scheduler.sync(self.engine.all_reminders())
         self._append_exchange(command, response)
         self.voice.speak(response)
         Clock.schedule_once(lambda _dt: self.reactor_core.set_mode("STANDBY"), 2.5)
@@ -590,7 +559,7 @@ class JarvisMobileApp(App):
 
         def worker():
             try:
-                answer = assistant.ask(command, history, tool_executor=self.engine.execute_tool)
+                answer = assistant.ask(command, history)
                 Clock.schedule_once(
                     lambda _dt: self._finish_online(generation, command, answer=answer), 0
                 )
@@ -652,4 +621,5 @@ class JarvisMobileApp(App):
 
 
 if __name__ == "__main__":
+    from jarvis_mobile import extras, tool_layer  # noqa: F401  (a ordem importa)
     JarvisMobileApp().run()
