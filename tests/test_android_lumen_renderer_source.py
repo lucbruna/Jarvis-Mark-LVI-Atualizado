@@ -57,3 +57,20 @@ def test_lumen_state_changes_are_eased_over_multiple_frames():
     assert "self.target_energy =" in source
     assert "blend = min(1.0, delta * 4.5)" in source
     assert "current + (target - current) * blend" in source
+
+
+
+def test_mobile_app_pauses_and_resumes_lumen_with_foreground_lifecycle():
+    app_source = (
+        Path(__file__).resolve().parents[1] / "android" / "main.py"
+    ).read_text(encoding="utf-8")
+    pause = app_source.split("def on_pause(self):", 1)[1].split(
+        "def on_resume(self):", 1
+    )[0]
+    resume = app_source.split("def on_resume(self):", 1)[1].split(
+        "def _sync_bg(self,", 1
+    )[0]
+    assert "self.reactor_core.pause_animation()" in pause
+    assert "self.voice.pause()" in pause
+    assert "self.reactor_core.resume_animation()" in resume
+    assert "self.voice.resume()" in resume
