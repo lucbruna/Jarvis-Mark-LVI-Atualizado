@@ -189,7 +189,7 @@ class JarvisMobileApp(App):
 
         def module_button(caption, detail, command):
             button = Button(
-                text=f"[b]{caption}[/b]\\n[size=9sp][color=8eb8ca]{detail}[/color][/size]",
+                text=f"[b]{caption}[/b]\n[size=9sp][color=8eb8ca]{detail}[/color][/size]",
                 markup=True, halign="left", valign="middle", background_normal="",
                 background_down="", background_color=(0.025, 0.09, 0.14, 1),
                 color=(0.48, 0.88, 1, 1), font_size="12sp")
