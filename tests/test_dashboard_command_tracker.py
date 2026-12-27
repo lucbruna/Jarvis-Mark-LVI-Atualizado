@@ -69,3 +69,49 @@ def test_command_tracker_terminal_status_cannot_be_overwritten_by_late_ack():
     result = tracker.get(command_id)
     assert result["status"] == "completed"
     assert result["response"] == "Resposta"
+
+
+def test_command_tracker_persists_final_response_across_instances(tmp_path):
+    database = tmp_path / "remote_commands.sqlite3"
+    first = CommandTracker(db_path=database)
+    command_id = first.create()
+    assert first.update(
+        command_id, "completed", "Resposta pronta.", response="Resposta recuperável"
+    )
+    first.close()
+
+    restarted = CommandTracker(db_path=database)
+    restored = restarted.get(command_id)
+    assert restored["status"] == "completed"
+    assert restored["response"] == "Resposta recuperável"
+    assert "text" not in restored
+    restarted.close()
+
+
+def test_command_tracker_persistence_keeps_terminal_state(tmp_path):
+    database = tmp_path / "remote_commands.sqlite3"
+    tracker = CommandTracker(db_path=database)
+    command_id = tracker.create()
+    assert tracker.update(command_id, "completed", response="Final")
+    tracker.close()
+
+    restarted = CommandTracker(db_path=database)
+    assert restarted.update(command_id, "submitted", "Aguardando") is False
+    assert restarted.get(command_id)["response"] == "Final"
+    restarted.close()
+
+
+def test_command_tracker_persistence_enforces_ttl_and_item_limit(tmp_path, monkeypatch):
+    import dashboard.command_tracker as module
+
+    now = [1000.0]
+    monkeypatch.setattr(module.time, "time", lambda: now[0])
+    tracker = CommandTracker(
+        db_path=tmp_path / "limited.sqlite3", max_items=10, ttl_seconds=60
+    )
+    ids = [tracker.create() for _ in range(11)]
+    assert tracker.get(ids[0]) is None
+    assert tracker.get(ids[-1]) is not None
+    now[0] += 61
+    assert tracker.get(ids[-1]) is None
+    tracker.close()
