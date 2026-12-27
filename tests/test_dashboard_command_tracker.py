@@ -23,7 +23,7 @@ def test_command_tracker_rejects_unknown_status_and_unknown_id():
     command_id = tracker.create()
 
     try:
-        tracker.update(command_id, "completed")
+        tracker.update(command_id, "invalid-status")
     except ValueError as exc:
         assert "Invalid" in str(exc)
     else:
