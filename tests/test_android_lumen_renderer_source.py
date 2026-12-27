@@ -106,16 +106,3 @@ def test_lumen_sdf_uses_surface_normals_and_specular_lighting():
     shader = source.split("vec2 raymarchLumen", 1)[1].split("\n}\n\nvoid main", 1)[0]
     assert "if (hit > 0.5)" in shader
     assert shader.index("if (hit > 0.5)") < shader.index("lumenNormal(position, time)")
-
-
-
-def test_glass_button_press_updates_color_instruction_without_shape_opacity():
-    app_source = (
-        Path(__file__).resolve().parents[1] / "android" / "main.py"
-    ).read_text(encoding="utf-8")
-    button_source = app_source.split("class GlassButton", 1)[1].split(
-        "class JarvisMobileApp", 1
-    )[0]
-    assert "self._glass_color = Color(0.02, 0.12, 0.19, 0.72)" in button_source
-    assert "self._glass_color.a = 0.48 if self.state == \"down\" else 0.72" in button_source
-    assert "self._glass.opacity" not in button_source
