@@ -1,0 +1,18 @@
+{
+  "_comment": "Portuguese. Generated from locales/en.json; tools/i18n_check.py proves the keys and placeholders match the source.",
+  "confirm.build_code": "Escrever código e executá-lo neste computador",
+  "confirm.call": "Ligar para {to} no WhatsApp",
+  "confirm.dev_project": "Criar um projeto e executá-lo neste computador (pode instalar pacotes)",
+  "confirm.run_code": "Executar código neste computador: {name}",
+  "confirm.screen_step_irreversible": "Um passo na tela que não pode ser desfeito",
+  "confirm.send_email": "Enviar um e-mail para {to}",
+  "ui.log.online": "{name} online.",
+  "ui.log.online_sleeping": "{name} online — dormindo. Diga “{phrase}” para me acordar.",
+  "confirm.screen_step": "Próximo passo na tela",
+  "ui.lock.locked": "BLOQUEADO",
+  "ui.lock.other_way": "Desbloquear de outra forma",
+  "ui.lock.licence_hint": "Seu PIN de desbloqueio",
+  "ui.lock.unlock": "DESBLOQUEAR",
+  "ui.lock.wrong": "Esse não é o PIN de desbloqueio.",
+  "ui.lock.wait": "Muitas tentativas. Tente de novo em {seconds} s."
+}
