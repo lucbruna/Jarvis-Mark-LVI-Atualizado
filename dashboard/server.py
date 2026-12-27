@@ -679,7 +679,9 @@ class DashboardServer:
         self._clients: set[WebSocket]     = set()
         self._history: list[dict]         = []
         self._command_queue               = asyncio.Queue()
-        self._command_status               = CommandTracker()
+        self._command_status               = CommandTracker(
+            db_path=BASE_DIR / "memory" / "remote_commands.sqlite3"
+        )
         self._wake_callback               = None
         self._connect_callback            = None
         self._pending_keys: dict[str, float] = {}
