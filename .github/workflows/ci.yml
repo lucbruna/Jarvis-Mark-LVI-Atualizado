@@ -32,6 +32,7 @@ jobs:
       - name: Unit tests
         env:
           QT_QPA_PLATFORM: offscreen
+          PYTHONPATH: android
         run: python -m pytest tests/ -q
       - name: Validate plugin contracts
         env:
