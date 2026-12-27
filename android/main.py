@@ -21,6 +21,7 @@ from jarvis_mobile.engine import MobileEngine
 from jarvis_mobile.voice import AndroidVoice
 from jarvis_mobile.notifications import AndroidReminderScheduler
 from jarvis_mobile.command_notifications import AndroidCommandNotifier
+from jarvis_mobile.desktop_task_service import AndroidDesktopTaskService
 from jarvis_mobile.online import OnlineAssistant, OnlineAssistantError
 from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
 from jarvis_mobile.lumen_renderer import LumenFieldGPU as LumenField
@@ -98,6 +99,7 @@ class JarvisMobileApp(App):
         self.command_notifier = AndroidCommandNotifier(
             on_status=lambda value: Clock.schedule_once(lambda _dt: self._status(value), 0)
         )
+        self.desktop_task_service = AndroidDesktopTaskService()
         self.voice = AndroidVoice(
             on_text=lambda value: Clock.schedule_once(lambda _dt: self._on_voice(value), 0),
             on_status=lambda value: Clock.schedule_once(lambda _dt: self._status(value), 0),
@@ -503,7 +505,11 @@ class JarvisMobileApp(App):
             self._status("PC DESCONECTADO • COMANDO NÃO ENVIADO")
             return
         self.desktop_busy = True
-        self._status("ENVIANDO COMANDO CIFRADO AO PC…")
+        service_started = self.desktop_task_service.start()
+        self._status(
+            "TAREFA PROTEGIDA EM SEGUNDO PLANO"
+            if service_started else "ENVIANDO COMANDO CIFRADO AO PC…"
+        )
 
         def worker():
             error = None
@@ -518,6 +524,10 @@ class JarvisMobileApp(App):
                 error = str(exc)
             except Exception:
                 error = "Falha inesperada ao enviar ou acompanhar o comando no PC."
+            finally:
+                # Stop the native foreground service even if the Kivy activity is paused.
+                if service_started:
+                    self.desktop_task_service.stop()
             def finish(_dt):
                 self.desktop_busy = False
                 if error:
