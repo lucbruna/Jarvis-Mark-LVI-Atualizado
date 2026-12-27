@@ -505,8 +505,12 @@ class PluginManagerOverlay(QWidget):
 
     _OW = 420
 
-    def __init__(self, plugins: list[dict], parent=None):
+    def __init__(self, plugins: list[dict], parent=None, on_approve=None):
         super().__init__(parent)
+        # `on_approve(name) -> bool` comes from PluginRegistry.approve. Without
+        # it a new file can never be switched on, so a row still shows its
+        # reason instead of a toggle.
+        self._on_approve = on_approve
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(f"""
             PluginManagerOverlay {{
@@ -609,6 +613,22 @@ class PluginManagerOverlay(QWidget):
                     border: 1px solid {C.BORDER}; border-radius: 3px;
                 }}
             """)
+        elif not p.get("approved", True):
+            # A file found on disk that nobody has agreed to yet. It cannot run,
+            # so the button is the decision, not a toggle.
+            reason = "changed since you approved it" if p.get("review") == "changed" else "new file"
+            lbl.setToolTip(f"{reason} — approve it to let it run")
+            btn.setText("REVIEW")
+            btn.setEnabled(self._on_approve is not None)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setStyleSheet(f"""
+                QPushButton {{
+                    background: #1a1200; color: {C.ACC};
+                    border: 1px solid {C.ACC}; border-radius: 3px;
+                }}
+                QPushButton:hover {{ background: #241a00; }}
+            """)
+            btn.clicked.connect(lambda _, name=p["name"], b=btn: self._review(name, b))
         else:
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             self._style_toggle(btn, p["enabled"])
@@ -641,6 +661,45 @@ class PluginManagerOverlay(QWidget):
         new_val = not get_plugin_enabled(name)
         save_plugin_enabled(name, new_val)
         self._style_toggle(btn, new_val)
+
+    def _review(self, name: str, btn: QPushButton):
+        """Two clicks, in place: REVIEW -> APPROVE? -> approved.
+
+        No dialog on purpose. A file runs with the app's full rights, so the
+        decision gets its own deliberate click, but the panel already says what
+        the file is and why it is waiting.
+        """
+        if btn.text() != "APPROVE?":
+            btn.setText("APPROVE?")
+            btn.setStyleSheet(f"""
+                QPushButton {{
+                    background: #2a0d00; color: {C.TEXT};
+                    border: 1px solid {C.ACC}; border-radius: 3px;
+                }}
+                QPushButton:hover {{ background: #3a1200; }}
+            """)
+            return
+        if self._on_approve is None:
+            return
+        ok = False
+        try:
+            ok = bool(self._on_approve(name))
+        except Exception:
+            ok = False
+        if not ok:
+            btn.setText("FAILED")
+            btn.setEnabled(False)
+            return
+        from memory.config_manager import get_plugin_enabled
+        btn.setEnabled(True)
+        self._style_toggle(btn, get_plugin_enabled(name))
+        # Drop the approval handler before the row becomes a plain toggle, or
+        # the next click would ask for approval a second time.
+        try:
+            btn.clicked.disconnect()
+        except TypeError:
+            pass
+        btn.clicked.connect(lambda _, n=name, b=btn: self._toggle(n, b))
 
 
 class _HudOverlay(QWidget):

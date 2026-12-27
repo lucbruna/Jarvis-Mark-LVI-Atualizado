@@ -8,19 +8,38 @@ toggling a plugin does not require restarting the app or re-importing anything.
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import inspect
+import json
 import re
 import sys
+import threading
 import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
+from core import paths
 from memory.config_manager import get_plugin_enabled, get_plugin_config
 
 _NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,63}$")
 _DEFAULT_PARAMS = {"type": "OBJECT", "properties": {}}
+
+# A plugin file above this size is rejected before it is imported. Every plugin
+# in the box is under 25 KB; a file this large is not a plugin anyone can read.
+MAX_PLUGIN_BYTES = 512 * 1024
+
+# How long a plugin's run() may take before the caller stops waiting for it.
+# The thread is a daemon and is left behind, so the voice loop never hangs on a
+# plugin that sleeps or waits on a dead network. A plugin can raise or lower
+# this for itself with PLUGIN["timeout"] (seconds).
+RUN_TIMEOUT_S = 20.0
+MAX_TIMEOUT_S = 300.0
+
+# PLUGIN["inline"] = True keeps run() on the caller's thread (for code that must
+# touch the UI toolkit directly). No timeout can stop that call.
+_INLINE_DEFAULT = False
 
 # Optional, and the same contract actions use: a plugin that takes a moment can
 # say so, and the model carries on talking instead of waiting on it. See
@@ -48,6 +67,85 @@ def _opt_text(value) -> Optional[str]:
     return text or None
 
 
+def _opt_timeout(value) -> Optional[float]:
+    """PLUGIN["timeout"] in seconds, clamped. None = use RUN_TIMEOUT_S."""
+    try:
+        secs = float(value)
+    except (TypeError, ValueError):
+        return None
+    if secs <= 0:
+        return None
+    return min(secs, MAX_TIMEOUT_S)
+
+
+# ── Trust ledger ─────────────────────────────────────────────────────────────
+# A plugin is a Python file that runs with the app's full rights. The ledger
+# answers one question per file: "did the user agree to this exact content?"
+#
+#   config/plugin_trust.json  { "files": { "calc.py": {sha256, approved, at} } }
+#
+# Rules, in order:
+#   * No ledger at all (first run, or a copy that predates it) — every file
+#     found is recorded as approved, so an update never disables the plugins a
+#     user already had. One log line, nothing else changes.
+#   * File known, hash equal — approved, runs as before.
+#   * File known, hash different — flagged "changed". It still runs unless the
+#     user turned on strict review (config key below), because a shipped plugin
+#     legitimately changes with every app update.
+#   * File not in the ledger — flagged "new" and NOT run until approved. This is
+#     the drop-in rule: a file somebody handed you starts switched off.
+
+_TRUST_FILE = "plugin_trust.json"
+_STRICT_KEY = "plugin_review_strict"
+
+
+def trust_file() -> Path:
+    return paths.config_dir() / _TRUST_FILE
+
+
+def read_trust() -> dict:
+    """The ledger, or an empty one. A broken file is treated as empty, never fatal."""
+    try:
+        raw = json.loads(trust_file().read_text(encoding="utf-8"))
+        if isinstance(raw, dict) and isinstance(raw.get("files"), dict):
+            return raw
+    except (OSError, ValueError):
+        pass
+    return {"version": 1, "files": {}}
+
+
+def write_trust(data: dict) -> None:
+    """Save the ledger atomically. A failure to save is logged nowhere and never
+    stops a plugin from loading; the worst case is a review asked again."""
+    try:
+        target = trust_file()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(target)
+    except OSError:
+        pass
+
+
+def file_digest(path: Path) -> str:
+    """sha256 of one plugin file, read in chunks so a large file costs no memory."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def strict_review() -> bool:
+    """True when a changed file must be re-approved before it runs again."""
+    try:
+        from memory.config_manager import load_api_keys
+        value = load_api_keys().get(_STRICT_KEY)
+        return bool(value) if value is not None else False
+    except Exception:
+        return False
+
+
 @dataclass
 class PluginRecord:
     name: str
@@ -72,11 +170,19 @@ class PluginRecord:
     # The plugin does something JARVIS already does itself (e.g. Torvis's
     # dev_agent): not loaded, and not a fault either.
     builtin: bool = False
+    # ── trust and limits (see the ledger note above) ──
+    sha256: str = ""                   # of this exact file, at load time
+    review: Optional[str] = None       # None | "new" | "changed"
+    approved: bool = True              # False = found on disk, never agreed to
+    timeout_s: Optional[float] = None  # None = RUN_TIMEOUT_S
+    inline: bool = False               # run() on the caller's thread, no timeout
 
 
 class PluginRegistry:
     def __init__(self, plugins: dict[str, PluginRecord], logger: Callable[[str], None],
-                 notify: Callable[[str], None] | None = None):
+                 notify: Callable[[str], None] | None = None,
+                 plugins_dir: Path | None = None):
+        self._dir = plugins_dir or paths.data("plugins")
         self._plugins = plugins          # name -> PluginRecord, VALID entries only
         self._all_records: list[PluginRecord] = []   # valid + invalid, for UI listing
         self._logger = logger
@@ -85,6 +191,7 @@ class PluginRegistry:
         # the user has to know about are sent to it. Defaults to dropping them,
         # which keeps every existing single-sink caller working unchanged.
         self._notify = notify or (lambda _msg: None)
+        self._trust = read_trust()
 
     # -- called by main.py at LiveConnectConfig build time --
     def get_tool_declarations(self) -> list[dict]:
@@ -121,15 +228,53 @@ class PluginRegistry:
         rec = self._plugins.get(name)
         if rec is None or not rec.valid:
             return f"Plugin '{name}' is not available."
+        if not rec.approved:
+            # Not a fault: the file arrived and nobody has agreed to it yet.
+            self._logger(f"Plugin '{name}' did not run — waiting for approval "
+                         f"({rec.review or 'new file'}).")
+            return (f"Sir, the '{name}' plugin is waiting for your approval before "
+                    f"it may run. Open the plugin manager and approve it once.")
         if not get_plugin_enabled(name):
             return f"The '{name}' plugin is currently disabled."
         try:
-            return _call_run(rec.run, parameters, player, session_memory) or "Done."
+            return _call_run_limited(rec, parameters, player, session_memory) or "Done."
+        except TimeoutError:
+            limit = rec.timeout_s or RUN_TIMEOUT_S
+            self._logger(f"Plugin '{name}' passed its {limit:.0f}s limit — stopped waiting.")
+            self._notify(f"Plugin '{name}' took longer than {limit:.0f}s and was stopped.")
+            return (f"Sir, the '{name}' plugin was still working after {limit:.0f} "
+                    f"seconds, so I stopped waiting for it.")
         except Exception as e:
             self._logger(f"Plugin '{name}' crashed during run(): {e}")
             self._notify(f"Plugin '{name}' failed — see the console for details.")
             traceback.print_exc()
             return f"Sir, the '{name}' plugin failed: {e}"
+
+    # -- trust: what the user has not agreed to, and agreeing to it --
+    def approve(self, name: str) -> bool:
+        """Agree to this file's exact content, now and until it changes."""
+        rec = self._plugins.get(name)
+        if rec is None:
+            return False
+        if not rec.sha256:
+            try:
+                rec.sha256 = file_digest(self._dir / rec.file)
+            except OSError:
+                return False
+        rec.approved = True
+        rec.review = None
+        self._trust.setdefault("files", {})[rec.file] = {
+            "sha256": rec.sha256, "approved": True,
+            "name": rec.name, "at": _now(),
+        }
+        write_trust(self._trust)
+        self._logger(f"Plugin approved: {rec.name} ({rec.file})")
+        return True
+
+    def reviews_pending(self) -> list[dict]:
+        """Files waiting for a decision, newest last, for the plugin manager."""
+        return [{"name": r.name, "file": r.file, "reason": r.review}
+                for r in self._all_records if r.valid and not r.approved]
 
     # -- called by ui.py's settings tab to render per-plugin config forms --
     def settings_schemas(self) -> list[dict]:
@@ -169,6 +314,10 @@ class PluginRegistry:
                 "error": rec.error,
                 "builtin": rec.builtin,
                 "enabled": get_plugin_enabled(rec.name) if rec.valid else False,
+                "sha256": rec.sha256,
+                "review": rec.review,
+                "approved": rec.approved,
+                "timeout_s": rec.timeout_s or RUN_TIMEOUT_S,
             })
         return out
 
@@ -184,6 +333,42 @@ def _call_run(run_fn, parameters, player, session_memory):
     if has_var_kw or "session_memory" in sig.parameters:
         kwargs["session_memory"] = session_memory
     return run_fn(parameters, **kwargs)
+
+
+def _now() -> str:
+    """ISO time for the ledger, without importing datetime at module scope."""
+    import datetime
+    return datetime.datetime.now().isoformat(timespec="seconds")
+
+
+def _call_run_limited(rec: PluginRecord, parameters, player, session_memory):
+    """Call run() with a deadline. Raises TimeoutError when the plugin is still
+    working after its limit; the worker thread is a daemon and is left behind.
+
+    The UI object's own methods emit Qt signals, so a worker thread can log to
+    the HUD safely. A plugin that must touch the toolkit directly sets
+    PLUGIN["inline"] = True and is then called on this thread, with no deadline.
+    """
+    if rec.inline:
+        return _call_run(rec.run, parameters, player, session_memory)
+
+    limit = rec.timeout_s or RUN_TIMEOUT_S
+    box: dict = {}
+
+    def work():
+        try:
+            box["value"] = _call_run(rec.run, parameters, player, session_memory)
+        except BaseException as exc:          # re-raised on the caller's thread
+            box["error"] = exc
+
+    worker = threading.Thread(target=work, name=f"plugin:{rec.name}", daemon=True)
+    worker.start()
+    worker.join(limit)
+    if worker.is_alive():
+        raise TimeoutError(rec.name)
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
 
 
 def _validate(module, filename: str) -> PluginRecord:
@@ -225,7 +410,9 @@ def _validate(module, filename: str) -> PluginRecord:
                          behavior=_opt_upper(plugin_meta.get("behavior"), _BEHAVIORS),
                          scheduling=_opt_upper(plugin_meta.get("scheduling"), _SCHEDULING),
                          tier=_opt_tier(plugin_meta.get("tier")),
-                         brief=_opt_text(plugin_meta.get("brief")))
+                         brief=_opt_text(plugin_meta.get("brief")),
+                         timeout_s=_opt_timeout(plugin_meta.get("timeout")),
+                         inline=bool(plugin_meta.get("inline", _INLINE_DEFAULT)))
 
 
 # The app's own top-level packages. Named explicitly rather than only probed on
@@ -317,11 +504,27 @@ def discover_plugins(plugins_dir: Path, core_tool_names: set[str],
     valid: dict[str, PluginRecord] = {}
     all_records: list[PluginRecord] = []
 
+    trust = read_trust()
+    first_run = not trust.get("files")      # no ledger yet — record, do not block
+    if first_run:
+        trust = {"version": 1, "files": {}}
+    became_strict = strict_review()
+
     files = sorted(plugins_dir.glob("*.py"), key=lambda p: p.name)  # deterministic order
     for path in files:
         if path.name.startswith("_"):
             continue
         try:
+            # Size first: a file this large is not opened, not imported, and not
+            # parsed. It is reported, so the user knows why it never appeared.
+            size = path.stat().st_size
+            if size > MAX_PLUGIN_BYTES:
+                rec = PluginRecord(name=path.stem, file=path.name,
+                                    error=(f"File is {size // 1024} KB — a plugin may be at "
+                                           f"most {MAX_PLUGIN_BYTES // 1024} KB. Not loaded."))
+                all_records.append(rec)
+                logger(f"Plugin rejected: {path.name} — {rec.error}")
+                continue
             module_name = f"plugins.{path.stem}"
             spec = importlib.util.spec_from_file_location(module_name, path)
             if spec is None or spec.loader is None:
@@ -345,6 +548,23 @@ def discover_plugins(plugins_dir: Path, core_tool_names: set[str],
                 rec = PluginRecord(name=rec.name, file=path.name,
                                     error=f"Name '{rec.name}' already used by plugin '{other}' — rejected.")
 
+            if rec.valid:
+                rec.sha256 = file_digest(path)
+                entry = trust["files"].get(path.name) if not first_run else None
+                if first_run:
+                    trust["files"][path.name] = {"sha256": rec.sha256, "approved": True,
+                                                 "name": rec.name, "at": _now()}
+                elif entry is None:
+                    rec.review, rec.approved = "new", False
+                elif entry.get("sha256") != rec.sha256:
+                    rec.review = "changed"
+                    rec.approved = not became_strict
+                    if rec.approved:
+                        # Accepted again, so the ledger follows the file. The stop
+                        # is for a user who asked to be told — see strict_review().
+                        trust["files"][path.name] = {"sha256": rec.sha256, "approved": True,
+                                                     "name": rec.name, "at": _now()}
+
         except Exception as e:
             rec = PluginRecord(name=path.stem, file=path.name,
                                 error=_load_error(path, plugins_dir, e))
@@ -360,9 +580,19 @@ def discover_plugins(plugins_dir: Path, core_tool_names: set[str],
             logger(f"Plugin rejected: {path.name} — {rec.error}")
 
     notify = notify or (lambda _msg: None)
-    registry = PluginRegistry(valid, logger, notify)
+    if trust["files"]:
+        write_trust(trust)
+    registry = PluginRegistry(valid, logger, notify, plugins_dir)
     registry._all_records = all_records
     rejected = sum(1 for r in all_records if not r.valid and not r.builtin)
+    pending = [r for r in all_records if r.valid and not r.approved]
+    if first_run:
+        logger(f"Plugin trust ledger created: {len(trust['files'])} file(s) recorded "
+               f"as approved ({trust_file().name}).")
+    for rec in pending:
+        logger(f"Plugin awaiting approval: {rec.name} ({rec.file}) — {rec.review}.")
+    if pending:
+        notify(f"{len(pending)} plugin(s) need your approval before they can run.")
     logger(f"Plugin discovery complete: {len(valid)} active, "
            f"{rejected} rejected, {len(all_records)} total.")
     # The activity log is the user's conversation, not a boot transcript: a

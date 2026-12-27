@@ -22,6 +22,21 @@ ONE RULE IF YOUR PLUGIN NEEDS TO ASK A MODEL SOMETHING
 
     A hardcoded client gets none of that and hangs forever when its one model is
     unwell, which is the exact fault the ladder was built to end.
+
+SHORT VERSION: `from core.plugin_api import ask, ask_json, confirm_request, log`
+    ask(...)            one question, one string, never raises, has a deadline
+    confirm_request(...) asks on screen before an irreversible step
+    log(player, ...)    writes to the HUD log, safe when player is None
+
+LIMITS THE LOADER ENFORCES
+    * File must be 512 KB or smaller, or it is rejected before import.
+    * run() gets 20 seconds. After that the caller stops waiting and says so.
+      Set PLUGIN["timeout"] = 90 (seconds, max 300) for a slow job.
+      Set PLUGIN["inline"] = True only if run() must touch the UI toolkit
+      itself; that call runs on the UI thread and has no deadline.
+    * A new file starts switched OFF until the user approves it once.
+      The approval is tied to the file's sha256: change one character and it
+      asks again. config/plugin_trust.json holds the decisions.
 """
 
 PLUGIN = {

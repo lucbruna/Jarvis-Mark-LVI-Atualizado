@@ -74,3 +74,6 @@ desktop.ini
 logs/
 downloads/
 screenshots/
+
+# per-machine plugin approval ledger (created at first run)
+config/plugin_trust.json

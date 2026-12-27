@@ -185,6 +185,14 @@ class JarvisUI:
         self._win.get_plugin_settings = cb
 
     @property
+    def approve_plugin(self):
+        return self._win.approve_plugin
+
+    @approve_plugin.setter
+    def approve_plugin(self, cb):
+        self._win.approve_plugin = cb
+
+    @property
     def on_wake_toggle(self):
         return self._win.on_wake_toggle
 

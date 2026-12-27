@@ -700,6 +700,7 @@ class JarvisLive:
         )
         self.ui.get_plugins = self._plugin_registry.list_for_ui
         self.ui.get_plugin_settings = self._plugin_registry.settings_schemas  # ⚙ settings tab
+        self.ui.approve_plugin = self._plugin_registry.approve  # new file → runs once approved
         self.ui.request_say = self.plugin_say   # plugins: mid-task speech channel
 
         # Tool access for plugins that ORCHESTRATE other tools rather than doing
@@ -839,6 +840,7 @@ class JarvisLive:
             self._plugin_registry = plugins
             self.ui.get_plugins = plugins.list_for_ui
             self.ui.get_plugin_settings = plugins.settings_schemas
+            self.ui.approve_plugin = plugins.approve
             print(f"[HotReload] tools reloaded: {len(actions.names())} actions, "
                   f"{len(plugins.get_tool_declarations())} plugins.")
             self.ui.write_log("SYS: Ferramentas recarregadas (hot-reload).")
