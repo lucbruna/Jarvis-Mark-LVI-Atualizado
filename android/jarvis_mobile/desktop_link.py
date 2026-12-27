@@ -3,11 +3,16 @@ from __future__ import annotations
 import base64
 import json
 import re
-import ssl
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
+
+try:
+    import ssl as _ssl
+except Exception:  # pragma: no cover - Android builds may vary
+    _ssl = None
+
 
 
 class DesktopLinkError(RuntimeError):
@@ -119,11 +124,11 @@ class DesktopLink:
         request = Request(self.base_url + path, data=body, headers=headers, method=method)
         try:
             kwargs = {"timeout": self.timeout}
-            if self.base_url.lower().startswith("https://"):
+            if self.base_url.lower().startswith("https://") and _ssl is not None:
                 # Dashboard uses self-signed cert by default; accept it for local pairing.
-                ctx = ssl.create_default_context()
+                ctx = _ssl.create_default_context()
                 ctx.check_hostname = False
-                ctx.verify_mode = ssl.CERT_NONE
+                ctx.verify_mode = _ssl.CERT_NONE
                 kwargs["context"] = ctx
             try:
                 with self.opener(request, **kwargs) as response:
