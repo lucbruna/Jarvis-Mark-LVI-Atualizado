@@ -145,7 +145,7 @@ class PendingDesktopTasks:
             return dict(row) if row else None
 
     def pending(self) -> list[dict]:
-        with self._lock:
+        with self._lock, self._db:
             self._prune()
             rows = self._db.execute(
                 """
