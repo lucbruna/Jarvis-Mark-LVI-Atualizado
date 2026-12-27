@@ -45,6 +45,11 @@ from typing import Callable, Optional
 # shutdown button sitting on the HUD for the rest of the day.
 TIMEOUT_SECONDS = 90.0
 
+try:                     # the gate must load even if the diary is broken
+    from core import journal, risk
+except Exception:        # pragma: no cover - defensive
+    journal = risk = None
+
 
 @dataclass
 class _Pending:
@@ -75,6 +80,26 @@ def bind(show, hide, log=None) -> None:
     """Wire this module to the HUD. Called once from main.py at startup."""
     global _show_cb, _hide_cb, _log_cb
     _show_cb, _hide_cb, _log_cb = show, hide, log
+
+
+def _write(event: str, **fields) -> None:
+    if journal is not None:
+        journal.write(event, **fields)
+
+
+# Where the answer comes from: "pc" or "phone". Set at the start of a turn.
+_origin = risk.PC if risk is not None else "pc"
+
+
+def set_origin(value) -> None:
+    """Record where the current turn came from, so the diary and the table can
+    tell a person at the computer from a person on the phone."""
+    global _origin
+    _origin = str(value or "pc").strip().lower() or "pc"
+
+
+def origin() -> str:
+    return _origin
 
 
 def _log(msg: str) -> None:
@@ -133,6 +158,7 @@ def cancel_pending(reason: str = "Interrompido pelo usuário") -> bool:
             pass
     if p is not None:
         _log(f"SYS: Confirmação cancelada — {p.title} ({reason})")
+        _write("denied", tool=p.key, title=p.title, origin=_origin, result=reason)
     return p is not None
 
 
@@ -155,14 +181,20 @@ def request(key: str, title: str, detail: str, run: Callable[[], str],
     rather than reading an English string verbatim."""
     global _pending
 
+    # The risk table can force a question even in unrestricted mode. This does
+    # not make anything new start asking: every call here already wants a gate.
+    forced = bool(force) or (risk is not None and risk.always_asks(key))
+    _write("ask", tool=key, title=title, origin=_origin, forced=forced)
+
     # In unrestricted mode, skip the human gate for non-forced actions only.
     # Always log the bypass so it is never silent; `force=True` (passwords,
     # payments, deletions, visual control) is asked even then.
-    if not force:
+    if not forced:
         try:
             if unrestricted_active():
                 _log("⚠ SYS: MODO IRRESTRITO ATIVO — confirmação ignorada "
                      f"para '{title}'. Desative imediatamente nas configurações.")
+                _write("bypassed", tool=key, title=title, origin=_origin)
                 try:
                     return run() or "Done."
                 except Exception as e:
@@ -174,6 +206,8 @@ def request(key: str, title: str, detail: str, run: Callable[[], str],
         # No interface bound (headless, or a very early call). Refuse rather
         # than silently performing something irreversible.
         _call(on_cancel)
+        _write("refused", tool=key, title=title, origin=_origin,
+               result="interface not available")
         return (f"I cannot confirm '{title}' right now because the interface is "
                 f"not available, so I have not done it.")
 
@@ -188,6 +222,7 @@ def request(key: str, title: str, detail: str, run: Callable[[], str],
         with _lock:
             _pending = None
         _call(on_cancel)
+        _write("refused", tool=key, title=title, origin=_origin, result=e)
         return f"Could not ask for confirmation: {e}. Nothing was done."
 
     _log(f"SYS: Awaiting confirmation — {title}")
@@ -220,11 +255,13 @@ def resolve(accepted: bool) -> None:
 
     if time.monotonic() - p.at > TIMEOUT_SECONDS:
         _log(f"SYS: Confirmation expired — {p.title}")
+        _write("expired", tool=p.key, title=p.title, origin=_origin)
         _call(p.on_cancel)
         return
 
     if not accepted:
         _log(f"SYS: Cancelled — {p.title}")
+        _write("denied", tool=p.key, title=p.title, origin=_origin)
         _call(p.on_cancel)
         return
 
@@ -232,9 +269,12 @@ def resolve(accepted: bool) -> None:
         try:
             result = p.run() or "Done."
             _log(f"SYS: Confirmed — {p.title}. {result}")
+            _write("accepted", tool=p.key, title=p.title, origin=_origin,
+                   result=result)
         except Exception as e:
             result = f"It failed: {e}"
             _log(f"ERR: {p.title} failed — {e}")
+            _write("failed", tool=p.key, title=p.title, origin=_origin, result=e)
         _call(p.report, str(result))
 
     threading.Thread(target=_worker, daemon=True,
@@ -264,6 +304,7 @@ def withdraw(key: str) -> bool:
             _hide_cb()
         except Exception:
             pass
+    _write("denied", tool=key, origin=_origin, result="asker stopped waiting")
     return True
 
 
