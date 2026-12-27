@@ -34,6 +34,7 @@ class PendingDesktopTasks:
                 status TEXT NOT NULL,
                 message TEXT NOT NULL DEFAULT '',
                 response TEXT NOT NULL DEFAULT '',
+                presented INTEGER NOT NULL DEFAULT 0,
                 created_at REAL NOT NULL,
                 updated_at REAL NOT NULL
             );
@@ -45,6 +46,13 @@ class PendingDesktopTasks:
             );
             """
         )
+        columns = {
+            row["name"] for row in self._db.execute("PRAGMA table_info(desktop_tasks)")
+        }
+        if "presented" not in columns:
+            self._db.execute(
+                "ALTER TABLE desktop_tasks ADD COLUMN presented INTEGER NOT NULL DEFAULT 0"
+            )
         self._db.commit()
         try:
             self.database.chmod(0o600)
@@ -147,6 +155,28 @@ class PendingDesktopTasks:
                 """
             ).fetchall()
             return [dict(row) for row in rows]
+
+    def unpresented_completed(self) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute(
+                """
+                SELECT command_id,status,message,response,created_at,updated_at
+                FROM desktop_tasks
+                WHERE status='completed' AND presented=0
+                ORDER BY updated_at
+                """
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def mark_presented(self, command_id: str) -> bool:
+        if not self.TASK_ID.fullmatch(str(command_id or "")):
+            return False
+        with self._lock, self._db:
+            cursor = self._db.execute(
+                "UPDATE desktop_tasks SET presented=1 WHERE command_id=?",
+                (command_id,),
+            )
+            return cursor.rowcount > 0
 
     def recent(self, limit: int = 20) -> list[dict]:
         count = max(1, min(int(limit), 50))
