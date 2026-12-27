@@ -8,7 +8,7 @@ version = 0.1.0
 requirements = python3,kivy,pyjnius,certifi
 orientation = portrait
 fullscreen = 0
-android.permissions = INTERNET,RECORD_AUDIO,VIBRATE,POST_NOTIFICATIONS,RECEIVE_BOOT_COMPLETED
+android.permissions = INTERNET,RECORD_AUDIO,VIBRATE,POST_NOTIFICATIONS,RECEIVE_BOOT_COMPLETED,FOREGROUND_SERVICE,FOREGROUND_SERVICE_DATA_SYNC
 android.add_src = src
 # The Android workflow injects this fragment inside <application> in the pinned
 # python-for-android SDL2 manifest template before packaging.
