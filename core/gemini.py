@@ -352,6 +352,8 @@ def note_live_failure(model: str, err: str) -> bool:
     dropped network is not the model's fault, and stepping down the ladder for
     those would work through every model and reach the same wall four times.
     """
+    if is_key_error(err):
+        return False
     if is_quota_error(err):
         _cool(model, _COOLDOWN_SECONDS)
         print(f"[Gemini] Live model {model} is out of quota — "
@@ -361,6 +363,11 @@ def note_live_failure(model: str, err: str) -> bool:
         _cool(model, _GONE_SECONDS)
         print(f"[Gemini] Live model {model} is unavailable to this key — "
               f"setting it aside.")
+        return True
+    if is_unavailable_error(err):
+        _cool(model, _UNAVAILABLE_SECONDS)
+        print(f"[Gemini] Live model {model} is not answering — "
+              f"resting it for {_UNAVAILABLE_SECONDS // 60} minutes.")
         return True
     return False
 

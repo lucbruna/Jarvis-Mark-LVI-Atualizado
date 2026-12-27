@@ -930,7 +930,16 @@ class DashboardServer:
                               f"{int(wait) + 1} seconds."},
                     status_code=429,
                 )
-            body    = await req.json()
+            try:
+                body = await req.json()
+            except Exception:
+                self._throttle.record_failure(who)
+                return JSONResponse({"ok": False, "error": "Invalid JSON"},
+                                    status_code=400)
+            if not isinstance(body, dict):
+                self._throttle.record_failure(who)
+                return JSONResponse({"ok": False, "error": "Invalid JSON"},
+                                    status_code=400)
             entered = str(body.get("pin", "")).strip().upper()
             now     = time.time()
             if entered in self._pending_keys and self._pending_keys[entered] > now:
@@ -952,10 +961,21 @@ class DashboardServer:
                                 status_code=401)
 
         @app.get("/auto-login")
-        async def auto_login(key: str = ""):
+        async def auto_login(req: Request, key: str = ""):
             """QR code target — validates one-time key, creates session, redirects phone."""
+            who  = _who(req)
+            wait = self._throttle.blocked_for(who)
+            if wait > 0:
+                return JSONResponse(
+                    {"ok": False,
+                     "error": f"Too many attempts. Try again in "
+                              f"{int(wait) + 1} seconds."},
+                    status_code=429,
+                )
             now = time.time()
             if not key or key not in self._pending_keys or self._pending_keys[key] <= now:
+                if key:
+                    self._throttle.record_failure(who)
                 return HTMLResponse("""<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width">
 <style>
@@ -967,6 +987,7 @@ class DashboardServer:
 <p>Press <strong style="color:#dde3ed">Remote Control</strong> in JARVIS to get a new QR code.</p>
 </div></body></html>""")
 
+            self._throttle.clear(who)
             del self._pending_keys[key]
             tok     = secrets.token_urlsafe(32)
             dev_tok = secrets.token_urlsafe(32)

@@ -162,6 +162,11 @@ def ask(system: str, turns: list, decls: list | None) -> dict:
         except Exception as e:
             msg = str(e)
             errors.append(f"{model}: {msg[:120]}")
+            if gemini.is_key_error(msg):
+                # Every Gemini rung shares the key; none is to blame, and
+                # resting them all would lock out a key corrected in settings.
+                print(f"[Tasks] {model} failed: {msg[:160]}")
+                continue
             if gemini.is_quota_error(msg):
                 gemini._cool(model)
                 transient = True
