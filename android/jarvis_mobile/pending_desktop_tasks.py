@@ -95,7 +95,7 @@ class PendingDesktopTasks:
         if not self.TASK_ID.fullmatch(str(command_id or "")):
             raise ValueError("Identificador de tarefa inválido.")
         now = time.time()
-        with self._db:
+        with self._lock, self._db:
             self._prune()
             self._db.execute(
                 """
@@ -113,7 +113,7 @@ class PendingDesktopTasks:
     ) -> bool:
         if not self.TASK_ID.fullmatch(str(command_id or "")):
             return False
-        with self._db:
+        with self._lock, self._db:
             row = self._db.execute(
                 "SELECT status FROM desktop_tasks WHERE command_id=?", (command_id,)
             ).fetchone()
