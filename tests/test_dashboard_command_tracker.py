@@ -43,4 +43,29 @@ def test_command_tracker_prunes_expired_records(monkeypatch):
     now[0] += 61
 
     assert tracker.get(command_id) is None
-\n\n\ndef test_command_tracker_stores_bounded_final_response():\n    tracker = CommandTracker()\n    command_id = tracker.create()\n\n    assert tracker.update(command_id, "completed", "Resposta pronta.", response="Olá do PC")\n    result = tracker.get(command_id)\n    assert result["status"] == "completed"\n    assert result["response"] == "Olá do PC"\n\n    assert tracker.update(command_id, "completed", response="x" * 13000)\n    assert len(tracker.get(command_id)["response"]) == 12000\n\r\n\r\n\r\ndef test_command_tracker_terminal_status_cannot_be_overwritten_by_late_ack():\r\n    tracker = CommandTracker()\r\n    command_id = tracker.create()\r\n\r\n    assert tracker.update(command_id, "completed", "Pronto.", response="Resposta")\r\n    assert tracker.update(command_id, "submitted", "Aguardando") is False\r\n    result = tracker.get(command_id)\r\n    assert result["status"] == "completed"\r\n    assert result["response"] == "Resposta"\r\n
+
+
+
+def test_command_tracker_stores_bounded_final_response():
+    tracker = CommandTracker()
+    command_id = tracker.create()
+
+    assert tracker.update(command_id, "completed", "Resposta pronta.", response="Olá do PC")
+    result = tracker.get(command_id)
+    assert result["status"] == "completed"
+    assert result["response"] == "Olá do PC"
+
+    assert tracker.update(command_id, "completed", response="x" * 13000)
+    assert len(tracker.get(command_id)["response"]) == 12000
+
+
+
+def test_command_tracker_terminal_status_cannot_be_overwritten_by_late_ack():
+    tracker = CommandTracker()
+    command_id = tracker.create()
+
+    assert tracker.update(command_id, "completed", "Pronto.", response="Resposta")
+    assert tracker.update(command_id, "submitted", "Aguardando") is False
+    result = tracker.get(command_id)
+    assert result["status"] == "completed"
+    assert result["response"] == "Resposta"
