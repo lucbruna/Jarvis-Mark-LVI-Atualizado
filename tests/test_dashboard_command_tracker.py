@@ -43,3 +43,4 @@ def test_command_tracker_prunes_expired_records(monkeypatch):
     now[0] += 61
 
     assert tracker.get(command_id) is None
+\n\n\ndef test_command_tracker_stores_bounded_final_response():\n    tracker = CommandTracker()\n    command_id = tracker.create()\n\n    assert tracker.update(command_id, "completed", "Resposta pronta.", response="Olá do PC")\n    result = tracker.get(command_id)\n    assert result["status"] == "completed"\n    assert result["response"] == "Olá do PC"\n\n    assert tracker.update(command_id, "completed", response="x" * 13000)\n    assert len(tracker.get(command_id)["response"]) == 12000\n
