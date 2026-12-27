@@ -730,7 +730,9 @@ class DashboardServer:
         self._clients: set[WebSocket]     = set()
         self._history: list[dict]         = []
         self._command_queue               = asyncio.Queue()
-        self._command_status               = CommandTracker()
+        self._command_status               = CommandTracker(
+            persist_path=BASE_DIR / "memory" / "command_status.json"
+        )
         self._wake_callback               = None
         self._connect_callback            = None
         self._pending_keys: dict[str, float] = {}
@@ -1120,6 +1122,14 @@ class DashboardServer:
             """Public health probe for reconnect/offline detection."""
             tls = bool(self._ssl_enabled())
             return JSONResponse({"ok": True, "status": "online", "https": tls, "mode": "pc_online"})
+
+        @app.get("/api/commands/recent")
+        async def command_recent(req: Request, limit: int = 20):
+            if not _csrf_ok(req):
+                return JSONResponse({"error": "Cross-origin request blocked"}, status_code=403)
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            return JSONResponse({"ok": True, "items": self._command_status.recent(limit)})
 
         @app.get("/api/command/{command_id}")
         async def command_status(req: Request, command_id: str):

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 import uuid
+from pathlib import Path
 
 
 class CommandTracker:
@@ -14,11 +16,13 @@ class CommandTracker:
         {"queued", "dispatching", "submitted", "completed", "failed", "timeout"}
     )
 
-    def __init__(self, *, ttl_seconds: float = 1800.0, max_items: int = 500):
+    def __init__(self, *, ttl_seconds: float = 1800.0, max_items: int = 500, persist_path: str | Path | None = None):
         self.ttl_seconds = max(60.0, float(ttl_seconds))
         self.max_items = max(10, int(max_items))
         self._lock = threading.RLock()
         self._items: dict[str, dict] = {}
+        self._persist_path = Path(persist_path) if persist_path else None
+        self._load()
 
     def _prune(self, now: float) -> None:
         expired = [
@@ -34,6 +38,32 @@ class CommandTracker:
             for key in oldest[: len(self._items) - self.max_items]:
                 self._items.pop(key, None)
 
+    def _load(self) -> None:
+        if self._persist_path is None:
+            return
+        try:
+            data = json.loads(self._persist_path.read_text(encoding="utf-8"))
+            items = data.get("items", {}) if isinstance(data, dict) else {}
+            if isinstance(items, dict):
+                now = time.time()
+                for k, v in items.items():
+                    if isinstance(v, dict) and v.get("command_id"):
+                        self._items[str(k)] = v
+                self._prune(now)
+        except Exception:
+            self._items = {}
+
+    def _save(self) -> None:
+        if self._persist_path is None:
+            return
+        try:
+            self._persist_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._persist_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"items": self._items}, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(self._persist_path)
+        except Exception:
+            pass
+
     def create(self) -> str:
         now = time.time()
         command_id = uuid.uuid4().hex
@@ -47,6 +77,7 @@ class CommandTracker:
                 "updated_at": now,
             }
             self._prune(now)
+            self._save()
         return command_id
 
     def update(self, command_id: str, status: str, message: str = "",
@@ -68,6 +99,7 @@ class CommandTracker:
             if response is not None:
                 item["response"] = str(response)[:12000]
             item["updated_at"] = now
+            self._save()
             return True
 
     def get(self, command_id: str) -> dict | None:
@@ -76,3 +108,11 @@ class CommandTracker:
             self._prune(now)
             item = self._items.get(str(command_id))
             return dict(item) if item is not None else None
+
+    def recent(self, limit: int = 20) -> list[dict]:
+        now = time.time()
+        limit = max(1, min(int(limit), 100))
+        with self._lock:
+            self._prune(now)
+            items = sorted(self._items.values(), key=lambda x: x.get("updated_at", 0), reverse=True)
+            return [dict(x) for x in items[:limit]]

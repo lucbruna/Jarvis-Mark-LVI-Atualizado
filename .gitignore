@@ -34,6 +34,7 @@ config/.residential_key
 config/auto_update_state.json
 # background-task runtime state (turns, fetched pages, checkpoints)
 memory/tasks/
+memory/command_status.json
 *credentials*.json
 .env
 .env.*
