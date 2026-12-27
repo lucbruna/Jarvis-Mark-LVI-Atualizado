@@ -91,6 +91,8 @@ class DesktopLink:
                 raise DesktopLinkError("Pareamento recusado ou sessão expirada.") from None
             if exc.code == 429:
                 raise DesktopLinkError("Muitas tentativas. Aguarde antes de parear novamente.") from None
+            if exc.code == 404:
+                raise DesktopLinkError("Tarefa não encontrada ou expirada no PC.") from None
             raise DesktopLinkError(f"O PC respondeu com erro HTTP {exc.code}.") from None
         except (URLError, TimeoutError, OSError):
             raise DesktopLinkError("PC indisponível. O Jarvis móvel continua funcionando localmente.") from None

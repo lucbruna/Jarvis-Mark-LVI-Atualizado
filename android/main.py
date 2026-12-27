@@ -24,6 +24,7 @@ from jarvis_mobile.command_notifications import AndroidCommandNotifier
 from jarvis_mobile.desktop_task_service import AndroidDesktopTaskService
 from jarvis_mobile.online import OnlineAssistant, OnlineAssistantError
 from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
+from jarvis_mobile.pending_desktop_tasks import PendingDesktopTasks
 from jarvis_mobile.lumen_renderer import LumenFieldGPU as LumenField
 
 
@@ -91,7 +92,8 @@ class JarvisMobileApp(App):
         self.online_busy = False
         self.online_generation = 0
         self.desktop_link = None
-        self.desktop_url = ""
+        self.desktop_store = PendingDesktopTasks(self.user_data_dir)
+        self.desktop_url = self.desktop_store.get_server_url()
         self.desktop_busy = False
         self.reminder_scheduler = AndroidReminderScheduler(
             on_status=lambda value: Clock.schedule_once(lambda _dt: self._status(value), 0)
@@ -249,6 +251,18 @@ class JarvisMobileApp(App):
         # Avoid racing two Android permission dialogs during startup.
         if not reminders:
             self.command_notifier.prepare()
+        completed_not_shown = self.desktop_store.unpresented_completed()
+        if completed_not_shown:
+            latest = completed_not_shown[-1]
+            answer = str(latest.get("response") or "").strip()
+            if answer:
+                self._append_exchange("RESPOSTA DO PC RECUPERADA", answer)
+            for item in completed_not_shown:
+                self.desktop_store.mark_presented(item["command_id"])
+            self._status("RESPOSTA DO PC RECUPERADA DO HISTÓRICO")
+        pending_count = len(self.desktop_store.pending())
+        if pending_count:
+            self._status(f"{pending_count} TAREFA(S) DO PC AGUARDANDO RECUPERAÇÃO • REPAREIE O PC")
 
     def on_pause(self):
         # Voice capture and speech output are foreground-only; never keep the
@@ -483,16 +497,65 @@ class JarvisMobileApp(App):
                         return
                     previous = self.desktop_link
                     self.desktop_link = link
+                    self.desktop_store.set_server_url(self.desktop_url)
                     if previous is not None:
                         previous.close()
                     self._status("PC CONECTADO • CANAL HTTPS ATIVO")
                     popup.dismiss()
+                    self._recover_pending_desktop_tasks(link)
                 Clock.schedule_once(finish, 0)
 
             threading.Thread(target=worker, daemon=True, name="jarvis-desktop-pair").start()
 
         connect.bind(on_release=pair_pc)
         popup.open()
+
+    def _recover_pending_desktop_tasks(self, link):
+        """Recover unfinished task results after the user re-pairs the PC."""
+        pending = self.desktop_store.pending()
+        if not pending:
+            return
+        self._status(f"RECUPERANDO {len(pending)} TAREFA(S) DO PC…")
+
+        def worker():
+            recovered = []
+            for task in pending[:100]:
+                command_id = task["command_id"]
+                try:
+                    status = link.get_command_status(command_id)
+                    state = str(status.get("status") or "unknown")
+                    self.desktop_store.update(
+                        command_id, state, str(status.get("message") or ""),
+                        response=status.get("response"),
+                    )
+                    if state == "completed":
+                        recovered.append((command_id, str(status.get("response") or "")))
+                except DesktopLinkError as exc:
+                    if "não encontrado" in str(exc).casefold() or "not found" in str(exc).casefold():
+                        self.desktop_store.update(command_id, "expired", "A tarefa expirou no PC.")
+                    else:
+                        break
+
+            def finish(_dt):
+                if recovered:
+                    answer = recovered[-1][1].strip()
+                    if answer:
+                        self._append_exchange("RECUPERAÇÃO DE TAREFA DO PC", answer)
+                        self._status(f"{len(recovered)} RESPOSTA(S) RECUPERADA(S)")
+                        self.voice.speak(answer)
+                    for command_id, _response in recovered:
+                        self.desktop_store.mark_presented(command_id)
+                else:
+                    remaining = len(self.desktop_store.pending())
+                    self._status(
+                        f"{remaining} TAREFA(S) AINDA PENDENTE(S)"
+                        if remaining else "RECUPERAÇÃO CONCLUÍDA • SEM PENDÊNCIAS"
+                    )
+            Clock.schedule_once(finish, 0)
+
+        threading.Thread(
+            target=worker, daemon=True, name="jarvis-desktop-recovery"
+        ).start()
 
     def _send_to_desktop(self, command):
         if self.desktop_busy:
@@ -516,7 +579,14 @@ class JarvisMobileApp(App):
             command_status = None
             try:
                 command_id = link.send_command(command)
+                self.desktop_store.save(command_id, "queued", "Comando enviado ao PC.")
                 command_status = link.wait_for_command(command_id, timeout=150.0)
+                self.desktop_store.update(
+                    command_id,
+                    str(command_status.get("status") or "unknown"),
+                    str(command_status.get("message") or ""),
+                    response=command_status.get("response"),
+                )
                 if command_status.get("status") == "completed":
                     # Native notification works independently of Kivy's UI clock.
                     self.command_notifier.notify_completion()
@@ -567,6 +637,8 @@ class JarvisMobileApp(App):
                         "O comando foi recebido pelo PC e continua aguardando processamento. Você pode continuar usando o Jarvis móvel."
                     )
                     self._status("COMANDO NA FILA DO PC")
+                if command_status and command_status.get("status") == "completed":
+                    self.desktop_store.mark_presented(command_id)
             Clock.schedule_once(finish, 0)
 
         threading.Thread(target=worker, daemon=True, name="jarvis-desktop-command").start()
