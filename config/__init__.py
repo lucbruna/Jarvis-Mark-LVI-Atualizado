@@ -1,6 +1,8 @@
 # config/__init__.py
-import json, os, platform
+import platform
 from pathlib import Path
+
+from core.secure_config import read_config
 
 _CONFIG_PATH = Path(__file__).parent / "api_keys.json"
 
@@ -12,8 +14,7 @@ def _platform_os() -> str:
 
 def get_config() -> dict:
     try:
-        with open(_CONFIG_PATH, "r", encoding="utf-8") as f:
-            return json.load(f)
+        return read_config(_CONFIG_PATH)
     except Exception:
         return {}
 
