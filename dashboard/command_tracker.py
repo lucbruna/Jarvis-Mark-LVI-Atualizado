@@ -49,7 +49,8 @@ class CommandTracker:
             self._prune(now)
         return command_id
 
-    def update(self, command_id: str, status: str, message: str = "",\n               response: str | None = None) -> bool:
+    def update(self, command_id: str, status: str, message: str = "",
+               response: str | None = None) -> bool:
         if status not in self.ALLOWED_STATUSES:
             raise ValueError("Invalid command status")
         now = time.time()
@@ -63,6 +64,8 @@ class CommandTracker:
                 return False
             item["status"] = status
             item["message"] = str(message)[:240]
+            if response is not None:
+                item["response"] = str(response)[:12000]
             item["updated_at"] = now
             return True
 
