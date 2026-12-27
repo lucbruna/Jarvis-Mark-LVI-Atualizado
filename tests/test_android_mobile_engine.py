@@ -433,3 +433,60 @@ def test_local_commands_only_match_allowlisted_phrases():
     assert comando_local("abrir configurações de Wi-Fi") == ("abrir_configuracao", {"painel": "wifi"})
     assert comando_local("abrir spotify") is None
     assert comando_local("abrir whatsapp; rm -rf /") is None
+
+
+def test_pending_desktop_tasks_survive_app_process_restart(tmp_path):
+    from jarvis_mobile.pending_desktop_tasks import PendingDesktopTasks
+
+    first = PendingDesktopTasks(tmp_path)
+    command_id = "a" * 32
+    first.set_server_url("https://192.168.1.20:8001")
+    first.save(command_id, "submitted", "Aguardando resposta")
+    first.close()
+
+    restarted = PendingDesktopTasks(tmp_path)
+    assert restarted.get_server_url() == "https://192.168.1.20:8001"
+    pending = restarted.pending()
+    assert len(pending) == 1
+    assert pending[0]["command_id"] == command_id
+    assert pending[0]["status"] == "submitted"
+    assert "text" not in pending[0]
+    restarted.close()
+
+
+def test_pending_desktop_tasks_recover_response_and_protect_terminal_state(tmp_path):
+    from jarvis_mobile.pending_desktop_tasks import PendingDesktopTasks
+
+    store = PendingDesktopTasks(tmp_path)
+    command_id = "b" * 32
+    store.save(command_id)
+    assert store.update(command_id, "completed", "Resposta recuperada", "Olá do PC")
+    assert store.update(command_id, "submitted", "ACK atrasado") is False
+    item = store.get(command_id)
+    assert item["status"] == "completed"
+    assert item["response"] == "Olá do PC"
+    assert store.pending() == []
+    store.close()
+
+
+def test_pending_desktop_tasks_reject_invalid_ids_and_non_https_url(tmp_path):
+    import pytest
+    from jarvis_mobile.pending_desktop_tasks import PendingDesktopTasks
+
+    store = PendingDesktopTasks(tmp_path)
+    with pytest.raises(ValueError):
+        store.save("../invalid")
+    with pytest.raises(ValueError):
+        store.set_server_url("http://192.168.1.20:8001")
+    assert store.get("../invalid") is None
+    store.close()
+
+
+def test_pending_desktop_tasks_prunes_old_records_and_bounds_history(tmp_path):
+    from jarvis_mobile.pending_desktop_tasks import PendingDesktopTasks
+
+    store = PendingDesktopTasks(tmp_path)
+    for index in range(105):
+        store.save(f"{index + 1:032x}")
+    assert len(store.recent(200)) <= 100
+    store.close()
