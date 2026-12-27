@@ -11,7 +11,7 @@ class CommandTracker:
     """Track remote command delivery without retaining command contents."""
 
     ALLOWED_STATUSES = frozenset(
-        {"queued", "dispatching", "submitted", "failed"}
+        {"queued", "dispatching", "submitted", "completed", "failed", "timeout"}
     )
 
     def __init__(self, *, ttl_seconds: float = 1800.0, max_items: int = 500):
@@ -49,7 +49,8 @@ class CommandTracker:
             self._prune(now)
         return command_id
 
-    def update(self, command_id: str, status: str, message: str = "") -> bool:
+    def update(self, command_id: str, status: str, message: str = "",
+               response: str | None = None) -> bool:
         if status not in self.ALLOWED_STATUSES:
             raise ValueError("Invalid command status")
         now = time.time()
@@ -58,8 +59,14 @@ class CommandTracker:
             item = self._items.get(str(command_id))
             if item is None:
                 return False
+            # A late dispatch acknowledgement must never overwrite a final result.
+            if (item["status"] in {"completed", "failed", "timeout"}
+                    and status != item["status"]):
+                return False
             item["status"] = status
             item["message"] = str(message)[:240]
+            if response is not None:
+                item["response"] = str(response)[:12000]
             item["updated_at"] = now
             return True
 

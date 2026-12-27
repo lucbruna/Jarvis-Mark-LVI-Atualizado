@@ -499,7 +499,7 @@ class JarvisMobileApp(App):
             command_status = None
             try:
                 command_id = link.send_command(command)
-                command_status = link.wait_for_command(command_id, timeout=12.0)
+                command_status = link.wait_for_command(command_id, timeout=150.0)
             except DesktopLinkError as exc:
                 error = str(exc)
             except Exception:
@@ -513,11 +513,25 @@ class JarvisMobileApp(App):
                         link.close()
                         if self.desktop_link is link:
                             self.desktop_link = None
-                elif command_status and command_status.get("status") == "submitted":
+                elif command_status and command_status.get("status") == "completed":
+                    answer = str(command_status.get("response") or "").strip()
+                    if answer:
+                        self._append_exchange(command, answer)
+                        self._status("RESPOSTA FINAL RECEBIDA DO PC")
+                        self.reactor_core.set_mode("SPEAKING")
+                        self.voice.speak(answer)
+                        Clock.schedule_once(lambda _dt: self.reactor_core.set_mode("STANDBY"), 2.5)
+                    else:
+                        self._append_exchange(command, "O PC concluiu o turno, mas não enviou uma transcrição de texto.")
+                        self._status("TURNO CONCLUÍDO • SEM TEXTO")
+                elif command_status and command_status.get("status") == "timeout":
                     self._append_exchange(
                         command,
-                        "O PC encaminhou o comando à sessão de IA do Jarvis. A resposta final ainda não foi sincronizada."
+                        command_status.get("message") or "O PC ainda não confirmou a resposta final."
                     )
+                    self._status("TEMPO ESGOTADO • PC SEM RESPOSTA FINAL")
+                elif command_status and command_status.get("status") == "submitted":
+                    self._append_exchange(command, "Comando encaminhado à IA do PC; aguardando resposta final.")
                     self._status("COMANDO ENCAMINHADO À IA DO PC")
                 elif command_status and command_status.get("status") == "failed":
                     message = command_status.get("message") or "O PC não conseguiu encaminhar o comando."

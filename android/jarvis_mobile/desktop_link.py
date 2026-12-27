@@ -137,11 +137,11 @@ class DesktopLink:
         )
 
     def wait_for_command(self, command_id: str, timeout: float = 12.0) -> dict:
-        deadline = time.monotonic() + max(0.0, min(float(timeout), 30.0))
+        deadline = time.monotonic() + max(0.0, min(float(timeout), 150.0))
         latest = {"command_id": command_id, "status": "queued"}
         while True:
             latest = self.get_command_status(command_id)
-            if latest.get("status") in ("submitted", "failed"):
+            if latest.get("status") in ("completed", "failed", "timeout"):
                 return latest
             if time.monotonic() >= deadline:
                 return latest

@@ -23,7 +23,7 @@ def test_command_tracker_rejects_unknown_status_and_unknown_id():
     command_id = tracker.create()
 
     try:
-        tracker.update(command_id, "completed")
+        tracker.update(command_id, "invalid-status")
     except ValueError as exc:
         assert "Invalid" in str(exc)
     else:
@@ -43,3 +43,29 @@ def test_command_tracker_prunes_expired_records(monkeypatch):
     now[0] += 61
 
     assert tracker.get(command_id) is None
+
+
+
+def test_command_tracker_stores_bounded_final_response():
+    tracker = CommandTracker()
+    command_id = tracker.create()
+
+    assert tracker.update(command_id, "completed", "Resposta pronta.", response="Olá do PC")
+    result = tracker.get(command_id)
+    assert result["status"] == "completed"
+    assert result["response"] == "Olá do PC"
+
+    assert tracker.update(command_id, "completed", response="x" * 13000)
+    assert len(tracker.get(command_id)["response"]) == 12000
+
+
+
+def test_command_tracker_terminal_status_cannot_be_overwritten_by_late_ack():
+    tracker = CommandTracker()
+    command_id = tracker.create()
+
+    assert tracker.update(command_id, "completed", "Pronto.", response="Resposta")
+    assert tracker.update(command_id, "submitted", "Aguardando") is False
+    result = tracker.get(command_id)
+    assert result["status"] == "completed"
+    assert result["response"] == "Resposta"
