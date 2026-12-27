@@ -64,6 +64,7 @@ from memory.memory_manager import (
 # system_status).
 from core import inputlock, outcome, permissions, stop_all
 from core.action_loader import strip_meta
+from core.remote_command import build_remote_command_prompt
 from actions.screen_processor  import _capture_camera, _capture_screen
 from actions.system_monitor    import SystemMonitor, get_system_status
 from actions.proactive         import ProactiveEngine
@@ -679,6 +680,7 @@ class JarvisLive:
         self._session_log: list[str] = []          # conversation turns for end-of-session summary
         # Serialize remote commands and correlate only final assistant transcripts.
         self._active_remote_command_id: str | None = None
+        self._active_remote_command_tool_calls: list[str] = []
         self._remote_command_done_event = asyncio.Event()
 
         self._enhanced_live = True  # proactive audio; auto-disabled if the server rejects it
@@ -2197,13 +2199,21 @@ class JarvisLive:
                             # without a tool hand-off closes the currently serialized Android command.
                             _remote_id = self._active_remote_command_id
                             if (_remote_id and full_out and not response.tool_call
-                                    and not self._tool_call_pending and self._dashboard):
+                                    and self._dashboard):
+                                _tools_used = list(self._active_remote_command_tool_calls)
+                                _tool_note = (
+                                    "Ferramentas acionadas no Windows: "
+                                    + ", ".join(_tools_used) + "."
+                                    if _tools_used else
+                                    "Nenhuma ferramenta do Windows foi acionada nesta solicitação."
+                                )
                                 self._dashboard._command_status.update(
                                     _remote_id, "completed",
-                                    "Resposta final recebida do Jarvis no Windows.",
+                                    "Resposta final recebida do Jarvis no Windows. " + _tool_note,
                                     response=full_out,
                                 )
                                 self._active_remote_command_id = None
+                                self._active_remote_command_tool_calls = []
                                 self._remote_command_done_event.set()
 
                             if self._vision_close_pending:
@@ -2219,6 +2229,14 @@ class JarvisLive:
                         fn_responses = []
                         for fc in response.tool_call.function_calls:
                             print(f"[JARVIS] 📞 {fc.name}")
+                            _remote_id = self._active_remote_command_id
+                            if _remote_id and fc.name not in self._active_remote_command_tool_calls:
+                                self._active_remote_command_tool_calls.append(fc.name)
+                                if self._dashboard:
+                                    self._dashboard._command_status.update(
+                                        _remote_id, "submitted",
+                                        f"Executando ferramenta no Windows: {fc.name}.",
+                                    )
                             fr = await self._execute_tool(fc)
                             fn_responses.append(fr)
                         await self.session.send_tool_response(
@@ -2731,9 +2749,17 @@ class JarvisLive:
                 # to the wrong command ID. Legacy queue entries remain supported.
                 if command_id:
                     self._active_remote_command_id = command_id
+                    self._active_remote_command_tool_calls = []
                     self._remote_command_done_event.clear()
+                available_tools = (
+                    {tool.get("name", "") for tool in TOOL_DECLARATIONS
+                     if isinstance(tool, dict)}
+                    | self._action_registry.names()
+                    | self._plugin_registry.names()
+                )
+                remote_prompt = build_remote_command_prompt(text, available_tools)
                 await self.session.send_client_content(
-                    turns={"role": "user", "parts": [{"text": text}]},
+                    turns={"role": "user", "parts": [{"text": remote_prompt}]},
                     turn_complete=True,
                 )
                 self.ui.write_log(f"[Web]: {text}")
@@ -2754,6 +2780,7 @@ class JarvisLive:
                     finally:
                         if self._active_remote_command_id == command_id:
                             self._active_remote_command_id = None
+                        self._active_remote_command_tool_calls = []
             except asyncio.TimeoutError:
                 pass
             except Exception as e:
@@ -2763,6 +2790,7 @@ class JarvisLive:
                     )
                     if self._active_remote_command_id == command_id:
                         self._active_remote_command_id = None
+                        self._active_remote_command_tool_calls = []
                         self._remote_command_done_event.set()
                 print(f"[Dashboard] Command error: {e}")
                 await asyncio.sleep(0.5)
