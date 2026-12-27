@@ -490,3 +490,48 @@ def test_pending_desktop_tasks_prunes_old_records_and_bounds_history(tmp_path):
         store.save(f"{index + 1:032x}")
     assert len(store.recent(200)) <= 100
     store.close()
+
+
+def test_completed_desktop_response_is_restored_once_after_restart(tmp_path):
+    from jarvis_mobile.pending_desktop_tasks import PendingDesktopTasks
+
+    first = PendingDesktopTasks(tmp_path)
+    command_id = "c" * 32
+    first.save(command_id)
+    first.update(command_id, "completed", "Concluído", "Resposta final")
+    first.close()
+
+    restarted = PendingDesktopTasks(tmp_path)
+    recovered = restarted.unpresented_completed()
+    assert len(recovered) == 1
+    assert recovered[0]["response"] == "Resposta final"
+    assert restarted.mark_presented(command_id) is True
+    assert restarted.unpresented_completed() == []
+    restarted.close()
+
+
+def test_pending_desktop_task_store_migrates_existing_database(tmp_path):
+    import sqlite3
+    from jarvis_mobile.pending_desktop_tasks import PendingDesktopTasks
+
+    database = tmp_path / "jarvis_desktop_tasks.sqlite3"
+    db = sqlite3.connect(database)
+    db.execute(
+        """
+        CREATE TABLE desktop_tasks (
+            command_id TEXT PRIMARY KEY,
+            status TEXT NOT NULL,
+            message TEXT NOT NULL DEFAULT '',
+            response TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        )
+        """
+    )
+    db.commit()
+    db.close()
+
+    store = PendingDesktopTasks(tmp_path)
+    columns = {row["name"] for row in store._db.execute("PRAGMA table_info(desktop_tasks)")}
+    assert "presented" in columns
+    store.close()
