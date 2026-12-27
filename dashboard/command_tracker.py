@@ -58,6 +58,9 @@ class CommandTracker:
             item = self._items.get(str(command_id))
             if item is None:
                 return False
+            # A late dispatch acknowledgement must never overwrite a final result.
+            if item["status"] in {"completed", "failed", "timeout"}:
+                return False
             item["status"] = status
             item["message"] = str(message)[:240]
             item["updated_at"] = now
