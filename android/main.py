@@ -251,6 +251,15 @@ class JarvisMobileApp(App):
         # Avoid racing two Android permission dialogs during startup.
         if not reminders:
             self.command_notifier.prepare()
+        completed_not_shown = self.desktop_store.unpresented_completed()
+        if completed_not_shown:
+            latest = completed_not_shown[-1]
+            answer = str(latest.get("response") or "").strip()
+            if answer:
+                self._append_exchange("RESPOSTA DO PC RECUPERADA", answer)
+            for item in completed_not_shown:
+                self.desktop_store.mark_presented(item["command_id"])
+            self._status("RESPOSTA DO PC RECUPERADA DO HISTÓRICO")
         pending_count = len(self.desktop_store.pending())
         if pending_count:
             self._status(f"{pending_count} TAREFA(S) DO PC AGUARDANDO RECUPERAÇÃO • REPAREIE O PC")
@@ -534,6 +543,8 @@ class JarvisMobileApp(App):
                         self._append_exchange("RECUPERAÇÃO DE TAREFA DO PC", answer)
                         self._status(f"{len(recovered)} RESPOSTA(S) RECUPERADA(S)")
                         self.voice.speak(answer)
+                    for command_id, _response in recovered:
+                        self.desktop_store.mark_presented(command_id)
                 else:
                     remaining = len(self.desktop_store.pending())
                     self._status(
@@ -626,6 +637,8 @@ class JarvisMobileApp(App):
                         "O comando foi recebido pelo PC e continua aguardando processamento. Você pode continuar usando o Jarvis móvel."
                     )
                     self._status("COMANDO NA FILA DO PC")
+                if command_status and command_status.get("status") == "completed":
+                    self.desktop_store.mark_presented(command_id)
             Clock.schedule_once(finish, 0)
 
         threading.Thread(target=worker, daemon=True, name="jarvis-desktop-command").start()
