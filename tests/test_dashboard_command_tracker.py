@@ -106,7 +106,9 @@ def test_command_tracker_persistence_enforces_ttl_and_item_limit(tmp_path, monke
 
     now = [1000.0]
     monkeypatch.setattr(module.time, "time", lambda: now[0])
-    tracker = CommandTracker(db_path=tmp_path / "limited.sqlite3", max_items=10)
+    tracker = CommandTracker(
+        db_path=tmp_path / "limited.sqlite3", max_items=10, ttl_seconds=60
+    )
     ids = [tracker.create() for _ in range(11)]
     assert tracker.get(ids[0]) is None
     assert tracker.get(ids[-1]) is not None
