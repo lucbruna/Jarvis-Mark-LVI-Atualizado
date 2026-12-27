@@ -60,7 +60,8 @@ class CommandTracker:
             if item is None:
                 return False
             # A late dispatch acknowledgement must never overwrite a final result.
-            if (item["status"] in {"completed", "failed", "timeout"}\r\n                    and status != item["status"]):
+            if (item["status"] in {"completed", "failed", "timeout"}
+                    and status != item["status"]):
                 return False
             item["status"] = status
             item["message"] = str(message)[:240]
