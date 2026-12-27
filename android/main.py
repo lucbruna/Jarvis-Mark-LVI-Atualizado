@@ -496,12 +496,14 @@ class JarvisMobileApp(App):
 
         def worker():
             error = None
+            command_status = None
             try:
-                link.send_command(command)
+                command_id = link.send_command(command)
+                command_status = link.wait_for_command(command_id, timeout=12.0)
             except DesktopLinkError as exc:
                 error = str(exc)
             except Exception:
-                error = "Falha inesperada ao enviar comando ao PC."
+                error = "Falha inesperada ao enviar ou acompanhar o comando no PC."
             def finish(_dt):
                 self.desktop_busy = False
                 if error:
@@ -511,12 +513,22 @@ class JarvisMobileApp(App):
                         link.close()
                         if self.desktop_link is link:
                             self.desktop_link = None
+                elif command_status and command_status.get("status") == "submitted":
+                    self._append_exchange(
+                        command,
+                        "O PC encaminhou o comando à sessão de IA do Jarvis. A resposta final ainda não foi sincronizada."
+                    )
+                    self._status("COMANDO ENCAMINHADO À IA DO PC")
+                elif command_status and command_status.get("status") == "failed":
+                    message = command_status.get("message") or "O PC não conseguiu encaminhar o comando."
+                    self._append_exchange(command, message)
+                    self._status("FALHA AO PROCESSAR NO PC")
                 else:
                     self._append_exchange(
                         command,
-                        "Comando recebido pelo servidor do PC. A execução ainda depende do processamento no Windows."
+                        "O comando foi recebido pelo PC e continua aguardando processamento. Você pode continuar usando o Jarvis móvel."
                     )
-                    self._status("COMANDO ACEITO PELO PC")
+                    self._status("COMANDO NA FILA DO PC")
             Clock.schedule_once(finish, 0)
 
         threading.Thread(target=worker, daemon=True, name="jarvis-desktop-command").start()
