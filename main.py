@@ -681,7 +681,7 @@ class JarvisLive:
         self._sys_monitor      = SystemMonitor()  # persistent cooldown state
         self._proactive        = ProactiveEngine()
         self._last_user_speech = time.monotonic()  # updated on every user utterance
-        self._session_log: list[str] = []          # conversation turns for end-of-session summary
+        self._session_log: list[str] = []          # conversation turns for end-of-session summary\r\n        # Serialize remote commands and correlate only final assistant transcripts.\r\n        self._active_remote_command_id: str | None = None\r\n        self._remote_command_done_event = asyncio.Event()
 
         self._enhanced_live = True  # proactive audio; auto-disabled if the server rejects it
         self._tuned_live    = True  # turn-taking / media / thinking knobs; same fallback
@@ -1909,6 +1909,19 @@ class JarvisLive:
                                         "ts": datetime.now().isoformat(),
                                     }))
                             out_buf = []
+
+                            # Tool-call turns are intermediate. Only a final assistant transcript
+                            # without a tool hand-off closes the currently serialized Android command.
+                            _remote_id = self._active_remote_command_id
+                            if (_remote_id and full_out and not response.tool_call
+                                    and not self._tool_call_pending and self._dashboard):
+                                self._dashboard._command_status.update(
+                                    _remote_id, "completed",
+                                    "Resposta final recebida do Jarvis no Windows.",
+                                    response=full_out,
+                                )
+                                self._active_remote_command_id = None
+                                self._remote_command_done_event.set()
 
                             if self._vision_close_pending:
                                 # This turn_complete IS the vision answer — close camera + release busy flag
