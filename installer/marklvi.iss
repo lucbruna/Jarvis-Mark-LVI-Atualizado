@@ -38,6 +38,9 @@ Name: "quicklaunchicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescrip
 
 [Files]
 Source: "dist_nuitka\Mark-LVI.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Dynamic discovery scans .py files on disk; one-file embedding alone is insufficient.
+Source: "actions\*"; DestDir: "{app}\actions"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "plugins\*"; DestDir: "{app}\plugins"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Preserva configurações, credenciais e memória do usuário em atualizações.
 Source: "config\*"; DestDir: "{app}\config"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs
 Source: "memory\*"; DestDir: "{app}\memory"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs
