@@ -142,14 +142,31 @@ jobs:
           if expected not in spec:
               raise SystemExit("Buildozer must inject receivers with android.extra_manifest_application_xml")
           if "android.extra_manifest_xml = src/android/manifest_application.xml" in spec:
-              raise SystemExit("Receivers must not be injected at the manifest root")
+              raise SystemExit("Application components must not be injected at the manifest root")
+          permission_line = next(
+              (line for line in spec.splitlines() if line.startswith("android.permissions = ")),
+              "",
+          )
+          permissions = set(permission_line.partition("=")[2].replace(" ", "").split(","))
+          required_permissions = {"FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC"}
+          missing = required_permissions - permissions
+          if missing:
+              raise SystemExit(f"Missing foreground-service permissions: {sorted(missing)}")
           fragment = Path("android/src/android/manifest_application.xml")
-          ET.fromstring(
+          xml = (
               '<application xmlns:android="http://schemas.android.com/apk/res/android">'
               + fragment.read_text(encoding="utf-8")
               + "</application>"
           )
-          print("Android application manifest fragment: valid XML and correct Buildozer insertion point")
+          root = ET.fromstring(xml)
+          service = root.find("service[@android:name='com.lucbruna.jarvismobile.DesktopCommandService']", {
+              "android": "http://schemas.android.com/apk/res/android"
+          })
+          if service is None:
+              raise SystemExit("DesktopCommandService is not registered in the application manifest")
+          if service.attrib.get("{http://schemas.android.com/apk/res/android}foregroundServiceType") != "dataSync":
+              raise SystemExit("DesktopCommandService must declare foregroundServiceType=dataSync")
+          print("Android application manifest: valid XML, service registered, and foreground permissions declared")
           PY
       - name: Prepare python-for-android ThorVG PNG compatibility
         shell: bash
