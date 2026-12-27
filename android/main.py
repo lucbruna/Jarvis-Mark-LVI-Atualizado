@@ -20,6 +20,7 @@ from kivy.uix.spinner import Spinner
 from jarvis_mobile.engine import MobileEngine
 from jarvis_mobile.voice import AndroidVoice
 from jarvis_mobile.notifications import AndroidReminderScheduler
+from jarvis_mobile.command_notifications import AndroidCommandNotifier
 from jarvis_mobile.online import OnlineAssistant, OnlineAssistantError
 from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
 from jarvis_mobile.lumen_renderer import LumenFieldGPU as LumenField
@@ -92,6 +93,9 @@ class JarvisMobileApp(App):
         self.desktop_url = ""
         self.desktop_busy = False
         self.reminder_scheduler = AndroidReminderScheduler(
+            on_status=lambda value: Clock.schedule_once(lambda _dt: self._status(value), 0)
+        )
+        self.command_notifier = AndroidCommandNotifier(
             on_status=lambda value: Clock.schedule_once(lambda _dt: self._status(value), 0)
         )
         self.voice = AndroidVoice(
@@ -237,17 +241,24 @@ class JarvisMobileApp(App):
 
     def on_start(self):
         # Ask for notification consent only after the Android activity has started.
-        self.reminder_scheduler.sync(self.engine.all_reminders())
+        reminders = self.engine.all_reminders()
+        self.reminder_scheduler.sync(reminders)
+        # ReminderScheduler requests the same permission when reminders exist.
+        # Avoid racing two Android permission dialogs during startup.
+        if not reminders:
+            self.command_notifier.prepare()
 
     def on_pause(self):
         # Voice capture and speech output are foreground-only; never keep the
         # microphone open after the user leaves the Jarvis screen.
+        self.command_notifier.set_foreground(False)
         self.voice.pause()
         self.reactor_core.pause_animation()
         return True
 
     def on_resume(self):
         # Recreate the recognizer lazily on the next explicit VOZ tap.
+        self.command_notifier.set_foreground(True)
         self.voice.resume()
         self.reactor_core.resume_animation()
         self._status("NÚCLEO LOCAL RETOMADO")
@@ -500,6 +511,9 @@ class JarvisMobileApp(App):
             try:
                 command_id = link.send_command(command)
                 command_status = link.wait_for_command(command_id, timeout=150.0)
+                if command_status.get("status") == "completed":
+                    # Native notification works independently of Kivy's UI clock.
+                    self.command_notifier.notify_completion()
             except DesktopLinkError as exc:
                 error = str(exc)
             except Exception:
