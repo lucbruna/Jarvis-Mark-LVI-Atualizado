@@ -681,7 +681,10 @@ class JarvisLive:
         self._sys_monitor      = SystemMonitor()  # persistent cooldown state
         self._proactive        = ProactiveEngine()
         self._last_user_speech = time.monotonic()  # updated on every user utterance
-        self._session_log: list[str] = []          # conversation turns for end-of-session summary\r\n        # Serialize remote commands and correlate only final assistant transcripts.\r\n        self._active_remote_command_id: str | None = None\r\n        self._remote_command_done_event = asyncio.Event()
+        self._session_log: list[str] = []          # conversation turns for end-of-session summary
+        # Serialize remote commands and correlate only final assistant transcripts.
+        self._active_remote_command_id: str | None = None
+        self._remote_command_done_event = asyncio.Event()
 
         self._enhanced_live = True  # proactive audio; auto-disabled if the server rejects it
         self._tuned_live    = True  # turn-taking / media / thinking knobs; same fallback
