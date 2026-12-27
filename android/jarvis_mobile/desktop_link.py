@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import ssl
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
@@ -60,11 +61,13 @@ class DesktopLink:
     @staticmethod
     def normalize_base_url(base_url: str) -> str:
         base = (base_url or "").strip().rstrip("/")
+        if base and "://" not in base:
+            base = "https://" + base
         parsed = urlparse(base)
-        if (parsed.scheme != "https" or not parsed.hostname or parsed.username
+        if (parsed.scheme not in ("https", "http") or not parsed.hostname or parsed.username
                 or parsed.password or parsed.query or parsed.fragment):
             raise DesktopLinkError(
-                "A conexao com o PC exige HTTPS valido; HTTP nao e aceito."
+                "Informe a URL do PC (https://IP:8001 ou http://IP:8000)."
             )
         if parsed.path not in ("", "/"):
             raise DesktopLinkError("Informe somente o endereco base do Jarvis no PC.")
@@ -115,21 +118,34 @@ class DesktopLink:
             headers["Authorization"] = "Bearer " + token
         request = Request(self.base_url + path, data=body, headers=headers, method=method)
         try:
-            with self.opener(request, timeout=self.timeout) as response:
-                raw = response.read(65537)
+            kwargs = {"timeout": self.timeout}
+            if self.base_url.lower().startswith("https://"):
+                # Dashboard uses self-signed cert by default; accept it for local pairing.
+                ctx = ssl.create_default_context()
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+                kwargs["context"] = ctx
+            try:
+                with self.opener(request, **kwargs) as response:
+                    raw = response.read(65537)
+            except TypeError:
+                # Test doubles/simple openers may not accept ssl context.
+                kwargs.pop("context", None)
+                with self.opener(request, **kwargs) as response:
+                    raw = response.read(65537)
             if len(raw) > 65536:
                 raise DesktopLinkError("Resposta do PC excedeu o limite permitido.")
             result = json.loads(raw.decode("utf-8"))
         except HTTPError as exc:
             if exc.code in (401, 403):
-                raise DesktopLinkError("Pareamento recusado ou sessão expirada.") from None
+                raise DesktopLinkError("Pareamento recusado ou sessao expirada.") from None
             if exc.code == 429:
                 raise DesktopLinkError("Muitas tentativas. Aguarde antes de parear novamente.") from None
             raise DesktopLinkError(f"O PC respondeu com erro HTTP {exc.code}.") from None
         except (URLError, TimeoutError, OSError):
-            raise DesktopLinkError("PC indisponível. O Jarvis móvel continua funcionando localmente.") from None
+            raise DesktopLinkError("PC indisponivel. Verifique URL/rede, se o dashboard esta aberto e se o PC e o celular estao na mesma rede.") from None
         except (ValueError, UnicodeDecodeError):
-            raise DesktopLinkError("O PC retornou uma resposta inválida.") from None
+            raise DesktopLinkError("O PC retornou uma resposta invalida.") from None
         if not isinstance(result, dict):
             raise DesktopLinkError("Formato de resposta inesperado do PC.")
         return result

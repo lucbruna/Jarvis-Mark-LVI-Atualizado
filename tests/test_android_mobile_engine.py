@@ -289,11 +289,14 @@ def test_reminder_alarm_plan_handles_empty_list():
     assert build_reminder_alarm_plan([], now=datetime(2030, 1, 1, tzinfo=timezone.utc)) == ([], [])
 
 
-def test_desktop_link_requires_https_and_valid_pairing_pin():
+def test_desktop_link_requires_valid_url_and_pairing_pin():
     from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
 
-    with pytest.raises(DesktopLinkError, match="HTTPS"):
-        DesktopLink("http://192.168.1.10:8000")
+    # HTTP is allowed because the dashboard supports plain HTTP on LAN;
+    # HTTPS is also allowed (self-signed). Garbage schemes are rejected.
+    DesktopLink("http://192.168.1.10:8000", opener=lambda *_a, **_k: None, crypto=object())
+    with pytest.raises(DesktopLinkError, match="URL do PC"):
+        DesktopLink("ftp://192.168.1.10:8000")
     link = DesktopLink("https://192.168.1.10:8001", opener=lambda *_a, **_k: None,
                        crypto=object())
     with pytest.raises(DesktopLinkError, match="8 caracteres"):
