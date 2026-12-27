@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import time
+import threading
 from pathlib import Path
 
 
@@ -20,6 +21,7 @@ class PendingDesktopTasks:
         root.mkdir(parents=True, exist_ok=True)
         self.database = root / "jarvis_desktop_tasks.sqlite3"
         self.ttl_seconds = max(300.0, float(ttl_seconds))
+        self._lock = threading.RLock()
         self._db = sqlite3.connect(self.database, timeout=10.0, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA busy_timeout=10000")
@@ -55,7 +57,7 @@ class PendingDesktopTasks:
         parsed = urlparse(value)
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
             raise ValueError("A URL do PC precisa ser HTTPS válida.")
-        with self._db:
+        with self._lock, self._db:
             self._db.execute(
                 "INSERT INTO settings(key, value) VALUES('desktop_url', ?) "
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -63,10 +65,11 @@ class PendingDesktopTasks:
             )
 
     def get_server_url(self) -> str:
-        row = self._db.execute(
-            "SELECT value FROM settings WHERE key='desktop_url'"
-        ).fetchone()
-        return str(row["value"]) if row else ""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT value FROM settings WHERE key='desktop_url'"
+            ).fetchone()
+            return str(row["value"]) if row else ""
 
     def _prune(self) -> None:
         cutoff = time.time() - self.ttl_seconds
@@ -123,36 +126,40 @@ class PendingDesktopTasks:
             return True
 
     def get(self, command_id: str) -> dict | None:
-        row = self._db.execute(
-            """
-            SELECT command_id,status,message,response,created_at,updated_at
-            FROM desktop_tasks WHERE command_id=?
-            """,
-            (command_id,),
-        ).fetchone()
-        return dict(row) if row else None
+        with self._lock:
+            row = self._db.execute(
+                """
+                SELECT command_id,status,message,response,created_at,updated_at
+                FROM desktop_tasks WHERE command_id=?
+                """,
+                (command_id,),
+            ).fetchone()
+            return dict(row) if row else None
 
     def pending(self) -> list[dict]:
-        self._prune()
-        rows = self._db.execute(
-            """
-            SELECT command_id,status,message,response,created_at,updated_at
-            FROM desktop_tasks WHERE status NOT IN ('completed','failed','timeout','expired')
-            ORDER BY created_at
-            """
-        ).fetchall()
-        return [dict(row) for row in rows]
+        with self._lock:
+            self._prune()
+            rows = self._db.execute(
+                """
+                SELECT command_id,status,message,response,created_at,updated_at
+                FROM desktop_tasks WHERE status NOT IN ('completed','failed','timeout','expired')
+                ORDER BY created_at
+                """
+            ).fetchall()
+            return [dict(row) for row in rows]
 
     def recent(self, limit: int = 20) -> list[dict]:
         count = max(1, min(int(limit), 50))
-        rows = self._db.execute(
-            """
-            SELECT command_id,status,message,response,created_at,updated_at
-            FROM desktop_tasks ORDER BY updated_at DESC LIMIT ?
-            """,
-            (count,),
-        ).fetchall()
-        return [dict(row) for row in rows]
+        with self._lock:
+            rows = self._db.execute(
+                """
+                SELECT command_id,status,message,response,created_at,updated_at
+                FROM desktop_tasks ORDER BY updated_at DESC LIMIT ?
+                """,
+                (count,),
+            ).fetchall()
+            return [dict(row) for row in rows]
 
     def close(self) -> None:
-        self._db.close()
+        with self._lock:
+            self._db.close()
