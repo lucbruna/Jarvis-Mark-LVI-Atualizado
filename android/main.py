@@ -223,7 +223,8 @@ class JarvisMobileApp(App):
             background_color=(0.02, 0.075, 0.12, 0.88),
             foreground_color=(0.91, 0.98, 1, 1),
             hint_text_color=(0.39, 0.61, 0.72, 1),
-            cursor_color=(0.28, 0.88, 1, 1), padding=(dp(12), dp(11)))
+            cursor_color=(0.28, 0.88, 1, 1), padding=(dp(12), dp(11)),
+            text_validate_unfocus=False, write_tab=False)
         self.entry.bind(on_text_validate=lambda *_: self._send())
         command_deck.add_widget(self.entry)
         controls = BoxLayout(size_hint_y=None, height=dp(42), spacing=dp(8))
@@ -287,8 +288,12 @@ class JarvisMobileApp(App):
         self.voice.listen()
 
     def _on_voice(self, value):
+        text = str(value or "").strip()
+        if not text:
+            self._status("NENHUMA FALA DETECTADA")
+            return
         self.reactor_core.set_mode("THINKING")
-        self.entry.text = value
+        self.entry.text = text
         self._send()
 
     def _append_exchange(self, command, answer):
