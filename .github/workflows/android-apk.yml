@@ -3,6 +3,7 @@ name: Android APK
 on:
   push:
     branches:
+      - main
       - feat/jarvis-android-standalone
     paths:
       - "android/**"
