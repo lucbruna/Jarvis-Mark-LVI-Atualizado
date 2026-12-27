@@ -20,6 +20,8 @@ import threading
 import time
 from pathlib import Path
 
+from dashboard.command_tracker import CommandTracker
+
 _DEPS_OK = False
 try:
     from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
@@ -728,6 +730,7 @@ class DashboardServer:
         self._clients: set[WebSocket]     = set()
         self._history: list[dict]         = []
         self._command_queue               = asyncio.Queue()
+        self._command_status               = CommandTracker()
         self._wake_callback               = None
         self._connect_callback            = None
         self._pending_keys: dict[str, float] = {}
@@ -1083,10 +1086,23 @@ class DashboardServer:
                 text = (body.get("text") or "").strip()
             if text:
                 _audit("remote_command", req, source="http")
-                await self._command_queue.put(text)
+                command_id = self._command_status.create()
+                await self._command_queue.put({"id": command_id, "text": text})
                 if self._wake_callback:
                     self._wake_callback()
-            return JSONResponse({"ok": True})
+                return JSONResponse({"ok": True, "command_id": command_id, "status": "queued"})
+            return JSONResponse({"ok": False, "error": "Empty command"}, status_code=400)
+
+        @app.get("/api/command/{command_id}")
+        async def command_status(req: Request, command_id: str):
+            if not _csrf_ok(req):
+                return JSONResponse({"error": "Cross-origin request blocked"}, status_code=403)
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            status = self._command_status.get(command_id)
+            if status is None:
+                return JSONResponse({"error": "Command not found or expired"}, status_code=404)
+            return JSONResponse(status)
 
         @app.post("/api/stop-all")
         async def stop_all_ep(req: Request):
@@ -1256,7 +1272,9 @@ class DashboardServer:
                         enc = data.get("enc", "")
                         t   = self._decrypt(tok, enc) if enc else (data.get("text") or "").strip()
                         if t:
-                            await self._command_queue.put(t)
+                            _audit("remote_command", websocket, source="ws")
+                            command_id = self._command_status.create()
+                            await self._command_queue.put({"id": command_id, "text": t})
                             if self._wake_callback:
                                 self._wake_callback()
             except WebSocketDisconnect:

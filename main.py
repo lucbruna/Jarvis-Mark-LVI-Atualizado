@@ -2658,25 +2658,43 @@ class JarvisLive:
 
     async def _process_dashboard_commands(self) -> None:
         while True:
+            command_id = None
             try:
-                text = await asyncio.wait_for(
+                item = await asyncio.wait_for(
                     self._dashboard._command_queue.get(), timeout=0.5
                 )
+                # Accept legacy string entries while newer clients carry an ID.
+                if isinstance(item, dict):
+                    command_id = str(item.get("id") or "")
+                    text = str(item.get("text") or "").strip()
+                else:
+                    text = str(item or "").strip()
                 if not text:
+                    if command_id:
+                        self._dashboard._command_status.update(
+                            command_id, "failed", "O comando estava vazio."
+                        )
                     continue
                 # Locked (core/inputlock, Face Lock): a command from the web
                 # dashboard would walk round the lock - refused, not queued.
                 if inputlock.held():
                     print("[Dashboard] Command refused: this computer is locked")
+                    if command_id:
+                        self._dashboard._command_status.update(
+                            command_id, "failed", "Computador bloqueado (Face Lock)."
+                        )
                     continue
-                # Wait up to 8s for session to become ready after a wake
+                if command_id:
+                    self._dashboard._command_status.update(
+                        command_id, "dispatching",
+                        "Comando recebido pelo executor do Windows.",
+                    )
+                # Wait up to 8s for session to become ready after a wake.
                 for _ in range(80):
                     if self.session:
                         break
                     await asyncio.sleep(0.1)
                 if self.session:
-                    # A remote command is deliberate control and the phone user
-                    # has no desktop WAKE button — so it wakes JARVIS if asleep.
                     if self._wake_enabled and not self._awake:
                         self.wake(reason="remote command")
                     await self.session.send_client_content(
@@ -2684,11 +2702,25 @@ class JarvisLive:
                         turn_complete=True,
                     )
                     self.ui.write_log(f"[Web]: {text}")
+                    if command_id:
+                        self._dashboard._command_status.update(
+                            command_id, "submitted",
+                            "Comando encaminhado à sessão de IA do Jarvis no Windows. A resposta final ainda está sendo processada.",
+                        )
                 else:
-                    print(f"[Dashboard] Dropped command (no session): {text}")
+                    if command_id:
+                        self._dashboard._command_status.update(
+                            command_id, "failed",
+                            "Não foi possível iniciar uma sessão de IA no PC.",
+                        )
+                    print("[Dashboard] Command not dispatched: no active AI session.")
             except asyncio.TimeoutError:
                 pass
             except Exception as e:
+                if command_id and self._dashboard is not None:
+                    self._dashboard._command_status.update(
+                        command_id, "failed", "Falha ao encaminhar o comando no Windows."
+                    )
                 print(f"[Dashboard] Command error: {e}")
                 await asyncio.sleep(0.5)
 

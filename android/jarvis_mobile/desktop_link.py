@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
@@ -72,12 +73,13 @@ class DesktopLink:
         self.token = ""
         self.pairing_key = ""
 
-    def _request(self, path: str, payload: dict, token: str = "") -> dict:
-        body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    def _request(self, path: str, payload: dict | None, token: str = "", method: str = "POST") -> dict:
+        body = (json.dumps(payload, separators=(",", ":")).encode("utf-8")
+                if payload is not None else None)
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if token:
             headers["Authorization"] = "Bearer " + token
-        request = Request(self.base_url + path, data=body, headers=headers, method="POST")
+        request = Request(self.base_url + path, data=body, headers=headers, method=method)
         try:
             with self.opener(request, timeout=self.timeout) as response:
                 raw = response.read(65537)
@@ -109,7 +111,7 @@ class DesktopLink:
         self.token = token
         self.pairing_key = pin
 
-    def send_command(self, command: str) -> None:
+    def send_command(self, command: str) -> str:
         text = " ".join(str(command or "").split())
         if not self.token or not self.pairing_key:
             raise DesktopLinkError("Conecte o Jarvis ao PC antes de enviar comandos.")
@@ -119,8 +121,31 @@ class DesktopLink:
             raise DesktopLinkError("O comando é muito longo.")
         encrypted = self.crypto.encrypt(self.pairing_key, text)
         result = self._request("/api/command", {"enc": encrypted}, self.token)
-        if result.get("ok") is not True:
+        command_id = result.get("command_id")
+        if (result.get("ok") is not True or not isinstance(command_id, str)
+                or not re.fullmatch(r"[0-9a-f]{32}", command_id)):
             raise DesktopLinkError("O PC não confirmou o recebimento do comando.")
+        return command_id
+
+    def get_command_status(self, command_id: str) -> dict:
+        if not self.token:
+            raise DesktopLinkError("Conecte o Jarvis ao PC antes de consultar tarefas.")
+        if not re.fullmatch(r"[0-9a-f]{32}", str(command_id or "")):
+            raise DesktopLinkError("Identificador de comando inválido.")
+        return self._request(
+            "/api/command/" + command_id, None, self.token, method="GET"
+        )
+
+    def wait_for_command(self, command_id: str, timeout: float = 12.0) -> dict:
+        deadline = time.monotonic() + max(0.0, min(float(timeout), 30.0))
+        latest = {"command_id": command_id, "status": "queued"}
+        while True:
+            latest = self.get_command_status(command_id)
+            if latest.get("status") in ("submitted", "failed"):
+                return latest
+            if time.monotonic() >= deadline:
+                return latest
+            time.sleep(min(0.6, max(0.0, deadline - time.monotonic())))
 
     def close(self) -> None:
         self.token = ""

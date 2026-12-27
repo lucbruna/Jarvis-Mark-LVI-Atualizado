@@ -317,10 +317,14 @@ def test_desktop_link_pairs_and_sends_only_encrypted_commands():
             return json.dumps(self.payload).encode("utf-8")
 
     def opener(request, timeout):
-        body = json.loads(request.data.decode("utf-8"))
-        calls.append((request.full_url, dict(request.header_items()), body, timeout))
+        body = json.loads(request.data.decode("utf-8")) if request.data else None
+        calls.append((request.full_url, dict(request.header_items()), body, timeout, request.get_method()))
         if request.full_url.endswith("/login"):
             return Response({"ok": True, "token": "session-token"})
+        if request.full_url.endswith("/api/command") and request.get_method() == "POST":
+            return Response({"ok": True, "command_id": "a" * 32, "status": "queued"})
+        if request.full_url.endswith("/api/command/" + "a" * 32):
+            return Response({"command_id": "a" * 32, "status": "submitted"})
         return Response({"ok": True})
 
     class Crypto:
@@ -331,12 +335,17 @@ def test_desktop_link_pairs_and_sends_only_encrypted_commands():
 
     link = DesktopLink("https://192.168.1.10:8001", opener=opener, crypto=Crypto())
     link.pair("abcdefgh")
-    link.send_command("  abrir   navegador  ")
+    command_id = link.send_command("  abrir   navegador  ")
+    status = link.get_command_status(command_id)
 
+    assert command_id == "a" * 32
+    assert status["status"] == "submitted"
     assert calls[0][0].endswith("/login")
     assert calls[1][0].endswith("/api/command")
     assert calls[1][2] == {"enc": "ciphertext"}
     assert calls[1][1]["Authorization"] == "Bearer session-token"
+    assert calls[2][0].endswith("/api/command/" + "a" * 32)
+    assert calls[2][4] == "GET"
     link.close()
     assert link.token == ""
     assert link.pairing_key == ""
