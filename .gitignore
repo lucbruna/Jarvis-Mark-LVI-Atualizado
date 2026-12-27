@@ -29,6 +29,9 @@ config/residential_cameras.json
 config/residential_events.json
 # the residential module's DPAPI/Fernet key material
 config/.residential_key
+# automatic-update backups and applied-SHA state
+.auto_update_backups/
+config/auto_update_state.json
 # background-task runtime state (turns, fetched pages, checkpoints)
 memory/tasks/
 *credentials*.json

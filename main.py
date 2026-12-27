@@ -3192,6 +3192,12 @@ def main():
         except KeyboardInterrupt:
             print("\n🔴 Shutting down...")
 
+    try:
+        from core import auto_updater
+        auto_updater.start_watcher()
+    except Exception as e:
+        print(f"[AutoUpdate] could not start watcher: {e}")
+
     threading.Thread(target=runner, daemon=True).start()
     ui.root.mainloop()
 

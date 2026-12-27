@@ -17,6 +17,11 @@ works like a careful collaborator instead:
 Refusals are deliberate: a dirty tracked tree blocks apply (commit or stash
 first), and the only remote ever added automatically is the canonical
 upstream.
+
+Action `auto` configures the opt-in automatic FULL updater (core/auto_updater):
+`on`, `off`, `status` or `now`. When on, a background thread polls this fork on
+GitHub and replaces the entire code tree whenever the branch tip changes,
+backing up config/ and memory/ first and restarting the app.
 """
 from __future__ import annotations
 
@@ -153,21 +158,28 @@ PLUGIN = {
         "which files would change). Action 'apply' merges upstream behind the "
         "on-screen CONFIRM gate, after creating a backup branch; conflicts abort "
         "the merge cleanly and nothing is lost. Restart JARVIS afterwards. Do "
-        "NOT use for updating a plugin or for pushing your own repo (git_github)."
+        "NOT use for updating a plugin or for pushing your own repo (git_github). "
+        "Action 'auto' turns on/off or runs the automatic full update from this "
+        "fork on GitHub (mode: 'on', 'off', 'status', 'now')."
     ),
-    "brief": "Verifica e aplica atualizações do Mark-LVIII upstream com branch de backup e abort em conflito.",
+    "brief": "Atualiza o JARVIS do upstream/GitHub com backup; liga ou desliga a atualização automática completa.",
     "tier": "extra",
     "parameters": {
         "type": "OBJECT",
         "properties": {
             "action": {
                 "type": "STRING",
-                "description": "'check' = só compara (default), 'apply' = merge com backup atrás do CONFIRM.",
-                "enum": ["check", "apply"],
+                "description": "'check' = só compara, 'apply' = merge com backup, 'auto' = atualização automática completa.",
+                "enum": ["check", "apply", "auto"],
+            },
+            "mode": {
+                "type": "STRING",
+                "description": "For action 'auto': 'on' (ativar), 'off' (desativar), 'status' (consultar), 'now' (aplicar agora).",
+                "enum": ["on", "off", "status", "now"],
             },
             "repo": {
                 "type": "STRING",
-                "description": "Optional path of the JARVIS checkout (omit normally — defaults to this project).",
+                "description": "Optional path of the JARVIS checkout for 'check'/'apply' (omit normally — defaults to this project).",
             },
         },
         "required": ["action"],
@@ -188,10 +200,54 @@ def _resolve_repo(params: dict) -> tuple[Path | None, str]:
     return p, ""
 
 
+def _auto(params: dict, player) -> str:
+    """Configure / inspect / trigger the automatic full update from GitHub."""
+    from core import auto_updater as au
+    mode = str(params.get("mode") or "status").strip().lower()
+    if mode == "on":
+        cfg = au.set_enabled(True)
+        au.start_watcher()
+        return outcome.done(
+            _TOOL, auto_update="on", repo=cfg["repo"],
+            branch=cfg["branch"], interval_min=str(cfg["interval"]),
+            note="atualização automática ativada; toda alteração no GitHub será aplicada por completo")
+    if mode == "off":
+        cfg = au.set_enabled(False)
+        return outcome.done(_TOOL, auto_update="off", repo=cfg["repo"],
+                            note="atualização automática desativada")
+    info = au.check()
+    if mode == "status":
+        return outcome.done(
+            _TOOL, auto_update="on" if info["enabled"] else "off",
+            repo=f"{info['repo']}@{info['branch']}",
+            local_sha=info["local_sha"][:7] or "-",
+            remote_sha=info["remote_sha"][:7] or "-",
+            update="available" if info["update_available"] else "up to date",
+            note=info["error"] or "intervalo de verificação: "
+                 f"{info['interval']} min")
+    if mode == "now":
+        if not info["update_available"]:
+            return outcome.done(_TOOL, note="já está atualizado com o GitHub")
+        from core import confirm
+        detail = (f"Repo: {info['repo']}@{info['branch']}\n"
+                  f"Local: {info['local_sha'][:7] or 'não instalado via git'}\n"
+                  f"GitHub: {info['remote_sha'][:7]}\n\n"
+                  "Será feita uma atualização COMPLETA (backup de config/ e memory/ "
+                  "antes; branch de backup se for um checkout git).")
+        return confirm.request(
+            _TOOL, "Aplicar a atualização completa do GitHub agora?",
+            detail,
+            lambda: au.apply_full(expected_sha=info["remote_sha"]),
+            report=lambda res: _say(player, res))
+    return outcome.failed(_TOOL, f"unknown auto mode: {mode}")
+
+
 def run(parameters: dict, player=None, session_memory=None) -> str:
     try:
         params = parameters or {}
         action = (params.get("action") or "check").strip().lower()
+        if action == "auto":
+            return _auto(params, player)
         repo, err = _resolve_repo(params)
         if err or repo is None:
             return outcome.failed(_TOOL, err or "missing repo")

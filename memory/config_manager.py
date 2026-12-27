@@ -188,6 +188,35 @@ def save_push_to_talk_enabled(enabled: bool) -> None:
     _save_flag("push_to_talk_enabled", enabled)
 
 
+@_locked
+def get_auto_update_config() -> dict:
+    """Opt-in automatic full-update settings (never contacts the network)."""
+    data = _read_for_write()
+    try:
+        interval = max(1, int(data.get("auto_update_interval", 5)))
+    except (TypeError, ValueError):
+        interval = 5
+    return {
+        "enabled": bool(data.get("auto_update", False)),
+        "repo": str(data.get("auto_update_repo") or "lucbruna/Jarvis-Mark-LVI-Atualizado").strip(),
+        "branch": str(data.get("auto_update_branch") or "main").strip(),
+        "interval": interval,
+        "restart": bool(data.get("auto_update_restart", True)),
+    }
+
+
+@_locked
+def save_auto_update_config(**values) -> None:
+    """Persist one or more auto-update keys without touching other settings."""
+    allowed = {"auto_update", "auto_update_repo", "auto_update_branch",
+               "auto_update_interval", "auto_update_restart"}
+    data = _read_for_write()
+    for key, val in values.items():
+        if key in allowed:
+            data[key] = val
+    _write_config(data)
+
+
 def get_unrestricted_mode() -> bool:
     """Whether safety restrictions (safe paths, protected processes, confirmation
     gates) are disabled. Off by default; turning it on gives a plugin full
