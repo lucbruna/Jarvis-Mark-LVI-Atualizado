@@ -57,21 +57,55 @@ class DesktopLink:
 
     MAX_COMMAND_CHARS = 2000
 
-    def __init__(self, base_url: str, *, opener=None, crypto=None, timeout: float = 8.0):
-        self.base_url = (base_url or "").strip().rstrip("/")
-        parsed = urlparse(self.base_url)
+    @staticmethod
+    def normalize_base_url(base_url: str) -> str:
+        base = (base_url or "").strip().rstrip("/")
+        parsed = urlparse(base)
         if (parsed.scheme != "https" or not parsed.hostname or parsed.username
                 or parsed.password or parsed.query or parsed.fragment):
             raise DesktopLinkError(
-                "A conexão com o PC exige HTTPS válido; HTTP não é aceito."
+                "A conexao com o PC exige HTTPS valido; HTTP nao e aceito."
             )
         if parsed.path not in ("", "/"):
-            raise DesktopLinkError("Informe somente o endereço base do Jarvis no PC.")
+            raise DesktopLinkError("Informe somente o endereco base do Jarvis no PC.")
+        return base
+
+    def __init__(self, base_url: str, *, opener=None, crypto=None, timeout: float = 8.0):
+        self.base_url = self.normalize_base_url(base_url)
         self.opener = opener or urlopen
         self.crypto = crypto or AndroidAesGcm()
         self.timeout = max(3.0, min(float(timeout), 15.0))
         self.token = ""
         self.pairing_key = ""
+
+    @classmethod
+    def probe(cls, base_url: str, *, opener=None, timeout: float = 3.0) -> dict:
+        """Probe a candidate PC endpoint. Used for LAN discovery/reconnect."""
+        link = cls.__new__(cls)
+        link.base_url = cls.normalize_base_url(base_url)
+        link.opener = opener or urlopen
+        link.crypto = None
+        link.timeout = max(1.0, min(float(timeout), 10.0))
+        link.token = ""
+        link.pairing_key = ""
+        data = link._request("/api/discovery", None, token="", method="GET")
+        if data.get("ok") is not True or data.get("service") != "jarvis-mark-lvi":
+            raise DesktopLinkError("Endpoint Jarvis no PC nao reconhecido.")
+        data["base_url"] = link.base_url
+        return data
+
+    @classmethod
+    def discover(cls, candidates, *, opener=None, timeout: float = 2.5) -> dict:
+        """Return the first reachable Jarvis desktop from candidate base URLs."""
+        last_error = None
+        for candidate in candidates or []:
+            try:
+                return cls.probe(candidate, opener=opener, timeout=timeout)
+            except Exception as exc:
+                last_error = exc
+        if last_error is not None:
+            raise last_error
+        raise DesktopLinkError("Nenhum Jarvis no PC foi encontrado na rede local.")
 
     def _request(self, path: str, payload: dict | None, token: str = "", method: str = "POST") -> dict:
         body = (json.dumps(payload, separators=(",", ":")).encode("utf-8")

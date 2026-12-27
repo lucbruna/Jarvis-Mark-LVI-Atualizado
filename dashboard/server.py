@@ -1093,6 +1093,34 @@ class DashboardServer:
                 return JSONResponse({"ok": True, "command_id": command_id, "status": "queued"})
             return JSONResponse({"ok": False, "error": "Empty command"}, status_code=400)
 
+        @app.get("/api/discovery")
+        async def discovery():
+            """Public, minimal LAN discovery payload (no secrets, no pairing key)."""
+            tls = bool(self._ssl_enabled())
+            port = SECURE_PORT if tls else PORT
+            return JSONResponse({
+                "ok": True,
+                "name": "Jarvis Desktop",
+                "service": "jarvis-mark-lvi",
+                "https": tls,
+                "port": port,
+                "url": self.get_url(),
+                "pairing_required": True,
+                "mode": "pc_online",
+                "endpoints": {
+                    "login": "/login",
+                    "command": "/api/command",
+                    "command_status": "/api/command/{id}",
+                    "ping": "/api/ping",
+                },
+            })
+
+        @app.get("/api/ping")
+        async def ping():
+            """Public health probe for reconnect/offline detection."""
+            tls = bool(self._ssl_enabled())
+            return JSONResponse({"ok": True, "status": "online", "https": tls, "mode": "pc_online"})
+
         @app.get("/api/command/{command_id}")
         async def command_status(req: Request, command_id: str):
             if not _csrf_ok(req):
