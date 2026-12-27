@@ -539,4 +539,3 @@ class WakeWordDetector:
         except Exception:
 
             pass
-
