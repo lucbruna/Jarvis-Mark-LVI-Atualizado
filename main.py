@@ -671,6 +671,9 @@ class JarvisLive:
         self._proactive        = ProactiveEngine()
         self._last_user_speech = time.monotonic()  # updated on every user utterance
         self._session_log: list[str] = []          # conversation turns for end-of-session summary
+        # Serialize remote commands and correlate only final assistant transcripts.
+        self._active_remote_command_id: str | None = None
+        self._remote_command_done_event = asyncio.Event()
 
         self._enhanced_live = True  # proactive audio; auto-disabled if the server rejects it
         self._tuned_live    = True  # turn-taking / media / thinking knobs; same fallback
@@ -2184,6 +2187,19 @@ class JarvisLive:
                                     }))
                             out_buf = []
 
+                            # Tool-call turns are intermediate. Only a final assistant transcript
+                            # without a tool hand-off closes the currently serialized Android command.
+                            _remote_id = self._active_remote_command_id
+                            if (_remote_id and full_out and not response.tool_call
+                                    and not self._tool_call_pending and self._dashboard):
+                                self._dashboard._command_status.update(
+                                    _remote_id, "completed",
+                                    "Resposta final recebida do Jarvis no Windows.",
+                                    response=full_out,
+                                )
+                                self._active_remote_command_id = None
+                                self._remote_command_done_event.set()
+
                             if self._vision_close_pending:
                                 # This turn_complete IS the vision answer — close camera + release busy flag
                                 self._vision_close_pending = False
@@ -2689,31 +2705,49 @@ class JarvisLive:
                         command_id, "dispatching",
                         "Comando recebido pelo executor do Windows.",
                     )
-                # Wait up to 8s for session to become ready after a wake.
                 for _ in range(80):
                     if self.session:
                         break
                     await asyncio.sleep(0.1)
-                if self.session:
-                    if self._wake_enabled and not self._awake:
-                        self.wake(reason="remote command")
-                    await self.session.send_client_content(
-                        turns={"role": "user", "parts": [{"text": text}]},
-                        turn_complete=True,
-                    )
-                    self.ui.write_log(f"[Web]: {text}")
-                    if command_id:
-                        self._dashboard._command_status.update(
-                            command_id, "submitted",
-                            "Comando encaminhado à sessão de IA do Jarvis no Windows. A resposta final ainda está sendo processada.",
-                        )
-                else:
+                if not self.session:
                     if command_id:
                         self._dashboard._command_status.update(
                             command_id, "failed",
                             "Não foi possível iniciar uma sessão de IA no PC.",
                         )
                     print("[Dashboard] Command not dispatched: no active AI session.")
+                    continue
+
+                if self._wake_enabled and not self._awake:
+                    self.wake(reason="remote command")
+
+                # Serialize remote requests so a later answer cannot be attached
+                # to the wrong command ID. Legacy queue entries remain supported.
+                if command_id:
+                    self._active_remote_command_id = command_id
+                    self._remote_command_done_event.clear()
+                await self.session.send_client_content(
+                    turns={"role": "user", "parts": [{"text": text}]},
+                    turn_complete=True,
+                )
+                self.ui.write_log(f"[Web]: {text}")
+                if command_id:
+                    self._dashboard._command_status.update(
+                        command_id, "submitted",
+                        "Comando encaminhado à IA do PC; aguardando resposta final.",
+                    )
+                    try:
+                        await asyncio.wait_for(
+                            self._remote_command_done_event.wait(), timeout=150.0
+                        )
+                    except asyncio.TimeoutError:
+                        self._dashboard._command_status.update(
+                            command_id, "timeout",
+                            "O PC recebeu o comando, mas não confirmou uma resposta final dentro do limite.",
+                        )
+                    finally:
+                        if self._active_remote_command_id == command_id:
+                            self._active_remote_command_id = None
             except asyncio.TimeoutError:
                 pass
             except Exception as e:
@@ -2721,6 +2755,9 @@ class JarvisLive:
                     self._dashboard._command_status.update(
                         command_id, "failed", "Falha ao encaminhar o comando no Windows."
                     )
+                    if self._active_remote_command_id == command_id:
+                        self._active_remote_command_id = None
+                        self._remote_command_done_event.set()
                 print(f"[Dashboard] Command error: {e}")
                 await asyncio.sleep(0.5)
 
