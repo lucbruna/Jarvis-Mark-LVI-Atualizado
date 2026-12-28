@@ -64,7 +64,7 @@ from memory.memory_manager import (
 # system_status).
 from core import inputlock, outcome, permissions, stop_all
 from core.action_loader import strip_meta
-from core.remote_command import build_remote_command_prompt
+from core.remote_command import build_remote_command_prompt, filter_tool_declarations
 from actions.screen_processor  import _capture_camera, _capture_screen
 from actions.system_monitor    import SystemMonitor, get_system_status
 from actions.proactive         import ProactiveEngine
@@ -1522,34 +1522,12 @@ class JarvisLive:
         # the host, the capability list from the registries that were just
         # discovered. Rename the assistant, add a plugin or move to another OS
         # and this follows without anyone editing a prompt.
-        _all_decls = (TOOL_DECLARATIONS
-                      + self._action_registry.get_tool_declarations()
-                      + self._plugin_registry.get_tool_declarations())
-
-        # An engine that cannot do something is not offered the tool for it.
-        #
-        # This is why capabilities are data rather than a pile of conditions: the
-        # SAME filtering feeds `_describe_limits` two lines below, through
-        # `_names`, so an engine with no eyes ends up with the model being TOLD
-        # it cannot see. Without that it would be handed a tool it cannot serve,
-        # call it, get nothing back, and describe a screen it never received.
-        #
-        # `self._engine_caps is None` is Gemini Live and skips all of it, so the
-        # declaration list is byte-for-byte what it has always been.
-        if self._engine_caps is not None:
-            _caps = self._engine_caps
-            _blocked = set()
-            if not _caps.get("vision"):
-                _blocked |= {"screen_process", "close_camera"}
-            if not _caps.get("tools"):
-                _blocked = {(d.get("name") if isinstance(d, dict)
-                             else getattr(d, "name", "")) for d in _all_decls}
-            if _blocked:
-                _all_decls = [d for d in _all_decls
-                              if (d.get("name") if isinstance(d, dict)
-                                  else getattr(d, "name", "")) not in _blocked]
-                print(f"[JARVIS] {len(_blocked)} tool(s) withheld — "
-                      f"this engine cannot serve them")
+        _all_decls = filter_tool_declarations(
+            TOOL_DECLARATIONS
+            + self._action_registry.get_tool_declarations()
+            + self._plugin_registry.get_tool_declarations(),
+            self._engine_caps,
+        )
 
         _names = {(d.get("name") if isinstance(d, dict) else getattr(d, "name", ""))
                   for d in _all_decls}
@@ -2751,13 +2729,19 @@ class JarvisLive:
                     self._active_remote_command_id = command_id
                     self._active_remote_command_tool_calls = []
                     self._remote_command_done_event.clear()
-                available_tools = (
-                    {tool.get("name", "") for tool in TOOL_DECLARATIONS
-                     if isinstance(tool, dict)}
-                    | self._action_registry.names()
-                    | {tool.get("name", "") for tool in self._plugin_registry.get_tool_declarations()
-                       if isinstance(tool, dict)}
+                # Match the exact declarations this engine can receive. A
+                # pipeline provider may not support tools or vision even when
+                # the desktop registries contain them.
+                available_declarations = filter_tool_declarations(
+                    TOOL_DECLARATIONS
+                    + self._action_registry.get_tool_declarations()
+                    + self._plugin_registry.get_tool_declarations(),
+                    self._engine_caps,
                 )
+                available_tools = {
+                    tool.get("name", "") for tool in available_declarations
+                    if isinstance(tool, dict)
+                }
                 remote_prompt = build_remote_command_prompt(text, available_tools)
                 await self.session.send_client_content(
                     turns={"role": "user", "parts": [{"text": remote_prompt}]},
