@@ -680,6 +680,7 @@ class JarvisLive:
         self._proactive        = ProactiveEngine()
         self._last_user_speech = time.monotonic()  # updated on every user utterance
         self._session_log: list[str] = []          # conversation turns for end-of-session summary
+        self._session_summary_lock = asyncio.Lock()
         # Serialize remote commands and correlate only final assistant transcripts.
         self._active_remote_command_id: str | None = None
         self._remote_command_done_event = asyncio.Event()
@@ -2534,32 +2535,40 @@ class JarvisLive:
     # ── Session memory ──────────────────────────────────────────────────────────
 
     async def _save_session_summary(self) -> None:
-        """Summarise the current session in 1-2 sentences and save to long_term.json."""
-        log = self._session_log
-        if len(log) < 3:          # need at least one exchange to be worth saving
-            return
-        self._session_log = []    # reset immediately so the next session starts clean
+        """Summarise and persist a snapshot without losing turns on provider failure."""
+        async with self._session_summary_lock:
+            snapshot = list(self._session_log)
+            if len(snapshot) < 3:
+                return
 
-        memory = load_memory()
-        lang_entry = memory.get("identity", {}).get("language", {})
-        lang = (lang_entry.get("value", "") if isinstance(lang_entry, dict) else str(lang_entry)).strip()
-        lang = lang or "English"
+            memory = load_memory()
+            lang_entry = memory.get("identity", {}).get("language", {})
+            lang = (lang_entry.get("value", "") if isinstance(lang_entry, dict) else str(lang_entry)).strip()
+            lang = lang or "English"
 
-        convo = "\n".join(log[-40:])   # cap at last 40 turns to stay within token budget
-        prompt = (
-            f"Summarize this conversation in 1-2 sentences in {lang}. "
-            "Focus on what the user accomplished or discussed. "
-            "Output ONLY the summary text, nothing else:\n\n" + convo
-        )
-        try:
-            from core import gemini
-            summary = await asyncio.to_thread(
-                gemini.text, prompt, gemini.SMART, None, 30_000,
+            convo = "\n".join(snapshot[-40:])
+            prompt = (
+                f"Summarize this conversation in 1-2 sentences in {lang}. "
+                "Focus on what the user accomplished or discussed. "
+                "Output ONLY the summary text, nothing else:\n\n" + convo
             )
-            if summary:
+            try:
+                from core import gemini
+                summary = await asyncio.to_thread(
+                    gemini.text, prompt, gemini.SMART, None, 30_000,
+                )
+                if not isinstance(summary, str) or not summary.strip():
+                    print("[Memory] ⚠️ Session summary was empty; keeping transcript for retry.")
+                    return
+
+                # Consume only after the durable write has completed successfully.
                 save_session_summary(summary, lang)
-        except Exception as e:
-            print(f"[Memory] ⚠️ Session summary failed: {e}")
+                if self._session_log[:len(snapshot)] == snapshot:
+                    del self._session_log[:len(snapshot)]
+                else:
+                    print("[Memory] ⚠️ Session log changed during save; retained for safety.")
+            except Exception as e:
+                print(f"[Memory] ⚠️ Session summary failed; transcript retained: {e}")
 
     # ── System monitor ──────────────────────────────────────────────────────────
 
