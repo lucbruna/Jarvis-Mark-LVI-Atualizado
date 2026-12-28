@@ -44,3 +44,28 @@ def test_remote_command_rejects_empty_input():
 
     with pytest.raises(ValueError, match="cannot be empty"):
         build_remote_command_prompt("  ", {"open_app"})
+
+
+def test_tool_declarations_match_engine_capabilities():
+    from core.remote_command import filter_tool_declarations
+
+    declarations = [
+        {"name": "open_app"},
+        {"name": "screen_process"},
+        {"name": "close_camera"},
+        {"name": "system_status"},
+    ]
+
+    # Gemini Live retains its complete tool set.
+    assert filter_tool_declarations(declarations, None) == declarations
+
+    # A pipeline without vision retains desktop actions but loses vision tools.
+    visible = filter_tool_declarations(
+        declarations, {"tools": True, "vision": False}
+    )
+    assert [item["name"] for item in visible] == ["open_app", "system_status"]
+
+    # A provider without function calling receives no declarations.
+    assert filter_tool_declarations(
+        declarations, {"tools": False, "vision": True}
+    ) == []
