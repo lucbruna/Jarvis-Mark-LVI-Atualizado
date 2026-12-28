@@ -483,7 +483,12 @@ def test_android_crypto_error_reports_safe_stage_without_secrets(monkeypatch):
         raise RuntimeError("provider detail must not be exposed")
 
     monkeypatch.setitem(
-        sys.modules, "jnius", SimpleNamespace(autoclass=unavailable_class)
+        sys.modules,
+        "jnius",
+        SimpleNamespace(
+            autoclass=unavailable_class,
+            jarray=lambda _kind: (lambda values: values),
+        ),
     )
 
     with pytest.raises(DesktopLinkError) as caught:
