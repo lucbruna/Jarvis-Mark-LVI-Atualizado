@@ -511,9 +511,10 @@ class JarvisMobileApp(App):
             return
         self.desktop_busy = True
         service_started = self.desktop_task_service.start()
+        self._append_exchange(command, "Enviando ao PC... aguardando resposta.")
         self._status(
             "TAREFA PROTEGIDA EM SEGUNDO PLANO"
-            if service_started else "ENVIANDO COMANDO CIFRADO AO PCâ€¦"
+            if service_started else "ENVIANDO COMANDO CIFRADO AO PC..."
         )
 
         def worker():
@@ -610,7 +611,8 @@ class JarvisMobileApp(App):
         self.online_generation += 1
         generation = self.online_generation
         history = list(self.online_history)
-        self._status("CONSULTANDO IA ONLINEâ€¦")
+        self._append_exchange(command, "Consultando IA online...")
+        self._status("CONSULTANDO IA ONLINE...")")
 
         def worker():
             try:
