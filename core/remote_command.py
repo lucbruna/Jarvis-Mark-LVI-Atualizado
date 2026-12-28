@@ -7,8 +7,8 @@ aware action tools.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable
 import re
+from collections.abc import Iterable
 
 
 # Keep routing guidance tied to the tools actually registered on this PC.
@@ -64,11 +64,11 @@ def classify_tool_result(function_response) -> str:
     payload = getattr(function_response, "response", None)
     result = payload.get("result") if isinstance(payload, dict) else payload
     value = str(result or "").strip().lower()
-    if re.search(r"\\bstatus=failed\\b", value) or re.search(
+    if re.search(r"\bstatus=failed\b", value) or re.search(
         r"""^tool ['"].*?['"] failed:""", value
     ):
         return "failed"
-    if re.search(r"\\bstatus=done\\b", value):
+    if re.search(r"\bstatus=done\b", value):
         return "done"
     # Explicit unverified/ask/started outcomes and ordinary prose are not proof.
     return "unverified"
