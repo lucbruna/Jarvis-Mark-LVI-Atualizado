@@ -544,9 +544,19 @@ class JarvisMobileApp(App):
                             self.desktop_link = None
                 elif command_status and command_status.get("status") == "completed":
                     answer = str(command_status.get("response") or "").strip()
+                    execution_status = command_status.get("execution_status", "unverified")
                     if answer:
+                        if execution_status == "unverified":
+                            answer = (
+                                "⚠️ O PC respondeu, mas não confirmou a execução da ação. "
+                                "Verifique o resultado no computador.\n\n" + answer
+                            )
                         self._append_exchange(command, answer)
-                        self._status("RESPOSTA FINAL RECEBIDA DO PC")
+                        self._status(
+                            "RESPOSTA RECEBIDA • AÇÃO NÃO VERIFICADA"
+                            if execution_status == "unverified"
+                            else "RESPOSTA FINAL RECEBIDA DO PC"
+                        )
                         self.reactor_core.set_mode("SPEAKING")
                         self.voice.speak(answer)
                         Clock.schedule_once(lambda _dt: self.reactor_core.set_mode("STANDBY"), 2.5)
