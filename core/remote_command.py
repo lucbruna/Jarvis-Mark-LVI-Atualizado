@@ -26,6 +26,36 @@ _DESKTOP_TOOL_GUIDANCE = {
 }
 
 
+def filter_tool_declarations(declarations: Iterable[dict], engine_caps: dict | None) -> list[dict]:
+    """Keep only tools the selected conversation engine can actually serve.
+
+    Gemini Live (engine_caps=None) retains the complete declaration set.
+    Pipeline engines may lack function calling and/or vision; the Live config
+    and Android remote-command guidance must share this same filtered list.
+    """
+    available = list(declarations or ())
+    if engine_caps is None:
+        return available
+
+    blocked = set()
+    if not engine_caps.get("vision"):
+        blocked.update({"screen_process", "close_camera"})
+    if not engine_caps.get("tools"):
+        blocked.update(
+            d.get("name", "") if isinstance(d, dict) else getattr(d, "name", "")
+            for d in available
+        )
+
+    if blocked:
+        print(f"[JARVIS] {len(blocked)} tool(s) withheld — this engine cannot serve them")
+        available = [
+            d for d in available
+            if (d.get("name", "") if isinstance(d, dict) else getattr(d, "name", ""))
+            not in blocked
+        ]
+    return available
+
+
 def build_remote_command_prompt(command: str, available_tools: Iterable[str]) -> str:
     """Wrap one paired-phone request as an explicit desktop-operation task.
 
