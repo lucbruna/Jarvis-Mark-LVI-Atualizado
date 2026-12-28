@@ -7,6 +7,7 @@ aware action tools.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 
 
@@ -56,6 +57,21 @@ def filter_tool_declarations(declarations: Iterable[dict], engine_caps: dict | N
             not in blocked
         ]
     return available
+
+
+def classify_tool_result(function_response) -> str:
+    """Classify a desktop tool result without assuming prose means success."""
+    payload = getattr(function_response, "response", None)
+    result = payload.get("result") if isinstance(payload, dict) else payload
+    value = str(result or "").strip().lower()
+    if re.search(r"\bstatus=failed\b", value) or re.search(
+        r"""^tool ['"].*?['"] failed:""", value
+    ):
+        return "failed"
+    if re.search(r"\bstatus=done\b", value):
+        return "done"
+    # Explicit unverified/ask/started outcomes and ordinary prose are not proof.
+    return "unverified"
 
 
 def build_remote_command_prompt(command: str, available_tools: Iterable[str]) -> str:
