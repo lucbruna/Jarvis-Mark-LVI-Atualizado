@@ -2755,7 +2755,8 @@ class JarvisLive:
                     {tool.get("name", "") for tool in TOOL_DECLARATIONS
                      if isinstance(tool, dict)}
                     | self._action_registry.names()
-                    | self._plugin_registry.names()
+                    | {tool.get("name", "") for tool in self._plugin_registry.get_tool_declarations()
+                       if isinstance(tool, dict)}
                 )
                 remote_prompt = build_remote_command_prompt(text, available_tools)
                 await self.session.send_client_content(
