@@ -289,11 +289,12 @@ class JarvisMobileApp(App):
                     _fh_txt = _fh.read()
                 if _fh_txt.strip():
                     _diag += "\n--- faulthandler ---\n" + _fh_txt[-1500:]
-            if "EXC " in _diag or "faulthandler" in _diag:
-                _tail = "\n".join(_diag.strip().splitlines()[-6:])
+            if _diag.strip():
+                _title = "Registro do erro anterior" if "EXC " in _diag else "Último registro do envio"
+                _tail = "\n".join(_diag.strip().splitlines()[-10:])
                 Clock.schedule_once(
-                    lambda _dt, _t=_tail: self._append_exchange(
-                        "Registro do erro anterior", _t[:900]), 0)
+                    lambda _dt, _t=_tail, _ti=_title: self._append_exchange(
+                        _ti, _t[:1200]), 0)
         except Exception:
             pass
 
@@ -334,6 +335,7 @@ class JarvisMobileApp(App):
         self.voice.listen()
 
     def _on_voice_inner(self, value):
+        self._log_step(f"_on_voice {str(value)[:60]!r}")
         text = str(value or "").strip()
         if not text:
             self._status("NENHUMA FALA DETECTADA")
@@ -702,7 +704,9 @@ class JarvisMobileApp(App):
             self._status("PC DESCONECTADO • COMANDO NÃO ENVIADO")
             return
         self.desktop_busy = True
+        self._log_step('send_to_desktop: service start')
         service_started = self.desktop_task_service.start()
+        self._log_step(f'send_to_desktop: service={service_started}')
         self._append_exchange(command, "Enviando ao PC... aguardando resposta.")
         self._status(
             "TAREFA PROTEGIDA EM SEGUNDO PLANO"
@@ -710,6 +714,7 @@ class JarvisMobileApp(App):
         )
 
         def worker():
+            self._log_step('desktop worker begin')
             error = None
             command_status = None
             try:
