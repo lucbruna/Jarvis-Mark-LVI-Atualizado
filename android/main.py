@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import math
 import re
@@ -29,7 +29,7 @@ from jarvis_mobile.lumen_renderer import LumenFieldGPU as LumenField
 
 
 class GlassPanel(BoxLayout):
-    """Painel translÃºcido com borda luminosa e profundidade simulada."""
+    """Painel translúcido com borda luminosa e profundidade simulada."""
     def __init__(self, tint=(0.025, 0.10, 0.16, 0.66), **kwargs):
         super().__init__(**kwargs)
         self.tint = tint
@@ -55,7 +55,7 @@ class GlassPanel(BoxLayout):
 
 
 class GlassButton(Button):
-    """BotÃ£o de vidro fumÃª; mantÃ©m o evento on_release padrÃ£o do Kivy."""
+    """Botão de vidro fumê; mantém o evento on_release padrão do Kivy."""
     def __init__(self, accent=(0.10, 0.78, 1.0), **kwargs):
         kwargs.setdefault("background_normal", "")
         kwargs.setdefault("background_down", "")
@@ -134,7 +134,7 @@ class JarvisMobileApp(App):
 
         telemetry = GlassPanel(orientation="horizontal", size_hint_y=None, height=dp(38),
             padding=(dp(12), dp(5)), spacing=dp(5))
-        self.status = Label(text="[color=5bf0c8]â€¢[/color] CORE ONLINE", markup=True,
+        self.status = Label(text="[color=5bf0c8]•[/color] CORE ONLINE", markup=True,
             color=(0.65, 0.88, 0.96, 1), font_size="9sp", halign="left")
         telemetry.add_widget(self.status)
         telemetry.add_widget(Label(text="[color=55a9c7]LOCAL / OFFLINE[/color]",
@@ -159,9 +159,9 @@ class JarvisMobileApp(App):
 
         readout = GlassPanel(orientation="vertical", size_hint_y=None, height=dp(112),
             padding=(dp(12), dp(8)), spacing=dp(4))
-        readout.add_widget(Label(text="[color=54ddff]MISSION FEED   /   ÃšLTIMA ATIVIDADE[/color]",
+        readout.add_widget(Label(text="[color=54ddff]MISSION FEED   /   ÚLTIMA ATIVIDADE[/color]",
             markup=True, size_hint_y=None, height=dp(19), font_size="9sp", halign="left"))
-        self.command_label = Label(text="[color=78c4d8]Aguardando instruÃ§Ãµes.[/color]",
+        self.command_label = Label(text="[color=78c4d8]Aguardando instruções.[/color]",
             markup=True, size_hint_y=None, height=dp(25), font_size="10sp",
             halign="left", valign="middle")
         self.command_label.bind(width=lambda obj, value: setattr(
@@ -169,7 +169,7 @@ class JarvisMobileApp(App):
         self.command_label.bind(texture_size=lambda obj, value: setattr(
             obj, "height", max(dp(25), value[1]+dp(3))))
         self.response_label = Label(
-            text="NÃºcleo mÃ³vel independente. PC permanece como nÃ³ opcional.",
+            text="Núcleo móvel independente. PC permanece como nó opcional.",
             size_hint_y=None, height=dp(42), font_size="11sp",
             color=(0.82, 0.91, 0.96, 1), halign="left", valign="top")
         self.response_label.bind(width=lambda obj, value: setattr(
@@ -204,8 +204,8 @@ class JarvisMobileApp(App):
             "listar tarefas", (0.12, 0.84, 1.0)))
         modules.add_widget(module_button("02", "LEMBRETES", "TEMPORAL / ALERTS",
             "listar lembretes", (0.16, 0.96, 0.78)))
-        modules.add_widget(module_button("03", "MEMÃ“RIA", "LOCAL KNOWLEDGE",
-            "minha memÃ³ria", (0.55, 0.64, 1.0)))
+        modules.add_widget(module_button("03", "MEMÓRIA", "LOCAL KNOWLEDGE",
+            "minha memória", (0.55, 0.64, 1.0)))
         modules.add_widget(module_button("04", "SISTEMA", "COMMAND DIRECTORY",
             "ajuda", (0.18, 0.78, 0.92)))
         body.add_widget(modules)
@@ -232,14 +232,14 @@ class JarvisMobileApp(App):
         self.voice_button = GlassButton(text="VOZ", font_size="11sp",
             accent=(0.15, 0.96, 0.75))
         self.voice_button.bind(on_release=lambda *_: self._activate_voice())
-        execute = GlassButton(text="EXECUTAR  â€º", font_size="11sp",
+        execute = GlassButton(text="EXECUTAR  ›", font_size="11sp",
             accent=(0.12, 0.78, 1.0))
         execute.bind(on_release=lambda *_: self._send())
         controls.add_widget(self.voice_button)
         controls.add_widget(execute)
         command_deck.add_widget(controls)
         root.add_widget(command_deck)
-        root.add_widget(Label(text="[color=4c8199]ANDROID AUTONOMOUS NODE   â€¢   PC OPTIONAL[/color]",
+        root.add_widget(Label(text="[color=4c8199]ANDROID AUTONOMOUS NODE   •   PC OPTIONAL[/color]",
             markup=True, size_hint_y=None, height=dp(13), font_size="8sp"))
         return root
 
@@ -265,7 +265,7 @@ class JarvisMobileApp(App):
         self.command_notifier.set_foreground(True)
         self.voice.resume()
         self.reactor_core.resume_animation()
-        self._status("NÃšCLEO LOCAL RETOMADO")
+        self._status("NÚCLEO LOCAL RETOMADO")
 
     def _sync_bg(self, widget, _value):
         # Use a rectangle so the background covers the complete responsive layout.
@@ -273,12 +273,12 @@ class JarvisMobileApp(App):
         self._bg.size = widget.size
 
     def _status(self, value):
-        self.status.text = "â€¢ " + value
+        self.status.text = "• " + value
         if any(word in value.upper() for word in ("CONSULTANDO", "PROCESSANDO", "PAREANDO", "ENVIANDO")):
             self.reactor_core.set_mode("THINKING")
         elif any(word in value.upper() for word in ("ESCUTANDO", "OUVINDO", "MICROFONE")):
             self.reactor_core.set_mode("LISTENING")
-        elif any(word in value.upper() for word in ("ERRO", "INDISPONÃVEL", "FALHA", "RECUSADA")):
+        elif any(word in value.upper() for word in ("ERRO", "INDISPONÍVEL", "FALHA", "RECUSADA")):
             self.reactor_core.set_mode("ALERT")
         elif any(word in value.upper() for word in ("PRONTA", "ATIVO", "CONECTADO")):
             self.reactor_core.set_mode("STANDBY")
@@ -336,13 +336,13 @@ class JarvisMobileApp(App):
             height=dp(44), font_size="13sp", hint_text="Modelo")
         api_key = TextInput(text="", multiline=False, password=True, size_hint_y=None,
             height=dp(48), font_size="14sp", hint_text="Cole sua chave API")
-        saved = Spinner(text="CHAVES DESTA SESSÃƒO", values=(), size_hint_y=None, height=dp(42))
+        saved = Spinner(text="CHAVES DESTA SESSÃO", values=(), size_hint_y=None, height=dp(42))
         def provider_changed(_obj, value):
             url, model_name = providers.get(value, providers["Gemini"])
             endpoint.text, model.text = url, model_name
             profiles = self.online_profiles.get(value, {})
             saved.values = tuple(profiles.keys())
-            saved.text = "CHAVES DESTA SESSÃƒO"
+            saved.text = "CHAVES DESTA SESSÃO"
         provider.bind(text=provider_changed)
         def select_saved(_obj, value):
             profile = self.online_profiles.get(provider.text, {}).get(value)
@@ -351,12 +351,12 @@ class JarvisMobileApp(App):
         saved.bind(text=select_saved)
         for caption, widget in (("PROVEDOR", provider), ("ENDPOINT HTTPS", endpoint),
                                 ("MODELO", model), ("CHAVE API", api_key),
-                                ("PERFIS SALVOS NA SESSÃƒO", saved)):
+                                ("PERFIS SALVOS NA SESSÃO", saved)):
             form.add_widget(Label(text=f"[color=54c9e8]{caption}[/color]", markup=True,
                 size_hint_y=None, height=dp(18), font_size="9sp", halign="left"))
             form.add_widget(widget)
-        form.add_widget(Label(text="Cadastre vÃ¡rias chaves por provedor e alterne entre elas. "
-            "As credenciais ficam somente na memÃ³ria desta sessÃ£o.",
+        form.add_widget(Label(text="Cadastre várias chaves por provedor e alterne entre elas. "
+            "As credenciais ficam somente na memória desta sessão.",
             size_hint_y=None, height=dp(42), font_size="9sp", color=(0.65, 0.8, 0.88, 1)))
         scroll = ScrollView(size_hint=(1, 1), do_scroll_x=False, bar_width=dp(3),
                             scroll_type=["bars", "content"])
@@ -365,7 +365,7 @@ class JarvisMobileApp(App):
         content.add_widget(scroll)
         buttons = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(7))
         cancel = Button(text="FECHAR")
-        save_key = Button(text="ï¼‹ SALVAR CHAVE")
+        save_key = Button(text="＋ SALVAR CHAVE")
         activate = Button(text="CONECTAR", background_color=(0.02, 0.42, 0.68, 1))
         buttons.add_widget(cancel); buttons.add_widget(save_key); buttons.add_widget(activate)
         content.add_widget(buttons)
@@ -384,7 +384,7 @@ class JarvisMobileApp(App):
             saved.values = tuple(profiles.keys())
             saved.text = name
             api_key.text = ""
-            self._status(f"{provider.text.upper()} â€¢ {name} SALVA NA SESSÃƒO")
+            self._status(f"{provider.text.upper()} • {name} SALVA NA SESSÃO")
         save_key.bind(on_release=save_profile)
         def activate_online(*_):
             key = api_key.text.strip()
@@ -406,9 +406,9 @@ class JarvisMobileApp(App):
             self.online_provider = provider.text
             self.online_history.clear()
             api_key.text = ""
-            self.online_button.text = "IA â€¢"
+            self.online_button.text = "IA •"
             popup.dismiss()
-            self._status(f"{provider.text.upper()} ONLINE â€¢ HUD HOLOGRÃFICO PRESERVADO")
+            self._status(f"{provider.text.upper()} ONLINE • HUD HOLOGRÁFICO PRESERVADO")
         activate.bind(on_release=activate_online)
         popup.open()
 
@@ -453,21 +453,21 @@ class JarvisMobileApp(App):
             if self.desktop_link is not None:
                 self.desktop_link.close()
             self.desktop_link = None
-            self._status("PC DESCONECTADO â€¢ MODO MÃ“VEL INDEPENDENTE")
+            self._status("PC DESCONECTADO • MODO MÓVEL INDEPENDENTE")
             popup.dismiss()
 
         disconnect.bind(on_release=disconnect_pc)
 
         def pair_pc(*_):
             if self.desktop_busy:
-                self._status("AGUARDE A CONEXÃƒO ATUAL")
+                self._status("AGUARDE A CONEXÃO ATUAL")
                 return
             self.desktop_busy = True
             self.desktop_url = address.text.strip()
             pairing_code = pin.text
             pin.text = ""
             connect.disabled = True
-            self._status("PAREANDO COM O PCâ€¦")
+            self._status("PAREANDO COM O PC…")
 
             def worker():
                 link = None
@@ -491,7 +491,7 @@ class JarvisMobileApp(App):
                     self.desktop_link = link
                     if previous is not None:
                         previous.close()
-                    self._status("PC CONECTADO â€¢ CANAL HTTPS ATIVO")
+                    self._status("PC CONECTADO • CANAL HTTPS ATIVO")
                     popup.dismiss()
                 Clock.schedule_once(finish, 0)
 
@@ -502,13 +502,13 @@ class JarvisMobileApp(App):
 
     def _send_to_desktop(self, command):
         if self.desktop_busy:
-            self._status("AGUARDE A CONEXÃƒO COM O PC")
+            self._status("AGUARDE A CONEXÃO COM O PC")
             return
         link = self.desktop_link
         if link is None:
-            message = "PC nÃ£o conectado. Use o botÃ£o PC para parear; o modo mÃ³vel continua disponÃ­vel."
+            message = "PC não conectado. Use o botão PC para parear; o modo móvel continua disponível."
             self._append_exchange(command, message)
-            self._status("PC DESCONECTADO â€¢ COMANDO NÃƒO ENVIADO")
+            self._status("PC DESCONECTADO • COMANDO NÃO ENVIADO")
             return
         self.desktop_busy = True
         service_started = self.desktop_task_service.start()
@@ -539,8 +539,8 @@ class JarvisMobileApp(App):
                 self.desktop_busy = False
                 if error:
                     self._append_exchange(command, error)
-                    self._status("PC INDISPONÃVEL OU SESSÃƒO EXPIRADA")
-                    if "sessÃ£o expirada" in error.casefold():
+                    self._status("PC INDISPONÍVEL OU SESSÃO EXPIRADA")
+                    if "sessão expirada" in error.casefold():
                         link.close()
                         if self.desktop_link is link:
                             self.desktop_link = None
@@ -553,25 +553,25 @@ class JarvisMobileApp(App):
                         self.voice.speak(answer)
                         Clock.schedule_once(lambda _dt: self.reactor_core.set_mode("STANDBY"), 2.5)
                     else:
-                        self._append_exchange(command, "O PC concluiu o turno, mas nÃ£o enviou uma transcriÃ§Ã£o de texto.")
-                        self._status("TURNO CONCLUÃDO â€¢ SEM TEXTO")
+                        self._append_exchange(command, "O PC concluiu o turno, mas não enviou uma transcrição de texto.")
+                        self._status("TURNO CONCLUÍDO • SEM TEXTO")
                 elif command_status and command_status.get("status") == "timeout":
                     self._append_exchange(
                         command,
-                        command_status.get("message") or "O PC ainda nÃ£o confirmou a resposta final."
+                        command_status.get("message") or "O PC ainda não confirmou a resposta final."
                     )
-                    self._status("TEMPO ESGOTADO â€¢ PC SEM RESPOSTA FINAL")
+                    self._status("TEMPO ESGOTADO • PC SEM RESPOSTA FINAL")
                 elif command_status and command_status.get("status") == "submitted":
-                    self._append_exchange(command, "Comando encaminhado Ã  IA do PC; aguardando resposta final.")
-                    self._status("COMANDO ENCAMINHADO Ã€ IA DO PC")
+                    self._append_exchange(command, "Comando encaminhado à IA do PC; aguardando resposta final.")
+                    self._status("COMANDO ENCAMINHADO À IA DO PC")
                 elif command_status and command_status.get("status") == "failed":
-                    message = command_status.get("message") or "O PC nÃ£o conseguiu encaminhar o comando."
+                    message = command_status.get("message") or "O PC não conseguiu encaminhar o comando."
                     self._append_exchange(command, message)
                     self._status("FALHA AO PROCESSAR NO PC")
                 else:
                     self._append_exchange(
                         command,
-                        "O comando foi recebido pelo PC e continua aguardando processamento. VocÃª pode continuar usando o Jarvis mÃ³vel."
+                        "O comando foi recebido pelo PC e continua aguardando processamento. Você pode continuar usando o Jarvis móvel."
                     )
                     self._status("COMANDO NA FILA DO PC")
             Clock.schedule_once(finish, 0)
@@ -584,7 +584,7 @@ class JarvisMobileApp(App):
         self.online_busy = False
         if error:
             self.reactor_core.set_mode("ALERT")
-            self._status("IA ONLINE INDISPONÃVEL")
+            self._status("IA ONLINE INDISPONÍVEL")
             response = error
         else:
             self.reactor_core.set_mode("SPEAKING")
@@ -601,7 +601,7 @@ class JarvisMobileApp(App):
 
     def _ask_online(self, command):
         if self.online_busy:
-            self._status("JÃ EXISTE UMA CONSULTA Ã€ IA EM ANDAMENTO")
+            self._status("JÁ EXISTE UMA CONSULTA À IA EM ANDAMENTO")
             return
         assistant = self.online_assistant
         if assistant is None:
@@ -633,7 +633,7 @@ class JarvisMobileApp(App):
                 Clock.schedule_once(
                     lambda _dt: self._finish_online(
                         generation, command,
-                        error="Ocorreu uma falha inesperada na conexÃ£o com a IA."
+                        error="Ocorreu uma falha inesperada na conexão com a IA."
                     ), 0
                 )
 
