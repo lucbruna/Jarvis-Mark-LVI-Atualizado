@@ -69,3 +69,33 @@ def test_command_tracker_terminal_status_cannot_be_overwritten_by_late_ack():
     result = tracker.get(command_id)
     assert result["status"] == "completed"
     assert result["response"] == "Resposta"
+
+
+
+def test_command_tracker_separates_delivery_from_execution_confidence():
+    tracker = CommandTracker()
+    command_id = tracker.create()
+
+    assert tracker.update(
+        command_id,
+        "completed",
+        "Resposta recebida; ação não confirmada.",
+        response="Acredito que abri o aplicativo.",
+        execution_status="unverified",
+    )
+    result = tracker.get(command_id)
+    assert result["status"] == "completed"
+    assert result["execution_status"] == "unverified"
+    assert result["response"] == "Acredito que abri o aplicativo."
+
+
+def test_command_tracker_rejects_invalid_execution_confidence():
+    tracker = CommandTracker()
+    command_id = tracker.create()
+
+    try:
+        tracker.update(command_id, "completed", execution_status="probably")
+    except ValueError as exc:
+        assert "execution status" in str(exc)
+    else:
+        raise AssertionError("Invalid execution status must be rejected")

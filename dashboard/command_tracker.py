@@ -81,9 +81,12 @@ class CommandTracker:
         return command_id
 
     def update(self, command_id: str, status: str, message: str = "",
-               response: str | None = None) -> bool:
+               response: str | None = None,
+               execution_status: str | None = None) -> bool:
         if status not in self.ALLOWED_STATUSES:
             raise ValueError("Invalid command status")
+        if execution_status not in (None, "confirmed", "unverified", "failed"):
+            raise ValueError("Invalid execution status")
         now = time.time()
         with self._lock:
             self._prune(now)
@@ -98,6 +101,8 @@ class CommandTracker:
             item["message"] = str(message)[:240]
             if response is not None:
                 item["response"] = str(response)[:12000]
+            if execution_status is not None:
+                item["execution_status"] = execution_status
             item["updated_at"] = now
             self._save()
             return True
