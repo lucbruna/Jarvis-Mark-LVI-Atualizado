@@ -2215,10 +2215,16 @@ class JarvisLive:
                                         "Execução confirmada pelas ferramentas: "
                                         + ", ".join(dict.fromkeys(_tools_used)) + "."
                                     )
+                                _execution_status = (
+                                    "failed" if _failed_tools else
+                                    "unverified" if (not _tools_used or _unverified_tools) else
+                                    "confirmed"
+                                )
                                 self._dashboard._command_status.update(
                                     _remote_id, _terminal_status,
                                     "Resposta final recebida do Jarvis no Windows. " + _tool_note,
                                     response=full_out,
+                                    execution_status=_execution_status,
                                 )
                                 self._active_remote_command_id = None
                                 self._active_remote_command_tool_calls = []
