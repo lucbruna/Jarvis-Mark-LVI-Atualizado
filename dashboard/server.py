@@ -41,6 +41,10 @@ except Exception:
 
 BASE_DIR    = Path(__file__).resolve().parent.parent
 STATIC_DIR  = Path(__file__).parent / "static"
+# Paired-device tokens ("fixed sync"): a phone that paired once should not
+# need a fresh 8-char code after every app/PC restart. Persisted like
+# command_status.json; revoked wholesale by /api/revoke-devices.
+DEVICE_SESSIONS_FILE = BASE_DIR / "memory" / "device_sessions.json"
 # The port people TYPE, and the port the app actually runs on.
 #
 # They are not the same, and that is the fix for the most confusing failure
@@ -738,6 +742,7 @@ class DashboardServer:
         self._pending_keys: dict[str, float] = {}
         self._throttle                    = _Throttle()
         self._device_sessions: dict[str, dict] = {}  # device_token → {session_key}
+        self._load_device_sessions()
         self._phone_audio_queue: asyncio.Queue    = asyncio.Queue(maxsize=200)
         self._uploads_dir                 = UPLOADS_DIR
         # Set by serve() when the port could not be taken, so the UI can say
@@ -746,6 +751,31 @@ class DashboardServer:
         self._login_html                  = _read("login.html")
         self._app_html                    = _read("app.html")
         self.app                          = self._build_app()
+
+    # ── persistent paired devices (fixed sync) ────────────────────────────
+
+    def _load_device_sessions(self) -> None:
+        try:
+            import json as _json
+            data = _json.loads(DEVICE_SESSIONS_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                self._device_sessions = {
+                    str(k): {"session_key": str(v.get("session_key") or "")}
+                    for k, v in data.items()
+                    if isinstance(v, dict) and v.get("session_key")
+                }
+        except Exception:
+            pass  # missing/corrupt file: start with no remembered devices
+
+    def _save_device_sessions(self) -> None:
+        try:
+            import json as _json
+            DEVICE_SESSIONS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            tmp = DEVICE_SESSIONS_FILE.with_suffix(".json.tmp")
+            tmp.write_text(_json.dumps(self._device_sessions), encoding="utf-8")
+            tmp.replace(DEVICE_SESSIONS_FILE)
+        except Exception as exc:
+            print(f"[Dashboard] could not persist device sessions: {exc}")
 
     # ── one-time key management ───────────────────────────────────────────
 
@@ -954,13 +984,19 @@ class DashboardServer:
                 self._tokens[tok] = time.time()
                 self._token_keys[tok] = entered
                 self._aes_key(entered)                   # pre-derive & cache
+                # Remember this device (fixed sync): the client stores the
+                # device_token and can mint fresh session tokens via
+                # /api/device-login after app or PC restarts, no new code.
+                dev_tok = secrets.token_urlsafe(32)
+                self._device_sessions[dev_tok] = {"session_key": entered}
+                self._save_device_sessions()
                 if self._connect_callback:
                     self._connect_callback()
                 asyncio.create_task(self.broadcast(
                     {"type": "sys", "text": "Remote connection established."}
                 ))
                 # Bearer token in response body — no cookies needed (works on any browser/HTTP)
-                return JSONResponse({"ok": True, "token": tok})
+                return JSONResponse({"ok": True, "token": tok, "device_token": dev_tok})
             self._throttle.record_failure(who)
             return JSONResponse({"ok": False, "error": "Invalid or expired key"},
                                 status_code=401)
@@ -1000,6 +1036,7 @@ class DashboardServer:
             self._token_keys[tok] = key
             self._aes_key(key)
             self._device_sessions[dev_tok] = {"session_key": key}
+            self._save_device_sessions()
 
             if self._connect_callback:
                 self._connect_callback()
@@ -1064,6 +1101,7 @@ class DashboardServer:
             count = len(self._device_sessions)
             live  = len(self._tokens) - (1 if mine in self._tokens else 0)
             self._device_sessions.clear()
+            self._save_device_sessions()
             keep = self._tokens.get(mine)
             self._tokens.clear()
             self._token_keys = {k: v for k, v in self._token_keys.items() if k == mine}

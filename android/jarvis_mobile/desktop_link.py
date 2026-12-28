@@ -226,6 +226,7 @@ class DesktopLink:
         self.timeout = max(3.0, min(float(timeout), 15.0))
         self.token = ""
         self.pairing_key = ""
+        self.device_token = ""
 
     @classmethod
     def probe(cls, base_url: str, *, opener=None, timeout: float = 3.0) -> dict:
@@ -237,6 +238,7 @@ class DesktopLink:
         link.timeout = max(1.0, min(float(timeout), 10.0))
         link.token = ""
         link.pairing_key = ""
+        link.device_token = ""
         data = link._request("/api/discovery", None, token="", method="GET")
         if data.get("ok") is not True or data.get("service") != "jarvis-mark-lvi":
             raise DesktopLinkError("Endpoint Jarvis no PC nao reconhecido.")
@@ -321,6 +323,30 @@ class DesktopLink:
             raise DesktopLinkError("O PC não confirmou o pareamento.")
         self.token = token
         self.pairing_key = pin
+        device_token = result.get("device_token")
+        self.device_token = device_token if isinstance(device_token, str) else ""
+
+    def reconnect(self, device_token: str) -> bool:
+        """Mint a fresh session from a remembered device_token (fixed sync).
+
+        The desktop persists paired devices, so after app/PC restarts the
+        phone reconnects with no new 8-char code. Raises DesktopLinkError
+        when the PC does not recognize the device any more (revoked, or a
+        desktop that predates persistent pairing).
+        """
+        device_token = (device_token or "").strip()
+        if not device_token:
+            return False
+        result = self._request("/api/device-login", {"device_token": device_token})
+        token = result.get("token")
+        key = result.get("key")
+        if (result.get("ok") is not True or not isinstance(token, str) or not token
+                or not isinstance(key, str) or not key):
+            raise DesktopLinkError("O PC nao reconheceu este aparelho. Pareie novamente.")
+        self.token = token
+        self.pairing_key = key
+        self.device_token = device_token
+        return True
 
     def send_command(self, command: str) -> str:
         text = " ".join(str(command or "").split())
@@ -331,7 +357,16 @@ class DesktopLink:
         if len(text) > self.MAX_COMMAND_CHARS:
             raise DesktopLinkError("O comando é muito longo.")
         encrypted = self.crypto.encrypt(self.pairing_key, text)
-        result = self._request("/api/command", {"enc": encrypted}, self.token)
+        try:
+            result = self._request("/api/command", {"enc": encrypted}, self.token)
+        except DesktopLinkError:
+            if not self.device_token:
+                raise
+            # Session token expired (app/PC restart): mint a fresh one from
+            # the remembered device and retry the send exactly once.
+            self.reconnect(self.device_token)
+            encrypted = self.crypto.encrypt(self.pairing_key, text)
+            result = self._request("/api/command", {"enc": encrypted}, self.token)
         command_id = result.get("command_id")
         if (result.get("ok") is not True or not isinstance(command_id, str)
                 or not re.fullmatch(r"[0-9a-f]{32}", command_id)):
@@ -361,3 +396,4 @@ class DesktopLink:
     def close(self) -> None:
         self.token = ""
         self.pairing_key = ""
+        self.device_token = ""

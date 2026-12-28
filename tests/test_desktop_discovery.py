@@ -66,6 +66,45 @@ def test_android_encrypt_roundtrips_through_desktop_decrypt():
     assert _decrypt(desktop_derive("ABCDEFGH"), blob2) == "ação — çãõ é"
 
 
+def test_paired_device_survives_restart_via_device_login(tmp_path, monkeypatch):
+    # Fixed sync: /login issues a device_token persisted to disk; a fresh
+    # DashboardServer (PC restart) still accepts it via /api/device-login
+    # and mints a working session — no new 8-char code needed.
+    import dashboard.server as ds
+
+    monkeypatch.setattr(ds, "DEVICE_SESSIONS_FILE", tmp_path / "device_sessions.json")
+    srv = DashboardServer()
+    pin = srv.new_key()
+    r = TestClient(srv._build_app()).post("/login", json={"pin": pin})
+    assert r.status_code == 200
+    device_token = r.json()["device_token"]
+    assert device_token
+
+    srv2 = DashboardServer()
+    client2 = TestClient(srv2._build_app())
+    r2 = client2.post("/api/device-login", json={"device_token": device_token})
+    assert r2.status_code == 200
+    assert r2.json()["key"] == pin
+    r3 = client2.get("/api/command/" + "0" * 32,
+                     headers={"Authorization": "Bearer " + r2.json()["token"]})
+    assert r3.status_code == 404  # authenticated (unknown id), not 401
+
+
+def test_desktop_link_reconnect_mints_session_from_device_token():
+    import json as _json
+
+    def opener(req, timeout=0):
+        assert req.full_url.endswith("/api/device-login")
+        assert _json.loads(req.data.decode()) == {"device_token": "dev-1"}
+        return _Resp({"ok": True, "token": "tok2", "key": "ABCDEFGH"})
+
+    link = DesktopLink("http://127.0.0.1:8000", opener=opener)
+    assert link.reconnect("dev-1") is True
+    assert link.token == "tok2"
+    assert link.pairing_key == "ABCDEFGH"
+    assert link.device_token == "dev-1"
+
+
 def test_desktop_link_probe_accepts_valid_jarvis_discovery():
     def opener(req, timeout=0):
         assert req.full_url.endswith("/api/discovery")

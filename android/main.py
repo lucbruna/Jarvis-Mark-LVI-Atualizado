@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import math
+import os
 import re
 import threading
 from kivy.app import App
@@ -92,7 +94,8 @@ class JarvisMobileApp(App):
         self.online_busy = False
         self.online_generation = 0
         self.desktop_link = None
-        self.desktop_url = ""
+        _saved_desktop = self._load_desktop_state()
+        self.desktop_url = _saved_desktop.get("base_url", "") if _saved_desktop else ""
         self.desktop_busy = False
         self.reminder_scheduler = AndroidReminderScheduler(
             on_status=lambda value: Clock.schedule_once(lambda _dt: self._status(value), 0)
@@ -251,6 +254,26 @@ class JarvisMobileApp(App):
         # Avoid racing two Android permission dialogs during startup.
         if not reminders:
             self.command_notifier.prepare()
+        # Fixed sync: a previously paired PC reconnects by itself, no new
+        # code to type. Failure just means "not reachable right now"; the
+        # saved pairing stays for the next attempt (startup or first send).
+        saved = self._load_desktop_state()
+        if saved:
+            def _reconnect_worker():
+                link = self._restore_desktop_link(saved)
+
+                def _finish(_dt):
+                    if link is not None:
+                        self.desktop_link = link
+                        self.desktop_url = link.base_url
+                        self._status("PC RECONECTADO • SINCRONIZAÇÃO FIXA")
+                    else:
+                        self._status("PC SALVO • AGUARDANDO O COMPUTADOR")
+
+                Clock.schedule_once(_finish, 0)
+
+            threading.Thread(target=_reconnect_worker, daemon=True,
+                             name="jarvis-desktop-reconnect").start()
 
     def on_pause(self):
         # Voice capture and speech output are foreground-only; never keep the
@@ -412,6 +435,65 @@ class JarvisMobileApp(App):
         activate.bind(on_release=activate_online)
         popup.open()
 
+    # ── fixed sync: persisted desktop pairing ─────────────────────────────
+    # Saved in the app-private user_data_dir. The device_token lets the
+    # phone mint fresh sessions after app/PC restarts without a new code;
+    # the PIN is kept only as a fallback for desktops that predate
+    # persistent pairing. "DESCONECTAR" in the PC popup wipes the file.
+
+    def _desktop_state_path(self):
+        return os.path.join(self.user_data_dir, "desktop_link.json")
+
+    def _save_desktop_state(self, link):
+        try:
+            with open(self._desktop_state_path(), "w", encoding="utf-8") as fh:
+                json.dump({
+                    "base_url": link.base_url,
+                    "pin": link.pairing_key,
+                    "token": link.token,
+                    "device_token": link.device_token,
+                }, fh)
+        except OSError as exc:
+            print(f"[Jarvis Mobile] save desktop pairing: {exc}")
+
+    def _load_desktop_state(self):
+        try:
+            with open(self._desktop_state_path(), encoding="utf-8") as fh:
+                data = json.load(fh)
+            return data if isinstance(data, dict) and data.get("base_url") else None
+        except (OSError, ValueError):
+            return None
+
+    def _clear_desktop_state(self):
+        try:
+            os.remove(self._desktop_state_path())
+        except OSError:
+            pass
+
+    def _restore_desktop_link(self, state=None):
+        """Rebuild a live DesktopLink from saved state, or None (call from a worker thread)."""
+        state = state if state is not None else self._load_desktop_state()
+        if not state or not state.get("base_url"):
+            return None
+        try:
+            link = DesktopLink(state["base_url"])
+            if state.get("device_token"):
+                link.reconnect(state["device_token"])
+            elif state.get("token") and state.get("pin"):
+                link.token = state["token"]
+                link.pairing_key = state["pin"]
+                try:
+                    link.get_command_status("0" * 32)  # 404 below = token still valid
+                except DesktopLinkError as exc:
+                    if "404" not in str(exc):
+                        return None
+            else:
+                return None
+        except Exception:
+            return None
+        self._save_desktop_state(link)
+        return link
+
     def _open_desktop_settings(self):
         panel = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(8))
         panel.add_widget(Label(
@@ -453,6 +535,7 @@ class JarvisMobileApp(App):
             if self.desktop_link is not None:
                 self.desktop_link.close()
             self.desktop_link = None
+            self._clear_desktop_state()
             self._status("PC DESCONECTADO • MODO MÓVEL INDEPENDENTE")
             popup.dismiss()
 
@@ -474,7 +557,13 @@ class JarvisMobileApp(App):
                 error = None
                 try:
                     link = DesktopLink(self.desktop_url)
-                    link.pair(pairing_code)
+                    saved = self._load_desktop_state()
+                    if not pairing_code.strip() and saved and saved.get("device_token"):
+                        # Fixed sync: no code typed — reconnect the device
+                        # this phone paired before.
+                        link.reconnect(saved["device_token"])
+                    else:
+                        link.pair(pairing_code)
                 except DesktopLinkError as exc:
                     error = str(exc)
                 except Exception:
@@ -491,7 +580,8 @@ class JarvisMobileApp(App):
                     self.desktop_link = link
                     if previous is not None:
                         previous.close()
-                    self._status("PC CONECTADO • CANAL HTTPS ATIVO")
+                    self._save_desktop_state(link)
+                    self._status("PC CONECTADO • SINCRONIZAÇÃO FIXA")
                     popup.dismiss()
                 Clock.schedule_once(finish, 0)
 
@@ -505,7 +595,7 @@ class JarvisMobileApp(App):
             self._status("AGUARDE A CONEXÃO COM O PC")
             return
         link = self.desktop_link
-        if link is None:
+        if link is None and not self._load_desktop_state():
             message = "PC não conectado. Use o botão PC para parear; o modo móvel continua disponível."
             self._append_exchange(command, message)
             self._status("PC DESCONECTADO • COMANDO NÃO ENVIADO")
@@ -522,6 +612,16 @@ class JarvisMobileApp(App):
             error = None
             command_status = None
             try:
+                if link is None:
+                    # Saved pairing but no live link yet (app just opened
+                    # while the PC was off): reconnect now, then send.
+                    link = self._restore_desktop_link()
+                if link is None:
+                    raise DesktopLinkError(
+                        "PC não conectado. Use o botão PC para parear; "
+                        "o modo móvel continua disponível.")
+                self.desktop_link = link
+                self._save_desktop_state(link)
                 command_id = link.send_command(command)
                 command_status = link.wait_for_command(command_id, timeout=150.0)
                 if command_status.get("status") == "completed":
@@ -658,7 +758,7 @@ class JarvisMobileApp(App):
             # notas"). Com o PC pareado, quem executa e o JARVIS do Windows -
             # nao a IA online do celular, que responde que nao tem acesso ao
             # computador. Sem PC pareado, mantem o fallback online anterior.
-            if self.desktop_link is not None:
+            if self.desktop_link is not None or self._load_desktop_state():
                 self._send_to_desktop(command)
             elif self.online_assistant:
                 self._ask_online(command)
