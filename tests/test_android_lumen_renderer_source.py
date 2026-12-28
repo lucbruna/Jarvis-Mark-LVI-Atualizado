@@ -106,3 +106,17 @@ def test_lumen_sdf_uses_surface_normals_and_specular_lighting():
     shader = source.split("vec2 raymarchLumen", 1)[1].split("\n}\n\nvoid main", 1)[0]
     assert "if (hit > 0.5)" in shader
     assert shader.index("if (hit > 0.5)") < shader.index("lumenNormal(position, time)")
+
+def test_android_ui_source_has_valid_utf8_and_no_mojibake():
+    app_path = Path(__file__).resolve().parents[1] / "android" / "main.py"
+    raw_source = app_path.read_bytes()
+    source = raw_source.decode("utf-8")
+    forbidden_fragments = (
+        "Ã§", "Ã£", "Ãµ", "Ã¡", "Ã©", "Ã­", "Ã³", "Ãº",
+        "Ã€", "Ã‚", "Ãƒ", "Ã‰", "Ã“", "Ãš", "â€¢", "â€º",
+        "â€¦", "ï¿½",
+    )
+    found = [fragment for fragment in forbidden_fragments if fragment in source]
+    assert not found, f"Android UI contains mojibake fragments: {found}"
+    for expected in ("Aguardando instruções", "Núcleo móvel", "MEMÓRIA", "NÚCLEO LOCAL RETOMADO"):
+        assert expected in source
