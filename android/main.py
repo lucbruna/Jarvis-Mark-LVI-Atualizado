@@ -707,34 +707,40 @@ class JarvisMobileApp(App):
         )
 
         def worker():
+            self._log_step("desktop worker begin")
             error = None
             command_status = None
-            # Keep the outer link read-only in this worker. Assigning to
-            # "link" below would make it a local variable and raise
-            # UnboundLocalError before the saved-pairing reconnect can run.
+            # Keep the outer link read-only. Never assign to the captured
+            # variable: Python would treat it as local and raise UnboundLocalError.
             active_link = link
             try:
                 if active_link is None:
-                    # Saved pairing but no live link yet (app just opened
-                    # while the PC was off): reconnect now, then send.
+                    self._log_step("worker: restoring saved desktop pairing")
                     active_link = self._restore_desktop_link()
+                self._log_step(f"worker: restore result={'connected' if active_link is not None else 'no-link'}")
                 if active_link is None:
                     raise DesktopLinkError(
                         "PC não conectado. Use o botão PC para parear; "
                         "o modo móvel continua disponível.")
                 self.desktop_link = active_link
                 self._save_desktop_state(active_link)
-                self._log_step('worker: before send_command')
+                self._log_step("worker: before send_command")
                 command_id = active_link.send_command(command)
-                self._log_step(f'worker: sent {command_id}')
+                self._log_step(f"worker: sent command_id={command_id}")
+                self._log_step("worker: before wait_for_command")
                 command_status = active_link.wait_for_command(command_id, timeout=150.0)
+                self._log_step(
+                    f"worker: wait result={command_status.get('status') if isinstance(command_status, dict) else type(command_status).__name__}"
+                )
                 if command_status.get("status") == "completed":
                     # Native notification works independently of Kivy's UI clock.
                     self.command_notifier.notify_completion()
             except DesktopLinkError as exc:
                 error = str(exc)
-            except Exception:
-                error = "Falha inesperada ao enviar ou acompanhar o comando no PC."
+                self._log_step(f"worker DesktopLinkError: {exc!r}")
+            except Exception as exc:
+                error = f"Falha inesperada ({type(exc).__name__}) ao enviar ou acompanhar o comando no PC."
+                self._log_step(f"worker EXC: {exc!r}\n{traceback.format_exc()}")
             finally:
                 # Stop the native foreground service even if the Kivy activity is paused.
                 if service_started:
