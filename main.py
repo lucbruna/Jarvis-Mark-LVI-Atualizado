@@ -2268,6 +2268,13 @@ class JarvisLive:
         except Exception as e:
             print(f"[JARVIS] ❌ Recv: {e}")
             traceback.print_exc()
+            # This session is dying, so an in-flight remote (phone/dashboard)
+            # command will never see its completing turn. Wake the command
+            # processor now instead of letting it sit out the full wait —
+            # the processor is serial, so one stuck wait blocks every
+            # following phone command behind it.
+            if getattr(self, "_active_remote_command_id", None):
+                self._remote_command_done_event.set()
             raise
 
     async def _play_audio(self):
@@ -2751,7 +2758,10 @@ class JarvisLive:
                         command_id, "dispatching",
                         "Comando recebido pelo executor do Windows.",
                     )
-                for _ in range(80):
+                # Sessions drop and reconnect constantly (server closes idle
+                # ones); a reconnect cycle is backoff + handshake. 8s missed
+                # most of them and failed commands that would have run.
+                for _ in range(200):
                     if self.session:
                         break
                     await asyncio.sleep(0.1)
@@ -2783,14 +2793,39 @@ class JarvisLive:
                         "Comando encaminhado à IA do PC; aguardando resposta final.",
                     )
                     try:
-                        await asyncio.wait_for(
-                            self._remote_command_done_event.wait(), timeout=150.0
-                        )
-                    except asyncio.TimeoutError:
-                        self._dashboard._command_status.update(
-                            command_id, "timeout",
-                            "O PC recebeu o comando, mas não confirmou uma resposta final dentro do limite.",
-                        )
+                        # Poll instead of one long wait: if the session dies
+                        # mid-turn the done event may never be set by a
+                        # completing turn, and this processor is serial —
+                        # one stuck wait stalls every later phone command
+                        # (and keeps the phone's busy flag up) for 150s.
+                        # Fail fast with a status the phone can show.
+                        _loop = asyncio.get_running_loop()
+                        _deadline = _loop.time() + 150.0
+                        while not self._remote_command_done_event.is_set():
+                            _cur = self._dashboard._command_status.get(command_id) or {}
+                            if _cur.get("status") in ("completed", "failed", "timeout"):
+                                break
+                            if self.session is None:
+                                self._dashboard._command_status.update(
+                                    command_id, "failed",
+                                    "A sessão de IA no PC caiu durante o comando. Tente de novo.",
+                                )
+                                break
+                            if _loop.time() >= _deadline:
+                                self._dashboard._command_status.update(
+                                    command_id, "timeout",
+                                    "O PC recebeu o comando, mas não confirmou uma resposta final dentro do limite.",
+                                )
+                                break
+                            await asyncio.sleep(0.5)
+                        _cur = self._dashboard._command_status.get(command_id) or {}
+                        if _cur.get("status") == "submitted":
+                            # Woken by session teardown without a completing
+                            # turn (status never reached completed).
+                            self._dashboard._command_status.update(
+                                command_id, "failed",
+                                "A sessão de IA no PC caiu durante o comando. Tente de novo.",
+                            )
                     finally:
                         if self._active_remote_command_id == command_id:
                             self._active_remote_command_id = None
