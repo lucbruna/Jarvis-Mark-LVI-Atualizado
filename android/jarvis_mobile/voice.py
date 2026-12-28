@@ -102,17 +102,12 @@ class AndroidVoice:
                         Clock.schedule_once(lambda _dt: owner.on_status("NÃO ENTENDI. TENTE NOVAMENTE."), 0)
 
                 @java_method("(Landroid/os/Bundle;)V")
-                def onPartialResults(self, results):
-                    if not owner._listening or owner.on_partial is None:
-                        return
-                    try:
-                        choices = results.getStringArrayList(RecognizerIntent.EXTRA_RESULTS)
-                        if choices and choices.size() > 0:
-                            partial = str(choices.get(0)).strip()
-                            if partial:
-                                Clock.schedule_once(lambda _dt: owner.on_partial(partial), 0)
-                    except Exception:
-                        pass
+                def onPartialResults(self, _results):
+                    # Disabled: streaming partials into the UI correlated
+                    # with the app closing mid-speech in the e426e46 build
+                    # (binder-thread callback + Clock churn). Final results
+                    # only, as before; silence windows below do the work.
+                    pass
 
                 @java_method("(ILandroid/os/Bundle;)V")
                 def onEvent(self, _event, _params):
@@ -136,13 +131,19 @@ class AndroidVoice:
             # requests mid-sentence and sending the fragment. Ask for
             # conversation-length pauses instead (honored by Google's
             # service; harmless where ignored).
-            intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, True)
+            # Pass Java longs explicitly: a Python int goes out as Java int,
+            # and the recognizer service reads these keys with getLong(),
+            # which silently falls back to its short defaults for Integers.
+            _Long = autoclass("java.lang.Long")
             intent.putExtra(
-                RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 7000)
+                RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                _Long.valueOf(7000))
             intent.putExtra(
-                RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 10000)
+                RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+                _Long.valueOf(10000))
             intent.putExtra(
-                RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1000)
+                RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
+                _Long.valueOf(1000))
             self._listening = True
             self.on_status("INICIANDO MICROFONE…")
             self._recognizer.startListening(intent)
