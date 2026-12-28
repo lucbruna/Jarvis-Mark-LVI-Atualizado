@@ -21,16 +21,152 @@ class DesktopLinkError(RuntimeError):
     """Safe error raised by the optional Android-to-desktop link."""
 
 
-class AndroidAesGcm:
-    """AES-256-GCM via Android's platform Cipher; no bundled native crypto.
+class _Aes256:
+    """Minimal AES-256 encrypt-only block cipher (FIPS-197), encrypt path only."""
 
-    Key derivation deliberately stays in pure Python (hashlib.pbkdf2_hmac,
-    always present in the embedded CPython). The previous version derived
-    through JCE PBKDF2WithHmacSHA256 + PBEKeySpec + jarray("b")([...]) —
-    three pyjnius conversion points, any of which failing made encrypt()
-    raise before a single byte reached the PC ("Não foi possível
-    inicializar a criptografia Android"), even though pairing worked.
-    Only the AES-GCM primitive itself still goes through Java.
+    @staticmethod
+    def _gf_mul(a, b):
+        p = 0
+        for _ in range(8):
+            if b & 1:
+                p ^= a
+            high = a & 0x80
+            a = (a << 1) & 0xFF
+            if high:
+                a ^= 0x1B
+            b >>= 1
+        return p
+
+    @classmethod
+    def _make_sbox(cls):
+        def gf_inv(a):
+            if a == 0:
+                return 0
+            result, base, exp = 1, a, 254
+            while exp:
+                if exp & 1:
+                    result = cls._gf_mul(result, base)
+                base = cls._gf_mul(base, base)
+                exp >>= 1
+            return result
+
+        def rotl(x, n):
+            return ((x << n) | (x >> (8 - n))) & 0xFF
+
+        box = []
+        for i in range(256):
+            inv = gf_inv(i)
+            box.append(inv ^ rotl(inv, 1) ^ rotl(inv, 2) ^ rotl(inv, 3) ^ rotl(inv, 4) ^ 0x63)
+        return box
+
+    _SBOX = None
+    _RCON = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1B, 0x36, 0x6C, 0xD8, 0xAB, 0x4D]
+
+    def __init__(self, key: bytes):
+        if _Aes256._SBOX is None:
+            _Aes256._SBOX = self._make_sbox()
+        sbox = _Aes256._SBOX
+        w = [list(key[i:i + 4]) for i in range(0, 32, 4)]
+        for i in range(8, 60):
+            t = list(w[i - 1])
+            if i % 8 == 0:
+                t = [sbox[t[1]] ^ _Aes256._RCON[i // 8 - 1], sbox[t[2]], sbox[t[3]], sbox[t[0]]]
+            elif i % 8 == 4:
+                t = [sbox[x] for x in t]
+            w.append([w[i - 8][j] ^ t[j] for j in range(4)])
+        self._w = w
+
+    def encrypt_block(self, block: bytes) -> bytes:
+        sbox = _Aes256._SBOX
+        s = list(block)
+
+        def add_round_key(rnd):
+            for c in range(4):
+                word = self._w[rnd * 4 + c]
+                for r in range(4):
+                    s[r + 4 * c] ^= word[r]
+
+        def sub_bytes():
+            for i in range(16):
+                s[i] = sbox[s[i]]
+
+        def shift_rows():
+            old = list(s)
+            for r in range(4):
+                for c in range(4):
+                    s[r + 4 * c] = old[r + 4 * ((c + r) % 4)]
+
+        def xtime(x):
+            return ((x << 1) ^ (0x1B if x & 0x80 else 0)) & 0xFF
+
+        def mix_columns():
+            for c in range(4):
+                i = 4 * c
+                a0, a1, a2, a3 = s[i], s[i + 1], s[i + 2], s[i + 3]
+                s[i] = xtime(a0) ^ (xtime(a1) ^ a1) ^ a2 ^ a3
+                s[i + 1] = a0 ^ xtime(a1) ^ (xtime(a2) ^ a2) ^ a3
+                s[i + 2] = a0 ^ a1 ^ xtime(a2) ^ (xtime(a3) ^ a3)
+                s[i + 3] = (xtime(a0) ^ a0) ^ a1 ^ a2 ^ xtime(a3)
+
+        add_round_key(0)
+        for rnd in range(1, 14):
+            sub_bytes()
+            shift_rows()
+            mix_columns()
+            add_round_key(rnd)
+        sub_bytes()
+        shift_rows()
+        add_round_key(14)
+        return bytes(s)
+
+
+def _aes_gcm_encrypt(key: bytes, nonce: bytes, plaintext: bytes) -> bytes:
+    """AES-256-GCM encrypt with empty AAD; returns ciphertext||16-byte tag.
+
+    Byte-identical to cryptography's AESGCM (validated in tests); pure
+    Python so the phone's crypto path has no JNI/native failure surface.
+    Commands are capped at 2000 chars, so the cost is a few milliseconds.
+    """
+    aes = _Aes256(key)
+    h_int = int.from_bytes(aes.encrypt_block(b"\x00" * 16), "big")
+    j0 = nonce + b"\x00\x00\x00\x01"
+
+    ct = bytearray()
+    counter = 2
+    for off in range(0, len(plaintext), 16):
+        block = plaintext[off:off + 16]
+        stream = aes.encrypt_block(nonce + counter.to_bytes(4, "big"))
+        ct.extend(a ^ b for a, b in zip(block, stream))
+        counter += 1
+
+    def gmul(x, y):
+        z, v = 0, y
+        for i in range(128):
+            if (x >> (127 - i)) & 1:
+                z ^= v
+            v = (v >> 1) ^ 0xE1000000000000000000000000000000 if v & 1 else v >> 1
+        return z
+
+    y = 0
+    padded = bytes(ct) + b"\x00" * ((-len(ct)) % 16)
+    padded += (0).to_bytes(8, "big") + (len(ct) * 8).to_bytes(8, "big")
+    for off in range(0, len(padded), 16):
+        y = gmul(y ^ int.from_bytes(padded[off:off + 16], "big"), h_int)
+    tag = (y ^ int.from_bytes(aes.encrypt_block(j0), "big")).to_bytes(16, "big")
+    return bytes(ct) + tag
+
+
+class AndroidAesGcm:
+    """AES-256-GCM for the desktop link; deliberately no JNI/JCE at all.
+
+    History: the original version derived the key through JCE
+    PBKDF2WithHmacSHA256/PBEKeySpec and a later version fed Java byte[]
+    arrays built element-by-element via pyjnius — the first made
+    encrypt() raise a Python error on device, the second crashed the app
+    outright (native), in both cases before a byte reached the PC. Key
+    derivation (hashlib) and the cipher itself are now pure Python with
+    no native surface; the wire format is unchanged (nonce||ct||tag),
+    so the desktop decrypts it with its standard AESGCM.
     """
 
     SALT = b"JARVIS-DASHBOARD-v1"
@@ -44,34 +180,11 @@ class AndroidAesGcm:
             AndroidAesGcm.SALT, AndroidAesGcm.ROUNDS, dklen=32,
         )
 
-    @staticmethod
-    def _java_bytes(jarray, data: bytes):
-        """Python bytes -> Java byte[] (signed), element by element."""
-        arr = jarray("b", len(data))
-        for i, value in enumerate(data):
-            arr[i] = value - 256 if value >= 128 else value
-        return arr
-
-    @staticmethod
-    def _to_bytes(java_bytes) -> bytes:
-        if isinstance(java_bytes, (bytes, bytearray)):
-            return bytes(java_bytes)
-        return bytes((int(value) + 256) % 256 for value in java_bytes)
-
     def encrypt(self, pairing_key: str, message: str) -> str:
         try:
-            from jnius import autoclass, jarray
-            SecretKeySpec = autoclass("javax.crypto.spec.SecretKeySpec")
-            Cipher = autoclass("javax.crypto.Cipher")
-            GCMParameterSpec = autoclass("javax.crypto.spec.GCMParameterSpec")
-
-            key = SecretKeySpec(self._java_bytes(jarray, self._derive_key(pairing_key)), "AES")
             nonce = os.urandom(12)
-            cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            # Cipher.ENCRYPT_MODE == 1 (avoid another autoclass field lookup).
-            cipher.init(1, key, GCMParameterSpec(128, self._java_bytes(jarray, nonce)))
-            encrypted = self._to_bytes(
-                cipher.doFinal(self._java_bytes(jarray, message.encode("utf-8")))
+            encrypted = _aes_gcm_encrypt(
+                self._derive_key(pairing_key), nonce, message.encode("utf-8")
             )
             return base64.b64encode(nonce + encrypted).decode("ascii")
         except DesktopLinkError:
@@ -81,7 +194,6 @@ class AndroidAesGcm:
                 "Não foi possível inicializar a criptografia Android para o PC"
                 f" ({type(exc).__name__})."
             ) from None
-
 
 class DesktopLink:
     """Explicit, on-demand client for the existing JARVIS desktop dashboard."""

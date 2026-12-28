@@ -52,7 +52,18 @@ def test_android_crypto_derives_same_key_as_desktop():
     from jarvis_mobile.desktop_link import AndroidAesGcm
 
     assert AndroidAesGcm._derive_key("ABCDEFGH") == desktop_derive("ABCDEFGH")
-    assert AndroidAesGcm._to_bytes([0, 127, -128, -1]) == bytes([0, 127, 128, 255])
+
+
+def test_android_encrypt_roundtrips_through_desktop_decrypt():
+    # The phone's pure-Python AES-256-GCM must produce a blob the desktop
+    # _decrypt accepts (this path runs with no JNI/JCE on the device).
+    from dashboard.server import _decrypt, _derive_key as desktop_derive
+    from jarvis_mobile.desktop_link import AndroidAesGcm
+
+    blob = AndroidAesGcm().encrypt("ABCDEFGH", "abra o bloco de notas")
+    assert _decrypt(desktop_derive("ABCDEFGH"), blob) == "abra o bloco de notas"
+    blob2 = AndroidAesGcm().encrypt("ABCDEFGH", "ação — çãõ é")
+    assert _decrypt(desktop_derive("ABCDEFGH"), blob2) == "ação — çãõ é"
 
 
 def test_desktop_link_probe_accepts_valid_jarvis_discovery():
