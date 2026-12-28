@@ -709,21 +709,25 @@ class JarvisMobileApp(App):
         def worker():
             error = None
             command_status = None
+            # Keep the outer link read-only in this worker. Assigning to
+            # "link" below would make it a local variable and raise
+            # UnboundLocalError before the saved-pairing reconnect can run.
+            active_link = link
             try:
-                if link is None:
+                if active_link is None:
                     # Saved pairing but no live link yet (app just opened
                     # while the PC was off): reconnect now, then send.
-                    link = self._restore_desktop_link()
-                if link is None:
+                    active_link = self._restore_desktop_link()
+                if active_link is None:
                     raise DesktopLinkError(
                         "PC não conectado. Use o botão PC para parear; "
                         "o modo móvel continua disponível.")
-                self.desktop_link = link
-                self._save_desktop_state(link)
+                self.desktop_link = active_link
+                self._save_desktop_state(active_link)
                 self._log_step('worker: before send_command')
-                command_id = link.send_command(command)
+                command_id = active_link.send_command(command)
                 self._log_step(f'worker: sent {command_id}')
-                command_status = link.wait_for_command(command_id, timeout=150.0)
+                command_status = active_link.wait_for_command(command_id, timeout=150.0)
                 if command_status.get("status") == "completed":
                     # Native notification works independently of Kivy's UI clock.
                     self.command_notifier.notify_completion()
@@ -741,8 +745,9 @@ class JarvisMobileApp(App):
                     self._append_exchange(command, error)
                     self._status("PC INDISPONÍVEL OU SESSÃO EXPIRADA")
                     if "sessão expirada" in error.casefold():
-                        link.close()
-                        if self.desktop_link is link:
+                        if active_link is not None:
+                            active_link.close()
+                        if self.desktop_link is active_link:
                             self.desktop_link = None
                 elif command_status and command_status.get("status") == "completed":
                     answer = str(command_status.get("response") or "").strip()
