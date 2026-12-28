@@ -10,33 +10,39 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 
-_DESKTOP_TOOLS = (
-    "open_app",
-    "computer_control",
-    "computer_settings",
-    "window_control",
-    "browser_control",
-    "screen_agent",
-    "file_controller",
-    "screen_process",
-    "system_status",
-)
+# Keep routing guidance tied to the tools actually registered on this PC.
+# A static instruction to use an absent tool makes the model attempt a call
+# that the session cannot serve, even when the available-tool list is correct.
+_DESKTOP_TOOL_GUIDANCE = {
+    "open_app": "open_app launches an application.",
+    "computer_control": "computer_control performs keyboard/mouse actions and direct desktop interaction.",
+    "computer_settings": "computer_settings changes system settings and supported desktop controls.",
+    "window_control": "window_control manages named application windows.",
+    "browser_control": "browser_control performs work inside a browser.",
+    "screen_agent": "screen_agent handles multi-step visual desktop work.",
+    "file_controller": "file_controller performs supported file operations.",
+    "screen_process": "screen_process captures the screen or camera when vision is available.",
+    "system_status": "system_status reads the current PC status.",
+}
 
 
 def build_remote_command_prompt(command: str, available_tools: Iterable[str]) -> str:
     """Wrap one paired-phone request as an explicit desktop-operation task.
 
-    Only tools that are actually registered on this PC are named.  The user's
-    request is preserved verbatim (apart from trimming surrounding whitespace)
-    and no shell, script, or unregistered execution path is introduced.
+    Only tools that are actually registered on this PC are named or described.
+    The user's request is preserved verbatim (apart from trimming surrounding
+    whitespace) and no shell, script, or unregistered execution path is introduced.
     """
     request = str(command or "").strip()
     if not request:
         raise ValueError("remote desktop command cannot be empty")
 
     registered = {str(name).strip() for name in available_tools if str(name).strip()}
-    tools = [name for name in _DESKTOP_TOOLS if name in registered]
+    tools = [name for name in _DESKTOP_TOOL_GUIDANCE if name in registered]
     tool_line = ", ".join(tools) if tools else "none of the standard desktop tools"
+    guidance = "\n".join(
+        f"- { _DESKTOP_TOOL_GUIDANCE[name] }" for name in tools
+    ) or "- No standard desktop operation tool is available in this session."
 
     return (
         "[ANDROID REMOTE DESKTOP TASK]\n"
@@ -48,11 +54,7 @@ def build_remote_command_prompt(command: str, available_tools: Iterable[str]) ->
         "describe the action, promise to do it, or answer as if it were already "
         "done.\n"
         f"Desktop tools available on this PC: {tool_line}.\n"
-        "Use open_app for launching an application; computer_control for "
-        "keyboard/mouse input; computer_settings for system controls; "
-        "window_control for named application windows; browser_control for "
-        "browser work; screen_agent for multi-step visual work. Use only tools "
-        "that are actually available.\n"
+        f"{guidance}\n"
         "Respect every existing permission and confirmation gate. Never bypass "
         "a confirmation for shutdown, restart, destructive changes, external "
         "messages, or other consequential actions. Never invent shell commands "
