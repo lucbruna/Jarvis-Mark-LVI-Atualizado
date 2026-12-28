@@ -25,9 +25,20 @@ class AndroidAesGcm:
     SALT = b"JARVIS-DASHBOARD-v1"
     ROUNDS = 200_000
 
+    @staticmethod
+    def _java_byte_array(jarray, value: bytes):
+        """Convert Python bytes to Java's signed byte[] explicitly for PyJNIus."""
+        return jarray("b")([
+            byte if byte < 128 else byte - 256
+            for byte in bytes(value)
+        ])
+
     def encrypt(self, pairing_key: str, message: str) -> str:
+        stage = "carregamento do provedor Java"
+        spec = None
         try:
             from jnius import autoclass, jarray
+
             SecretKeyFactory = autoclass("javax.crypto.SecretKeyFactory")
             PBEKeySpec = autoclass("javax.crypto.spec.PBEKeySpec")
             SecretKeySpec = autoclass("javax.crypto.spec.SecretKeySpec")
@@ -36,26 +47,43 @@ class AndroidAesGcm:
             SecureRandom = autoclass("java.security.SecureRandom")
             JString = autoclass("java.lang.String")
 
-            chars = JString(pairing_key).toCharArray()
-            salt = jarray("b")([value if value < 128 else value - 256 for value in self.SALT])
+            stage = "derivação da chave PBKDF2"
+            chars = JString(str(pairing_key)).toCharArray()
+            salt = self._java_byte_array(jarray, self.SALT)
             spec = PBEKeySpec(chars, salt, self.ROUNDS, 256)
             factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
             key_bytes = factory.generateSecret(spec).getEncoded()
             key = SecretKeySpec(key_bytes, "AES")
+
+            stage = "geração do nonce"
             nonce = jarray("b")([0] * 12)
             SecureRandom().nextBytes(nonce)
+
+            stage = "inicialização AES-GCM"
             cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, nonce))
-            nonce_bytes = bytes((value + 256) % 256 for value in nonce)
-            encrypted = bytes(
-                (value + 256) % 256
-                for value in cipher.doFinal(message.encode("utf-8"))
-            )
+
+            stage = "cifragem da mensagem"
+            plaintext = self._java_byte_array(jarray, message.encode("utf-8"))
+            encrypted_java = cipher.doFinal(plaintext)
+
+            nonce_bytes = bytes((int(value) + 256) % 256 for value in nonce)
+            encrypted = bytes((int(value) + 256) % 256 for value in encrypted_java)
             return base64.b64encode(nonce_bytes + encrypted).decode("ascii")
-        except Exception:
+        except Exception as exc:
+            # Report only the failing stage and exception class. Never include
+            # the pairing PIN, plaintext, derived key, or provider exception text.
+            error_type = type(exc).__name__
             raise DesktopLinkError(
-                "Não foi possível inicializar a criptografia Android para o PC."
+                f"Falha na criptografia Android ({stage}; {error_type}). "
+                "Atualize o aplicativo Jarvis."
             ) from None
+        finally:
+            if spec is not None:
+                try:
+                    spec.clearPassword()
+                except Exception:
+                    pass
 
 
 class DesktopLink:
