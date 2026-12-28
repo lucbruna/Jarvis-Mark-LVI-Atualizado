@@ -118,16 +118,31 @@ def _trim_to_limit(memory: dict) -> dict:
             pass
     return memory
 
+def _write_memory_file(memory: dict) -> None:
+    """Persist the complete store atomically; a failed write leaves the old file intact."""
+    MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = MEMORY_PATH.with_name(MEMORY_PATH.name + ".tmp")
+    try:
+        tmp.write_text(
+            json.dumps(memory, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        import os
+        os.replace(tmp, MEMORY_PATH)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
 def save_memory(memory: dict) -> None:
     if not isinstance(memory, dict):
         return
     memory = _trim_to_limit(memory)
-    MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
     with _lock:
-        MEMORY_PATH.write_text(
-            json.dumps(memory, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        _write_memory_file(memory)
 
 
 def _truncate_value(val: str) -> str:
@@ -582,19 +597,7 @@ def import_memory(path, *, merge: bool = True) -> int:
                 current[cat][key] = entry
         if count or not merge:
             current = _trim_to_limit(current)
-            MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-            tmp = MEMORY_PATH.with_name(MEMORY_PATH.name + ".tmp")
-            try:
-                tmp.write_text(json.dumps(current, indent=2, ensure_ascii=False),
-                               encoding="utf-8")
-                import os
-                os.replace(tmp, MEMORY_PATH)
-            finally:
-                if tmp.exists():
-                    try:
-                        tmp.unlink()
-                    except OSError:
-                        pass
+            _write_memory_file(current)
     return count
 
 
@@ -616,11 +619,7 @@ def save_session_summary(summary: str, language: str = "") -> None:
     sessions.append(entry)
     memory["sessions"] = sessions[-_SESSION_MAX:]
     with _lock:
-        MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-        MEMORY_PATH.write_text(
-            json.dumps(memory, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        _write_memory_file(memory)
     print(f"[Memory] 📝 Session saved ({entry['date']}): {summary[:60]}…")
 
 
@@ -639,10 +638,7 @@ def pop_last_session() -> dict | None:
                 return None
             entry = sessions.pop()          # remove the last entry
             memory["sessions"] = sessions
-            MEMORY_PATH.write_text(
-                json.dumps(memory, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
+            _write_memory_file(memory)
             return entry
         except Exception as e:
             print(f"[Memory] ⚠️ pop_last_session error: {e}")
