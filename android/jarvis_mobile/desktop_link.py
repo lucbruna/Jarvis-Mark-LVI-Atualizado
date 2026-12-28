@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
+import os
 import re
 import time
 from urllib.error import HTTPError, URLError
@@ -20,41 +22,64 @@ class DesktopLinkError(RuntimeError):
 
 
 class AndroidAesGcm:
-    """Use Android's platform crypto provider; no bundled native crypto library."""
+    """AES-256-GCM via Android's platform Cipher; no bundled native crypto.
+
+    Key derivation deliberately stays in pure Python (hashlib.pbkdf2_hmac,
+    always present in the embedded CPython). The previous version derived
+    through JCE PBKDF2WithHmacSHA256 + PBEKeySpec + jarray("b")([...]) —
+    three pyjnius conversion points, any of which failing made encrypt()
+    raise before a single byte reached the PC ("Não foi possível
+    inicializar a criptografia Android"), even though pairing worked.
+    Only the AES-GCM primitive itself still goes through Java.
+    """
 
     SALT = b"JARVIS-DASHBOARD-v1"
     ROUNDS = 200_000
 
+    @staticmethod
+    def _derive_key(pairing_key: str) -> bytes:
+        """Identical to dashboard.server._derive_key on the PC."""
+        return hashlib.pbkdf2_hmac(
+            "sha256", str(pairing_key).encode("utf-8"),
+            AndroidAesGcm.SALT, AndroidAesGcm.ROUNDS, dklen=32,
+        )
+
+    @staticmethod
+    def _java_bytes(jarray, data: bytes):
+        """Python bytes -> Java byte[] (signed), element by element."""
+        arr = jarray("b", len(data))
+        for i, value in enumerate(data):
+            arr[i] = value - 256 if value >= 128 else value
+        return arr
+
+    @staticmethod
+    def _to_bytes(java_bytes) -> bytes:
+        if isinstance(java_bytes, (bytes, bytearray)):
+            return bytes(java_bytes)
+        return bytes((int(value) + 256) % 256 for value in java_bytes)
+
     def encrypt(self, pairing_key: str, message: str) -> str:
         try:
             from jnius import autoclass, jarray
-            SecretKeyFactory = autoclass("javax.crypto.SecretKeyFactory")
-            PBEKeySpec = autoclass("javax.crypto.spec.PBEKeySpec")
             SecretKeySpec = autoclass("javax.crypto.spec.SecretKeySpec")
             Cipher = autoclass("javax.crypto.Cipher")
             GCMParameterSpec = autoclass("javax.crypto.spec.GCMParameterSpec")
-            SecureRandom = autoclass("java.security.SecureRandom")
-            JString = autoclass("java.lang.String")
 
-            chars = JString(pairing_key).toCharArray()
-            salt = jarray("b")([value if value < 128 else value - 256 for value in self.SALT])
-            spec = PBEKeySpec(chars, salt, self.ROUNDS, 256)
-            factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-            key_bytes = factory.generateSecret(spec).getEncoded()
-            key = SecretKeySpec(key_bytes, "AES")
-            nonce = jarray("b")([0] * 12)
-            SecureRandom().nextBytes(nonce)
+            key = SecretKeySpec(self._java_bytes(jarray, self._derive_key(pairing_key)), "AES")
+            nonce = os.urandom(12)
             cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, nonce))
-            nonce_bytes = bytes((value + 256) % 256 for value in nonce)
-            encrypted = bytes(
-                (value + 256) % 256
-                for value in cipher.doFinal(message.encode("utf-8"))
+            # Cipher.ENCRYPT_MODE == 1 (avoid another autoclass field lookup).
+            cipher.init(1, key, GCMParameterSpec(128, self._java_bytes(jarray, nonce)))
+            encrypted = self._to_bytes(
+                cipher.doFinal(self._java_bytes(jarray, message.encode("utf-8")))
             )
-            return base64.b64encode(nonce_bytes + encrypted).decode("ascii")
-        except Exception:
+            return base64.b64encode(nonce + encrypted).decode("ascii")
+        except DesktopLinkError:
+            raise
+        except Exception as exc:
             raise DesktopLinkError(
-                "Não foi possível inicializar a criptografia Android para o PC."
+                "Não foi possível inicializar a criptografia Android para o PC"
+                f" ({type(exc).__name__})."
             ) from None
 
 

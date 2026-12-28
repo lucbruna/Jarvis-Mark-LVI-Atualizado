@@ -44,6 +44,17 @@ def test_ping_endpoint_is_public():
     assert r.json()["ok"] is True
 
 
+def test_android_crypto_derives_same_key_as_desktop():
+    # The phone derives its AES key with hashlib.pbkdf2_hmac; it must be
+    # byte-identical to the desktop's dashboard.server._derive_key or the
+    # PC can never decrypt a phone command (400 Decryption failed).
+    from dashboard.server import _derive_key as desktop_derive
+    from jarvis_mobile.desktop_link import AndroidAesGcm
+
+    assert AndroidAesGcm._derive_key("ABCDEFGH") == desktop_derive("ABCDEFGH")
+    assert AndroidAesGcm._to_bytes([0, 127, -128, -1]) == bytes([0, 127, 128, 255])
+
+
 def test_desktop_link_probe_accepts_valid_jarvis_discovery():
     def opener(req, timeout=0):
         assert req.full_url.endswith("/api/discovery")
