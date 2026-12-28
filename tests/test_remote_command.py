@@ -78,3 +78,19 @@ def test_internal_tools_are_not_reported_as_windows_desktop_actions():
     assert "computer_control" in DESKTOP_TOOL_NAMES
     assert "save_memory" not in DESKTOP_TOOL_NAMES
     assert "system_status" in DESKTOP_TOOL_NAMES
+
+
+def test_tool_result_classification_requires_explicit_verified_success():
+    from types import SimpleNamespace
+    from core.remote_command import classify_tool_result
+
+    def response(value):
+        return SimpleNamespace(response={"result": value})
+
+    assert classify_tool_result(response("status=done action=open_app verified=true")) == "done"
+    assert classify_tool_result(response("status=failed action=open_app reason=missing")) == "failed"
+    assert classify_tool_result(response("status=unverified action=window_control")) == "unverified"
+    assert classify_tool_result(response("status=ask action=window_control")) == "unverified"
+    assert classify_tool_result(response("Tool 'open_app' failed: not installed")) == "failed"
+    assert classify_tool_result(response("Opened Notepad.")) == "unverified"
+    assert classify_tool_result(response("Done.")) == "unverified"
