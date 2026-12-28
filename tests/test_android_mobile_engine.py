@@ -44,6 +44,16 @@ def test_mobile_engine_handles_date_time_and_unknown_commands(tmp_path):
     assert "só está disponível no Android" in engine.handle("abra o navegador").message
 
 
+def test_mobile_engine_marks_unhandled_commands_unavailable(tmp_path):
+    # Routing to the paired desktop keys off this flag, not the message text
+    # (a mojibake prefix once made the text check never match on device).
+    engine = MobileEngine(tmp_path)
+    miss = engine.handle("abra o bloco de notas")
+    assert miss.unavailable is True
+    assert "não está disponível" in miss.message
+    assert engine.handle("que horas são").unavailable is False
+
+
 def test_mobile_memory_persists_between_engine_instances(tmp_path):
     first = MobileEngine(tmp_path)
     saved = first.handle("lembre que minha cor favorita é azul")

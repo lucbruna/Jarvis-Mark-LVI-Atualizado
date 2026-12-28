@@ -12,6 +12,11 @@ from .device_actions import AndroidDeviceActions
 @dataclass(frozen=True)
 class EngineResult:
     message: str
+    # True only for the fall-through "not available locally" reply. Routing
+    # code must key off this flag, never off the message text: the text has
+    # already broken once (mojibake prefix in main.py never matched), which
+    # silently disabled every fallback that depended on it.
+    unavailable: bool = False
 
 
 class MobileEngine:
@@ -221,5 +226,6 @@ class MobileEngine:
         return EngineResult(
             "Esse comando ainda não está disponível no núcleo local. "
             "Posso ajudar com data, hora, tarefas, memória e cadastro de lembretes offline. "
-            "A inteligência online será integrada numa próxima etapa."
+            "A inteligência online será integrada numa próxima etapa.",
+            unavailable=True,
         )

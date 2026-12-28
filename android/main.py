@@ -1,6 +1,7 @@
 ﻿from __future__ import annotations
 
 import math
+import re
 import threading
 from kivy.app import App
 from kivy.clock import Clock
@@ -644,14 +645,15 @@ class JarvisMobileApp(App):
             return
         self.entry.text = ""
         lowered = command.casefold()
-        if lowered.startswith("no pc ") or lowered.startswith("no computador "):
-            desktop_command = command.split(" ", 2)[-1].strip()
+        prefix = re.match(r"no (?:pc|computador)\b[\s,:]*", lowered)
+        if prefix:
+            desktop_command = command[prefix.end():].strip()
             if desktop_command:
                 self._send_to_desktop(desktop_command)
             return
         result = self.engine.handle(command)
         self.reminder_scheduler.sync(self.engine.all_reminders())
-        if result.message.startswith("Esse comando ainda nÃ£o estÃ¡ disponÃ­vel"):
+        if getattr(result, "unavailable", False) or result.message.startswith("Esse comando ainda não está disponível"):
             # O nucleo local nao sabe executar isto (ex.: "abra o bloco de
             # notas"). Com o PC pareado, quem executa e o JARVIS do Windows -
             # nao a IA online do celular, que responde que nao tem acesso ao
