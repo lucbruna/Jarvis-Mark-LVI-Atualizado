@@ -177,11 +177,15 @@ def _recursive_update(target: dict, updates: dict) -> bool:
 def update_memory(memory_update: dict) -> dict:
     if not isinstance(memory_update, dict) or not memory_update:
         return load_memory()
-    memory = load_memory()
-    if _recursive_update(memory, memory_update):
-        save_memory(memory)
-        print(f"[Memory] 💾 Saved: {list(memory_update.keys())}")
-    return memory
+    # Keep the read/modify/write transaction under the same re-entrant lock.
+    # Locking only save_memory() still allowed concurrent updates to overwrite
+    # one another with stale snapshots.
+    with _lock:
+        memory = load_memory()
+        if _recursive_update(memory, memory_update):
+            _write_memory_file(_trim_to_limit(memory))
+            print(f"[Memory] 💾 Saved: {list(memory_update.keys())}")
+        return memory
 
 def _entry_value(entry) -> str:
     """Accept both the {'value': ..., 'updated': ...} shape and a bare string,
