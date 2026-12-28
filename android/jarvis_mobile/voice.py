@@ -6,9 +6,11 @@ from typing import Callable, Optional
 class AndroidVoice:
     """Android-native speech adapter with lifecycle and async-TTS safeguards."""
 
-    def __init__(self, on_text: Callable[[str], None], on_status: Callable[[str], None]):
+    def __init__(self, on_text: Callable[[str], None], on_status: Callable[[str], None],
+                 on_partial: Optional[Callable[[str], None]] = None):
         self.on_text = on_text
         self.on_status = on_status
+        self.on_partial = on_partial
         self._recognizer = None
         self._listener = None
         self._listening = False
@@ -100,8 +102,17 @@ class AndroidVoice:
                         Clock.schedule_once(lambda _dt: owner.on_status("NÃO ENTENDI. TENTE NOVAMENTE."), 0)
 
                 @java_method("(Landroid/os/Bundle;)V")
-                def onPartialResults(self, _results):
-                    pass
+                def onPartialResults(self, results):
+                    if not owner._listening or owner.on_partial is None:
+                        return
+                    try:
+                        choices = results.getStringArrayList(RecognizerIntent.EXTRA_RESULTS)
+                        if choices and choices.size() > 0:
+                            partial = str(choices.get(0)).strip()
+                            if partial:
+                                Clock.schedule_once(lambda _dt: owner.on_partial(partial), 0)
+                    except Exception:
+                        pass
 
                 @java_method("(ILandroid/os/Bundle;)V")
                 def onEvent(self, _event, _params):
@@ -120,6 +131,18 @@ class AndroidVoice:
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "pt-BR")
             intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            # Silence windows: defaults on many devices finalize after a
+            # ~1.5-2s pause ("possibly complete"), truncating longer
+            # requests mid-sentence and sending the fragment. Ask for
+            # conversation-length pauses instead (honored by Google's
+            # service; harmless where ignored).
+            intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, True)
+            intent.putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 7000)
+            intent.putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 10000)
+            intent.putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1000)
             self._listening = True
             self.on_status("INICIANDO MICROFONE…")
             self._recognizer.startListening(intent)

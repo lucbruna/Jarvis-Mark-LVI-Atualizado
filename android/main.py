@@ -120,6 +120,9 @@ class JarvisMobileApp(App):
         self.voice = AndroidVoice(
             on_text=lambda value: Clock.schedule_once(lambda _dt: self._on_voice(value), 0),
             on_status=lambda value: Clock.schedule_once(lambda _dt: self._status(value), 0),
+            on_partial=lambda value: Clock.schedule_once(
+                lambda _dt: setattr(self.entry, "text", value)
+                if hasattr(self, "entry") else None, 0),
         )
 
         root = BoxLayout(orientation="vertical", padding=(dp(14), dp(10)), spacing=dp(8))
