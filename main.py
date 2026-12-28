@@ -64,7 +64,9 @@ from memory.memory_manager import (
 # system_status).
 from core import inputlock, outcome, permissions, stop_all
 from core.action_loader import strip_meta
-from core.remote_command import build_remote_command_prompt, filter_tool_declarations
+from core.remote_command import (
+    DESKTOP_TOOL_NAMES, build_remote_command_prompt, filter_tool_declarations,
+)
 from actions.screen_processor  import _capture_camera, _capture_screen
 from actions.system_monitor    import SystemMonitor, get_system_status
 from actions.proactive         import ProactiveEngine
@@ -681,6 +683,7 @@ class JarvisLive:
         # Serialize remote commands and correlate only final assistant transcripts.
         self._active_remote_command_id: str | None = None
         self._active_remote_command_tool_calls: list[str] = []
+        self._active_remote_command_desktop_tools: set[str] = set()
         self._remote_command_done_event = asyncio.Event()
 
         self._enhanced_live = True  # proactive audio; auto-disabled if the server rejects it
@@ -2208,7 +2211,9 @@ class JarvisLive:
                         for fc in response.tool_call.function_calls:
                             print(f"[JARVIS] 📞 {fc.name}")
                             _remote_id = self._active_remote_command_id
-                            if _remote_id and fc.name not in self._active_remote_command_tool_calls:
+                            if (_remote_id
+                                    and fc.name in self._active_remote_command_desktop_tools
+                                    and fc.name not in self._active_remote_command_tool_calls):
                                 self._active_remote_command_tool_calls.append(fc.name)
                                 if self._dashboard:
                                     self._dashboard._command_status.update(
@@ -2742,6 +2747,9 @@ class JarvisLive:
                     tool.get("name", "") for tool in available_declarations
                     if isinstance(tool, dict)
                 }
+                self._active_remote_command_desktop_tools = (
+                    available_tools & DESKTOP_TOOL_NAMES
+                )
                 remote_prompt = build_remote_command_prompt(text, available_tools)
                 await self.session.send_client_content(
                     turns={"role": "user", "parts": [{"text": remote_prompt}]},
