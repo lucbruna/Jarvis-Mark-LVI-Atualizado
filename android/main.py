@@ -24,6 +24,7 @@ from jarvis_mobile.command_notifications import AndroidCommandNotifier
 from jarvis_mobile.desktop_task_service import AndroidDesktopTaskService
 from jarvis_mobile.online import OnlineAssistant, OnlineAssistantError
 from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
+from jarvis_mobile.command_routing import should_route_unhandled_to_desktop
 from jarvis_mobile.lumen_renderer import LumenFieldGPU as LumenField
 
 
@@ -651,6 +652,12 @@ class JarvisMobileApp(App):
             return
         result = self.engine.handle(command)
         self.reminder_scheduler.sync(self.engine.all_reminders())
+        if should_route_unhandled_to_desktop(
+                result.message, desktop_connected=self.desktop_link is not None):
+            # The paired PC is the execution target for commands the mobile core
+            # cannot perform. Do this before the optional chat-only online AI.
+            self._send_to_desktop(command)
+            return
         if result.message.startswith("Esse comando ainda não está disponível") and self.online_assistant:
             self._ask_online(command)
             return
