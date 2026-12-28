@@ -5,6 +5,8 @@ import math
 import os
 import re
 import threading
+import time
+import traceback
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.window import Window
@@ -98,6 +100,15 @@ class JarvisMobileApp(App):
         self.desktop_url = _saved_desktop.get("base_url", "") if _saved_desktop else ""
         self._has_saved_desktop = _saved_desktop is not None
         self._desktop_restore_lock = threading.Lock()
+
+        try:
+            import faulthandler as _fh
+            self._faulthandler_file = open(
+                os.path.join(self.user_data_dir, "faulthandler.txt"),
+                "a", encoding="utf-8")
+            _fh.enable(file=self._faulthandler_file)
+        except Exception:
+            pass
         self.desktop_busy = False
         self.reminder_scheduler = AndroidReminderScheduler(
             on_status=lambda value: Clock.schedule_once(lambda _dt: self._status(value), 0)
@@ -262,6 +273,27 @@ class JarvisMobileApp(App):
         # closed the app on this build, while the same restore inside the
         # send worker (the pattern pairing already used) was stable.
 
+        # Diagnostic: surface the previous run's last breadcrumb / crash.
+        try:
+            _diag = ""
+            _p = self._crash_log_path()
+            if os.path.exists(_p):
+                with open(_p, encoding="utf-8", errors="replace") as _fh:
+                    _diag = _fh.read()
+            _fh_path = os.path.join(self.user_data_dir, "faulthandler.txt")
+            if os.path.exists(_fh_path):
+                with open(_fh_path, encoding="utf-8", errors="replace") as _fh:
+                    _fh_txt = _fh.read()
+                if _fh_txt.strip():
+                    _diag += "\n--- faulthandler ---\n" + _fh_txt[-1500:]
+            if "EXC " in _diag or "faulthandler" in _diag:
+                _tail = "\n".join(_diag.strip().splitlines()[-6:])
+                Clock.schedule_once(
+                    lambda _dt, _t=_tail: self._append_exchange(
+                        "Registro do erro anterior", _t[:900]), 0)
+        except Exception:
+            pass
+
     def on_pause(self):
         # Voice capture and speech output are foreground-only; never keep the
         # microphone open after the user leaves the Jarvis screen.
@@ -298,7 +330,7 @@ class JarvisMobileApp(App):
         self._status("ESCUTANDO COMANDO DE VOZ")
         self.voice.listen()
 
-    def _on_voice(self, value):
+    def _on_voice_inner(self, value):
         text = str(value or "").strip()
         if not text:
             self._status("NENHUMA FALA DETECTADA")
@@ -313,8 +345,15 @@ class JarvisMobileApp(App):
         self.response_label.text = str(answer)
 
     def _quick_command(self, command):
+        try:
+            self._quick_command_inner(command)
+        except Exception as exc:
+            self._report_crash("_quick_command", exc)
+
+    def _quick_command_inner(self, command):
         self.reactor_core.set_mode("THINKING")
         result = self.engine.handle(command)
+        self._log_step(f"engine -> unavailable={getattr(result, 'unavailable', '?')}")
         self.reminder_scheduler.sync(self.engine.all_reminders())
         self._append_exchange(command, result.message)
         self.voice.speak(result.message)
@@ -427,6 +466,57 @@ class JarvisMobileApp(App):
     # phone mint fresh sessions after app/PC restarts without a new code;
     # the PIN is kept only as a fallback for desktops that predate
     # persistent pairing. "DESCONECTAR" in the PC popup wipes the file.
+
+
+    # ── crash diagnostics (temporary but harmless) ────────────────────────
+    # Any exception escaping a Kivy callback closes the app silently; these
+    # wrappers turn failures into on-screen text + a breadcrumb log in
+    # user_data_dir/crash_log.txt, and faulthandler captures native faults.
+
+    def _crash_log_path(self):
+        return os.path.join(self.user_data_dir, "crash_log.txt")
+
+    def _log_step(self, msg):
+        try:
+            with open(self._crash_log_path(), "a", encoding="utf-8") as fh:
+                fh.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
+        except Exception:
+            pass
+
+    def _report_crash(self, where, exc):
+        try:
+            self._log_step(f"EXC {where}: {exc!r}\n{traceback.format_exc()}")
+        except Exception:
+            pass
+        try:
+            self._append_exchange(f"Erro em {where}", f"{type(exc).__name__}: {exc}")
+        except Exception:
+            pass
+        try:
+            self._status("ERRO REGISTRADO • VEJA O FEED")
+        except Exception:
+            pass
+
+    def _safe_cb(self, fn):
+        def _wrapped(_dt):
+            try:
+                fn(_dt)
+            except Exception as exc:
+                self._report_crash("callback", exc)
+        return _wrapped
+
+    def _send(self):
+        self._log_step("_send begin")
+        try:
+            self._send_inner()
+        except Exception as exc:
+            self._report_crash("_send", exc)
+
+    def _on_voice(self, value):
+        try:
+            self._on_voice_inner(value)
+        except Exception as exc:
+            self._report_crash("_on_voice", exc)
 
     def _desktop_state_path(self):
         return os.path.join(self.user_data_dir, "desktop_link.json")
@@ -581,7 +671,7 @@ class JarvisMobileApp(App):
                     self._save_desktop_state(link)
                     self._status("PC CONECTADO • SINCRONIZAÇÃO FIXA")
                     popup.dismiss()
-                Clock.schedule_once(finish, 0)
+                Clock.schedule_once(self._safe_cb(finish), 0)
 
             threading.Thread(target=worker, daemon=True, name="jarvis-desktop-pair").start()
 
@@ -630,7 +720,9 @@ class JarvisMobileApp(App):
                         "o modo móvel continua disponível.")
                 self.desktop_link = link
                 self._save_desktop_state(link)
+                self._log_step('worker: before send_command')
                 command_id = link.send_command(command)
+                self._log_step(f'worker: sent {command_id}')
                 command_status = link.wait_for_command(command_id, timeout=150.0)
                 if command_status.get("status") == "completed":
                     # Native notification works independently of Kivy's UI clock.
@@ -682,7 +774,7 @@ class JarvisMobileApp(App):
                         "O comando foi recebido pelo PC e continua aguardando processamento. Você pode continuar usando o Jarvis móvel."
                     )
                     self._status("COMANDO NA FILA DO PC")
-            Clock.schedule_once(finish, 0)
+            Clock.schedule_once(self._safe_cb(finish), 0)
 
         threading.Thread(target=worker, daemon=True, name="jarvis-desktop-command").start()
 
@@ -747,8 +839,9 @@ class JarvisMobileApp(App):
 
         threading.Thread(target=worker, daemon=True, name="jarvis-online-ai").start()
 
-    def _send(self):
+    def _send_inner(self):
         command = self.entry.text.strip()
+        self._log_step(f"_send_inner cmd={command[:60]!r}")
         if not command:
             return
         self.entry.text = ""
