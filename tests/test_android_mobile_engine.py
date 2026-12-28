@@ -436,3 +436,22 @@ def test_local_commands_only_match_allowlisted_phrases():
     assert comando_local("abrir configurações de Wi-Fi") == ("abrir_configuracao", {"painel": "wifi"})
     assert comando_local("abrir spotify") is None
     assert comando_local("abrir whatsapp; rm -rf /") is None
+
+
+def test_unhandled_mobile_commands_route_to_connected_desktop_before_chat_ai():
+    from jarvis_mobile.command_routing import should_route_unhandled_to_desktop
+
+    unsupported = "Esse comando ainda não está disponível no núcleo local."
+    assert should_route_unhandled_to_desktop(unsupported, desktop_connected=True)
+    assert not should_route_unhandled_to_desktop(unsupported, desktop_connected=False)
+
+
+def test_supported_mobile_commands_stay_on_android_even_when_pc_is_connected():
+    from jarvis_mobile.command_routing import should_route_unhandled_to_desktop
+
+    assert not should_route_unhandled_to_desktop(
+        "Tarefa salva neste celular: comprar pilhas", desktop_connected=True
+    )
+    assert not should_route_unhandled_to_desktop(
+        "Agora são 13:00.", desktop_connected=True
+    )
