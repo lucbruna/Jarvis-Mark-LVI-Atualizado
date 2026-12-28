@@ -455,3 +455,43 @@ def test_supported_mobile_commands_stay_on_android_even_when_pc_is_connected():
     assert not should_route_unhandled_to_desktop(
         "Agora são 13:00.", desktop_connected=True
     )
+
+
+def test_android_crypto_converts_python_bytes_to_signed_java_byte_array():
+    from jarvis_mobile.desktop_link import AndroidAesGcm
+
+    factory_calls = []
+
+    def fake_jarray(kind):
+        factory_calls.append(kind)
+        return lambda values: list(values)
+
+    result = AndroidAesGcm._java_byte_array(
+        fake_jarray, bytes([0, 127, 128, 255])
+    )
+
+    assert factory_calls == ["b"]
+    assert result == [0, 127, -128, -1]
+
+
+def test_android_crypto_error_reports_safe_stage_without_secrets(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from jarvis_mobile.desktop_link import AndroidAesGcm, DesktopLinkError
+
+    def unavailable_class(_name):
+        raise RuntimeError("provider detail must not be exposed")
+
+    monkeypatch.setitem(
+        sys.modules, "jnius", SimpleNamespace(autoclass=unavailable_class)
+    )
+
+    with pytest.raises(DesktopLinkError) as caught:
+        AndroidAesGcm().encrypt("ABCDEFGH", "mensagem privada")
+
+    message = str(caught.value)
+    assert "carregamento do provedor Java" in message
+    assert "RuntimeError" in message
+    assert "ABCDEFGH" not in message
+    assert "mensagem privada" not in message
+    assert "provider detail" not in message
