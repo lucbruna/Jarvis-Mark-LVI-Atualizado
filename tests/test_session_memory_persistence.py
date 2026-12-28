@@ -1,5 +1,7 @@
 """Regression tests for durable session-memory writes."""
 import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 
@@ -45,3 +47,29 @@ def test_pop_last_session_uses_atomic_store_writer(monkeypatch, tmp_path):
 
     assert popped["summary"] == "saved session"
     assert json.loads(store.read_text(encoding="utf-8"))["sessions"] == []
+
+
+def test_concurrent_memory_updates_do_not_overwrite_each_other(monkeypatch, tmp_path):
+    store = tmp_path / "long_term.json"
+    monkeypatch.setattr(memory_manager, "MEMORY_PATH", store)
+    workers = 16
+    barrier = Barrier(workers)
+
+    def update(index):
+        barrier.wait()
+        memory_manager.update_memory({
+            "notes": {f"parallel_{index}": f"value_{index}"}
+        })
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(update, range(workers)))
+
+    data = json.loads(store.read_text(encoding="utf-8"))
+    assert {
+        key: entry["value"]
+        for key, entry in data["notes"].items()
+        if key.startswith("parallel_")
+    } == {
+        f"parallel_{index}": f"value_{index}"
+        for index in range(workers)
+    }
