@@ -1589,14 +1589,9 @@ class JarvisLive:
             # that carries neither comes back as the same object, so what
             # Gemini receives is unchanged from the previous release.
             tools=[{"function_declarations": strip_meta(_all_decls)}],
-            # Asks the server to issue session-resumption handles. Enabled but
-            # NOT yet used: no handle is captured from the resumption update and
-            # none is passed back here, so a reconnect starts a fresh session
-            # rather than continuing the old one. Left on because the handles
-            # cost nothing and are the prerequisite for doing it properly.
-            # Hand back the handle captured from the last session_resumption
-            # update. `handle=None` is exactly the old behaviour (ask for
-            # handles, start fresh), so the first connect of a run is unchanged.
+            # Ask the server for session-resumption handles and pass back the
+            # latest resumable handle captured by the receive loop. A first
+            # connection has no handle; reconnects can continue the same session.
             session_resumption=types.SessionResumptionConfig(
                 handle=self._resume_handle
             ),
