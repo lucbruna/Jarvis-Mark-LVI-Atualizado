@@ -423,14 +423,14 @@ class JarvisMobileApp(App):
         )
         pin = TextInput(
             text="", multiline=False, password=True, size_hint_y=None,
-            height=dp(43), hint_text="CÃ³digo temporÃ¡rio de 8 caracteres",
+            height=dp(43), hint_text="Codigo temporario de 8 caracteres",
         )
-        panel.add_widget(Label(text="ENDEREÃ‡O HTTPS DO PC", size_hint_y=None, height=dp(18)))
+        panel.add_widget(Label(text="ENDERECO DO PC", size_hint_y=None, height=dp(18)))
         panel.add_widget(address)
-        panel.add_widget(Label(text="CÃ“DIGO DE PAREAMENTO", size_hint_y=None, height=dp(18)))
+        panel.add_widget(Label(text="CODIGO DE PAREAMENTO", size_hint_y=None, height=dp(18)))
         panel.add_widget(pin)
         panel.add_widget(Label(
-            text="Gere o cÃ³digo em Remote Control no PC. O certificado HTTPS precisa ser confiÃ¡vel no Android.",
+            text="Gere o codigo em Remote Control no PC. Use a URL mostrada no PC (HTTP 8000 ou HTTPS 8001).",
             size_hint_y=None, height=dp(48), font_size="10sp",
         ))
         buttons = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))

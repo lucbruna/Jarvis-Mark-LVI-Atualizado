@@ -142,6 +142,21 @@ class DesktopLink:
                 raise DesktopLinkError("Resposta do PC excedeu o limite permitido.")
             result = json.loads(raw.decode("utf-8"))
         except HTTPError as exc:
+            if exc.code in (307, 308):
+                loc = exc.headers.get("Location") if exc.headers else None
+                if loc:
+                    request = Request(loc, data=body, headers=headers, method=method)
+                    try:
+                        with self.opener(request, **kwargs) as response:
+                            raw = response.read(65537)
+                        if len(raw) > 65536:
+                            raise DesktopLinkError("Resposta do PC excedeu o limite permitido.")
+                        result = json.loads(raw.decode("utf-8"))
+                        if not isinstance(result, dict):
+                            raise DesktopLinkError("Formato de resposta inesperado do PC.")
+                        return result
+                    except Exception:
+                        pass
             if exc.code in (401, 403):
                 raise DesktopLinkError("Pareamento recusado ou sessao expirada.") from None
             if exc.code == 429:
