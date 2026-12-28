@@ -612,7 +612,7 @@ class JarvisMobileApp(App):
         generation = self.online_generation
         history = list(self.online_history)
         self._append_exchange(command, "Consultando IA online...")
-        self._status("CONSULTANDO IA ONLINE...")")
+        self._status("CONSULTANDO IA ONLINE...")
 
         def worker():
             try:
