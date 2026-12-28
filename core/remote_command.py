@@ -25,6 +25,8 @@ _DESKTOP_TOOL_GUIDANCE = {
     "system_status": "system_status reads the current PC status.",
 }
 
+DESKTOP_TOOL_NAMES = frozenset(_DESKTOP_TOOL_GUIDANCE)
+
 
 def filter_tool_declarations(declarations: Iterable[dict], engine_caps: dict | None) -> list[dict]:
     """Keep only tools the selected conversation engine can actually serve.
