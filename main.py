@@ -1019,8 +1019,48 @@ class JarvisLive:
         a weak one, and a task collected mid-run simply never finishes."""
         tasks = self.__dict__.setdefault("_bg_tasks", set())
         tasks.add(task)
-        task.add_done_callback(tasks.discard)
+
+        def _done(t: asyncio.Task, _tasks=tasks) -> None:
+            _tasks.discard(t)
+            # A background task that dies quietly (the dashboard server did
+            # exactly this under pythonw) looks like "the feature is off"
+            # with nothing to act on. Surface the exception instead.
+            if not t.cancelled() and t.exception() is not None:
+                print(f"[JARVIS] Background task failed: {t.exception()!r}")
+                traceback.print_exception(t.exception())
+
+        task.add_done_callback(_done)
         return task
+
+    async def _serve_dashboard(self) -> None:
+        """Supervise the dashboard server for the whole run.
+
+        serve() returning normally means the port is taken (_bind_error says
+        so, and the Remote Control popup shows it) — retrying would just
+        fight whoever holds the port. Any other exit — an exception, or the
+        listener dying when the network flaps at boot — is logged on screen
+        and retried, because a phone reporting "connection refused" against
+        a JARVIS that looks alive is otherwise undiagnosable.
+        """
+        while True:
+            try:
+                await self._dashboard.serve()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                traceback.print_exc()
+                self.ui.write_log(
+                    f"SYS: Dashboard caiu ({type(e).__name__}: {e}) — reiniciando.")
+                await asyncio.sleep(2)
+                continue
+            bind_error = getattr(self._dashboard, "_bind_error", "")
+            if bind_error:
+                print(f"[Dashboard] {bind_error}")
+                self.ui.write_log(f"SYS: Dashboard indisponível — {bind_error}")
+                return
+            print("[Dashboard] Server exited unexpectedly — restarting.")
+            self.ui.write_log("SYS: Dashboard encerrou — reiniciando.")
+            await asyncio.sleep(2)
 
     async def _wrap_up(self) -> None:
         try:
@@ -2921,11 +2961,15 @@ class JarvisLive:
             from dashboard.server import DashboardServer
             self._dashboard = DashboardServer()
             self._dashboard.set_connect_callback(self._on_phone_connected)
-            self._keep_task(asyncio.create_task(self._dashboard.serve()))
+            self._keep_task(asyncio.create_task(self._serve_dashboard()))
             # Runs for the whole lifetime, not just inside an active session
             self._keep_task(asyncio.create_task(self._process_dashboard_commands()))
         except Exception as e:
+            traceback.print_exc()
             print(f"[Dashboard] Disabled: {e}")
+            self.ui.write_log(
+                f"SYS: Dashboard desativado ({type(e).__name__}: {e}) — "
+                "o APK não consegue conectar ao PC.")
             self._dashboard = None
 
         while True:

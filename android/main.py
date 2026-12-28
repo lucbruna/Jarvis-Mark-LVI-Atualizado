@@ -651,8 +651,18 @@ class JarvisMobileApp(App):
             return
         result = self.engine.handle(command)
         self.reminder_scheduler.sync(self.engine.all_reminders())
-        if result.message.startswith("Esse comando ainda nÃ£o estÃ¡ disponÃ­vel") and self.online_assistant:
-            self._ask_online(command)
+        if result.message.startswith("Esse comando ainda nÃ£o estÃ¡ disponÃ­vel"):
+            # O nucleo local nao sabe executar isto (ex.: "abra o bloco de
+            # notas"). Com o PC pareado, quem executa e o JARVIS do Windows -
+            # nao a IA online do celular, que responde que nao tem acesso ao
+            # computador. Sem PC pareado, mantem o fallback online anterior.
+            if self.desktop_link is not None:
+                self._send_to_desktop(command)
+            elif self.online_assistant:
+                self._ask_online(command)
+            else:
+                self._append_exchange(command, result.message)
+                self.voice.speak(result.message)
             return
         self._append_exchange(command, result.message)
         self.voice.speak(result.message)

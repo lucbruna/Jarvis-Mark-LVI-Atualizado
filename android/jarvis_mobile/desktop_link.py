@@ -67,7 +67,11 @@ class DesktopLink:
     def normalize_base_url(base_url: str) -> str:
         base = (base_url or "").strip().rstrip("/")
         if base and "://" not in base:
-            base = "https://" + base
+            # Bare "IP:port" (the format the PC shows for manual entry):
+            # the dashboard HTTPS port is 8001; anything else defaults to the
+            # plain-HTTP LAN port, the desktop's out-of-the-box mode.
+            bare_port = base.rsplit(":", 1)[-1] if ":" in base else ""
+            base = ("https://" if bare_port == "8001" else "http://") + base
         parsed = urlparse(base)
         if (parsed.scheme not in ("https", "http") or not parsed.hostname or parsed.username
                 or parsed.password or parsed.query or parsed.fragment):
