@@ -96,6 +96,8 @@ class JarvisMobileApp(App):
         self.desktop_link = None
         _saved_desktop = self._load_desktop_state()
         self.desktop_url = _saved_desktop.get("base_url", "") if _saved_desktop else ""
+        self._has_saved_desktop = _saved_desktop is not None
+        self._desktop_restore_lock = threading.Lock()
         self.desktop_busy = False
         self.reminder_scheduler = AndroidReminderScheduler(
             on_status=lambda value: Clock.schedule_once(lambda _dt: self._status(value), 0)
@@ -254,26 +256,11 @@ class JarvisMobileApp(App):
         # Avoid racing two Android permission dialogs during startup.
         if not reminders:
             self.command_notifier.prepare()
-        # Fixed sync: a previously paired PC reconnects by itself, no new
-        # code to type. Failure just means "not reachable right now"; the
-        # saved pairing stays for the next attempt (startup or first send).
-        saved = self._load_desktop_state()
-        if saved:
-            def _reconnect_worker():
-                link = self._restore_desktop_link(saved)
-
-                def _finish(_dt):
-                    if link is not None:
-                        self.desktop_link = link
-                        self.desktop_url = link.base_url
-                        self._status("PC RECONECTADO • SINCRONIZAÇÃO FIXA")
-                    else:
-                        self._status("PC SALVO • AGUARDANDO O COMPUTADOR")
-
-                Clock.schedule_once(_finish, 0)
-
-            threading.Thread(target=_reconnect_worker, daemon=True,
-                             name="jarvis-desktop-reconnect").start()
+        # Fixed sync: a previously paired PC reconnects lazily on the first
+        # desktop-routed command (inside that send's worker thread). No
+        # startup network thread: one racing the UI/voice path on startup
+        # closed the app on this build, while the same restore inside the
+        # send worker (the pattern pairing already used) was stable.
 
     def on_pause(self):
         # Voice capture and speech output are foreground-only; never keep the
@@ -445,6 +432,7 @@ class JarvisMobileApp(App):
         return os.path.join(self.user_data_dir, "desktop_link.json")
 
     def _save_desktop_state(self, link):
+        self._has_saved_desktop = True
         try:
             with open(self._desktop_state_path(), "w", encoding="utf-8") as fh:
                 json.dump({
@@ -453,7 +441,7 @@ class JarvisMobileApp(App):
                     "token": link.token,
                     "device_token": link.device_token,
                 }, fh)
-        except OSError as exc:
+        except Exception as exc:
             print(f"[Jarvis Mobile] save desktop pairing: {exc}")
 
     def _load_desktop_state(self):
@@ -465,12 +453,22 @@ class JarvisMobileApp(App):
             return None
 
     def _clear_desktop_state(self):
+        self._has_saved_desktop = False
         try:
             os.remove(self._desktop_state_path())
         except OSError:
             pass
 
     def _restore_desktop_link(self, state=None):
+        # Serialize restores: a send-triggered restore must never race a
+        # second one (double device-login + interleaved state writes).
+        lock = getattr(self, "_desktop_restore_lock", None)
+        if lock is None:
+            lock = self._desktop_restore_lock = threading.Lock()
+        with lock:
+            return self._restore_desktop_link_locked(state)
+
+    def _restore_desktop_link_locked(self, state=None):
         """Rebuild a live DesktopLink from saved state, or None (call from a worker thread)."""
         state = state if state is not None else self._load_desktop_state()
         if not state or not state.get("base_url"):
@@ -591,11 +589,21 @@ class JarvisMobileApp(App):
         popup.open()
 
     def _send_to_desktop(self, command):
+        # Never let a send-path failure escape into Kivy's main loop: an
+        # unhandled exception there closes the whole app.
+        try:
+            self._send_to_desktop_inner(command)
+        except Exception as exc:
+            print(f"[Jarvis Mobile] send to desktop failed: {exc!r}")
+            self.desktop_busy = False
+            self._status("ERRO AO ENVIAR AO PC")
+
+    def _send_to_desktop_inner(self, command):
         if self.desktop_busy:
             self._status("AGUARDE A CONEXÃO COM O PC")
             return
         link = self.desktop_link
-        if link is None and not self._load_desktop_state():
+        if link is None and not getattr(self, "_has_saved_desktop", False):
             message = "PC não conectado. Use o botão PC para parear; o modo móvel continua disponível."
             self._append_exchange(command, message)
             self._status("PC DESCONECTADO • COMANDO NÃO ENVIADO")
@@ -758,7 +766,7 @@ class JarvisMobileApp(App):
             # notas"). Com o PC pareado, quem executa e o JARVIS do Windows -
             # nao a IA online do celular, que responde que nao tem acesso ao
             # computador. Sem PC pareado, mantem o fallback online anterior.
-            if self.desktop_link is not None or self._load_desktop_state():
+            if self.desktop_link is not None or getattr(self, "_has_saved_desktop", False):
                 self._send_to_desktop(command)
             elif self.online_assistant:
                 self._ask_online(command)
