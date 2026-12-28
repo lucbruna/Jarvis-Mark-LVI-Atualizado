@@ -2195,6 +2195,8 @@ class JarvisLive:
                                 )
                                 self._active_remote_command_id = None
                                 self._active_remote_command_tool_calls = []
+
+                                self._active_remote_command_desktop_tools = set()
                                 self._remote_command_done_event.set()
 
                             if self._vision_close_pending:
@@ -2733,6 +2735,8 @@ class JarvisLive:
                 if command_id:
                     self._active_remote_command_id = command_id
                     self._active_remote_command_tool_calls = []
+
+                    self._active_remote_command_desktop_tools = set()
                     self._remote_command_done_event.clear()
                 # Match the exact declarations this engine can receive. A
                 # pipeline provider may not support tools or vision even when
@@ -2774,6 +2778,8 @@ class JarvisLive:
                         if self._active_remote_command_id == command_id:
                             self._active_remote_command_id = None
                         self._active_remote_command_tool_calls = []
+
+                        self._active_remote_command_desktop_tools = set()
             except asyncio.TimeoutError:
                 pass
             except Exception as e:
@@ -2784,6 +2790,8 @@ class JarvisLive:
                     if self._active_remote_command_id == command_id:
                         self._active_remote_command_id = None
                         self._active_remote_command_tool_calls = []
+
+                        self._active_remote_command_desktop_tools = set()
                         self._remote_command_done_event.set()
                 print(f"[Dashboard] Command error: {e}")
                 await asyncio.sleep(0.5)
