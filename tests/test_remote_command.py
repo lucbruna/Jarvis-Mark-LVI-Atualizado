@@ -69,3 +69,12 @@ def test_tool_declarations_match_engine_capabilities():
     assert filter_tool_declarations(
         declarations, {"tools": False, "vision": True}
     ) == []
+
+
+def test_internal_tools_are_not_reported_as_windows_desktop_actions():
+    from core.remote_command import DESKTOP_TOOL_NAMES
+
+    assert "open_app" in DESKTOP_TOOL_NAMES
+    assert "computer_control" in DESKTOP_TOOL_NAMES
+    assert "save_memory" not in DESKTOP_TOOL_NAMES
+    assert "system_status" in DESKTOP_TOOL_NAMES
