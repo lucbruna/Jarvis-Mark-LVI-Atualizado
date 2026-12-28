@@ -66,6 +66,7 @@ from core import inputlock, outcome, permissions, stop_all
 from core.action_loader import strip_meta
 from core.remote_command import (
     DESKTOP_TOOL_NAMES, build_remote_command_prompt, filter_tool_declarations,
+    classify_tool_result,
 )
 from actions.screen_processor  import _capture_camera, _capture_screen
 from actions.system_monitor    import SystemMonitor, get_system_status
@@ -2182,14 +2183,40 @@ class JarvisLive:
                             if (_remote_id and full_out and not response.tool_call
                                     and self._dashboard):
                                 _tools_used = list(self._active_remote_command_tool_calls)
-                                _tool_note = (
-                                    "Ferramentas acionadas no Windows: "
-                                    + ", ".join(_tools_used) + "."
-                                    if _tools_used else
-                                    "Nenhuma ferramenta do Windows foi acionada nesta solicitação."
-                                )
+                                _tool_outcomes = list(getattr(
+                                    self, "_active_remote_command_tool_outcomes", []
+                                ))
+                                _failed_tools = [name for name, state in _tool_outcomes
+                                                if state == "failed"]
+                                _unverified_tools = [name for name, state in _tool_outcomes
+                                                     if state != "done"]
+                                if _failed_tools:
+                                    _terminal_status = "failed"
+                                    _tool_note = (
+                                        "Falha reportada por ferramenta do Windows: "
+                                        + ", ".join(dict.fromkeys(_failed_tools)) + "."
+                                    )
+                                elif not _tools_used:
+                                    _terminal_status = "completed"
+                                    _tool_note = (
+                                        "Resposta recebida, mas nenhuma ferramenta de "
+                                        "controle do Windows foi acionada; execução não confirmada."
+                                    )
+                                elif _unverified_tools:
+                                    _terminal_status = "completed"
+                                    _tool_note = (
+                                        "Ferramenta(s) acionada(s), mas sem confirmação "
+                                        "estruturada de sucesso: "
+                                        + ", ".join(dict.fromkeys(_unverified_tools)) + "."
+                                    )
+                                else:
+                                    _terminal_status = "completed"
+                                    _tool_note = (
+                                        "Execução confirmada pelas ferramentas: "
+                                        + ", ".join(dict.fromkeys(_tools_used)) + "."
+                                    )
                                 self._dashboard._command_status.update(
-                                    _remote_id, "completed",
+                                    _remote_id, _terminal_status,
                                     "Resposta final recebida do Jarvis no Windows. " + _tool_note,
                                     response=full_out,
                                 )
@@ -2223,6 +2250,14 @@ class JarvisLive:
                                         f"Executando ferramenta no Windows: {fc.name}.",
                                     )
                             fr = await self._execute_tool(fc)
+                            if (_remote_id
+                                    and fc.name in self._active_remote_command_desktop_tools):
+                                _state = classify_tool_result(fr)
+                                _outcomes = getattr(
+                                    self, "_active_remote_command_tool_outcomes", None
+                                )
+                                if _outcomes is not None:
+                                    _outcomes.append((fc.name, _state))
                             fn_responses.append(fr)
                         await self.session.send_tool_response(
                             function_responses=fn_responses
@@ -2735,7 +2770,7 @@ class JarvisLive:
                 if command_id:
                     self._active_remote_command_id = command_id
                     self._active_remote_command_tool_calls = []
-
+                    self._active_remote_command_tool_outcomes = []
                     self._active_remote_command_desktop_tools = set()
                     self._remote_command_done_event.clear()
                 # Match the exact declarations this engine can receive. A
