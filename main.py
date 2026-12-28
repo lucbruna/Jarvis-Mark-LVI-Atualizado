@@ -63,6 +63,7 @@ from memory.memory_manager import (
 # (screen_process, close_camera, save_memory, manage_monitor, shutdown_jarvis,
 # system_status).
 from core import inputlock, outcome, permissions, stop_all
+from core.session_resumption import is_resumption_rejection
 from core.action_loader import strip_meta
 from actions.screen_processor  import _capture_camera, _capture_screen
 from actions.system_monitor    import SystemMonitor, get_system_status
@@ -670,6 +671,8 @@ class JarvisLive:
         # conversation that never ends never produces a summary, and the
         # "yesterday we talked about…" line silently disappears.
         self._resume_handle: str | None = None
+        # Bounded transcript context used only if Gemini rejects a resume handle.
+        self._resume_fallback_context: str | None = None
         self._turn_done_event: asyncio.Event | None = None
         self._dashboard     = None
         self._briefing_sent    = False          # morning briefing fires once per process
@@ -1564,6 +1567,14 @@ class JarvisLive:
         parts = [time_ctx, identity_ctx]
         if mem_str:
             parts.append(mem_str)
+        if self._resume_fallback_context:
+            parts.append(
+                "[RECENT CONVERSATION CONTEXT — SESSION RESUMPTION WAS UNAVAILABLE]\n"
+                "The following is a short transcript from immediately before the connection loss. "
+                "Use it only to preserve conversational continuity. Do not repeat or re-execute "
+                "previous actions unless the user asks.\n"
+                + self._resume_fallback_context
+            )
         parts.append(sys_prompt)
 
         cfg = dict(
@@ -1578,14 +1589,9 @@ class JarvisLive:
             # that carries neither comes back as the same object, so what
             # Gemini receives is unchanged from the previous release.
             tools=[{"function_declarations": strip_meta(_all_decls)}],
-            # Asks the server to issue session-resumption handles. Enabled but
-            # NOT yet used: no handle is captured from the resumption update and
-            # none is passed back here, so a reconnect starts a fresh session
-            # rather than continuing the old one. Left on because the handles
-            # cost nothing and are the prerequisite for doing it properly.
-            # Hand back the handle captured from the last session_resumption
-            # update. `handle=None` is exactly the old behaviour (ask for
-            # handles, start fresh), so the first connect of a run is unchanged.
+            # Ask the server for session-resumption handles and pass back the
+            # latest resumable handle captured by the receive loop. A first
+            # connection has no handle; reconnects can continue the same session.
             session_resumption=types.SessionResumptionConfig(
                 handle=self._resume_handle
             ),
@@ -2989,6 +2995,9 @@ class JarvisLive:
                     session.send_client_content = _send_and_arm
 
                     self.session          = session
+                    # The fresh session has accepted its config; continuity context
+                    # has now been handed to the model and need not be sent again.
+                    self._resume_fallback_context = None
                     self.audio_in_queue   = asyncio.Queue()
                     self.out_queue        = asyncio.Queue(maxsize=200)
                     self._turn_done_event = asyncio.Event()
@@ -3123,14 +3132,15 @@ class JarvisLive:
                 # assistant would never come back at all: the feature meant to
                 # survive a reconnect would be the thing preventing one. Drop it
                 # once and let the next attempt start clean.
-                if _resumed_with and (
-                    "resum" in str(e).lower()
-                    or "handle" in str(e).lower()
-                    or "INVALID_ARGUMENT" in str(e)
-                    or "NOT_FOUND" in str(e)
-                ):
+                if _resumed_with and is_resumption_rejection(e):
                     print("[JARVIS] 🔗 Resumption handle rejected — starting a fresh session")
-                    self.ui.write_log("SYS: Could not restore the conversation — starting fresh.")
+                    self.ui.write_log(
+                        "SYS: Gemini could not resume this session — reconnecting with recent context."
+                    )
+                    # Keep only a small, in-memory transcript tail. The next fresh
+                    # session receives it as continuity context, not as new commands.
+                    _recent = self._session_log[-12:]
+                    self._resume_fallback_context = "\n".join(_recent)[-7000:] if _recent else None
                     self._resume_handle = None
                     self._conn_backoff = 0
                     continue
