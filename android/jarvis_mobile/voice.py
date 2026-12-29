@@ -149,7 +149,19 @@ class AndroidVoice:
             self._recognizer.startListening(intent)
         except Exception as exc:
             self._listening = False
-            self.on_status("NÃO FOI POSSÍVEL INICIAR O MICROFONE")
+            # Release a native recognizer after a failed start; Android may
+            # otherwise retain a broken instance and reject every later tap.
+            try:
+                if self._recognizer is not None:
+                    self._recognizer.cancel()
+                    self._recognizer.destroy()
+            except Exception as cleanup_exc:
+                print(f"[Jarvis Mobile] recognizer cleanup after start failure: {cleanup_exc}")
+            finally:
+                self._recognizer = None
+                self._listener = None
+            detail = " ".join(str(exc).split())[:110] or exc.__class__.__name__
+            self.on_status("FALHA AO INICIAR MICROFONE: " + detail)
             print(f"[Jarvis Mobile] speech recognition error: {exc}")
 
     @staticmethod
