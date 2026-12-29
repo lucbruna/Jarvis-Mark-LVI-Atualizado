@@ -13,6 +13,7 @@ class AndroidVoice:
         self.on_partial = on_partial
         self._recognizer = None
         self._listener = None
+        self._cleanup_runnable = None
         self._listening = False
         self._start_pending = False
         self._start_runnable = None
@@ -55,6 +56,7 @@ class AndroidVoice:
                 @java_method("()V")
                 def run(self):
                     owner._start_pending = False
+                    owner._start_runnable = None
                     owner._listen_on_android_ui_thread()
 
             # Keep the proxy alive until Android executes run().
@@ -178,7 +180,7 @@ class AndroidVoice:
                             + str(owner._speech_peak_rms)
                         )
                         message = (
-                            "OUVI SUA VOZ, MAS NÃO CONSEGUI TRANScrever. TENTE FALAR MAIS DEVAGAR."
+                            "OUVI SUA VOZ, MAS NÃO CONSEGUI TRANSCREVER. TENTE FALAR MAIS DEVAGAR."
                             if owner._speech_started
                             else "NENHUMA FALA FOI DETECTADA. VERIFIQUE O MICROFONE."
                         )
@@ -242,17 +244,12 @@ class AndroidVoice:
             self._recognizer.startListening(intent)
         except Exception as exc:
             self._listening = False
+            self._start_pending = False
+            self._start_runnable = None
             # Release a native recognizer after a failed start; Android may
             # otherwise retain a broken instance and reject every later tap.
-            try:
-                if self._recognizer is not None:
-                    self._recognizer.cancel()
-                    self._recognizer.destroy()
-            except Exception as cleanup_exc:
-                print(f"[Jarvis Mobile] recognizer cleanup after start failure: {cleanup_exc}")
-            finally:
-                self._recognizer = None
-                self._listener = None
+            # This method already executes on Android's main thread.
+            self._destroy_recognizer_sync()
             detail = " ".join(str(exc).split())[:75]
             exception_name = exc.__class__.__name__
             self.on_status(f"FALHA NO MICROFONE [{stage}]: {exception_name} {detail}".strip())
@@ -264,18 +261,85 @@ class AndroidVoice:
 
     @staticmethod
     def _speech_error(error: int) -> str:
+        # Codes follow SpeechRecognizer.ERROR_* constants.
         messages = {
             1: "TEMPO ESGOTADO AO CONECTAR AO SERVIÇO DE VOZ",
             2: "FALHA NA REDE DE RECONHECIMENTO",
             3: "FALHA NO ÁUDIO DO MICROFONE",
-            4: "SERVIÇO DE VOZ NÃO DISPONÍVEL",
-            5: "CAPTURA DE ÁUDIO CANCELADA",
+            4: "ERRO DO SERVIÇO DE RECONHECIMENTO DE VOZ",
+            5: "ERRO DO CLIENTE DE RECONHECIMENTO DE VOZ",
             6: "NENHUMA FALA DETECTADA",
             7: "NÃO ENTENDI. TENTE NOVAMENTE.",
             8: "RECONHECEDOR OCUPADO. TENTE NOVAMENTE.",
             9: "PERMISSÃO DE MICROFONE NEGADA",
+            10: "MUITAS SOLICITAÇÕES DE VOZ. AGUARDE E TENTE NOVAMENTE.",
+            11: "SERVIÇO DE VOZ DESCONECTADO. TENTE NOVAMENTE.",
+            12: "IDIOMA PT-BR NÃO SUPORTADO PELO RECONHECEDOR",
+            13: "MODELO DE VOZ PT-BR INDISPONÍVEL. VERIFIQUE O DOWNLOAD DO IDIOMA",
+            14: "NÃO FOI POSSÍVEL VERIFICAR O SUPORTE DO RECONHECEDOR",
+            15: "RECONHECEDOR NÃO PERMITE ACOMPANHAR DOWNLOAD DO MODELO",
         }
         return messages.get(int(error), f"ERRO NO RECONHECIMENTO DE VOZ ({error})")
+
+    def _destroy_recognizer_sync(self):
+        """Cancel/destroy immediately when already on Android's main thread."""
+        recognizer = self._recognizer
+        self._recognizer = None
+        self._listener = None
+        self._cleanup_runnable = None
+        if recognizer is None:
+            return
+        try:
+            recognizer.cancel()
+            recognizer.destroy()
+        except Exception as exc:
+            print(f"[Jarvis Mobile] speech cleanup: {exc}")
+
+    def _release_recognizer(self):
+        """Release native audio resources on Android's main thread.
+
+        SpeechRecognizer.cancel()/destroy() must run on the main Looper; the
+        Kivy thread is not guaranteed to be that thread. Off Android (tests),
+        fall back to synchronous cleanup.
+        """
+        recognizer = self._recognizer
+        self._recognizer = None
+        self._listener = None
+        self._start_pending = False
+        self._start_runnable = None
+        self._cleanup_runnable = None
+        if recognizer is None:
+            return
+
+        try:
+            from jnius import PythonJavaClass, java_method, autoclass
+
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+            owner = self
+
+            class CleanupRunnable(PythonJavaClass):
+                __javainterfaces__ = ["java/lang/Runnable"]
+                __javacontext__ = "app"
+
+                @java_method("()V")
+                def run(self):
+                    owner._cleanup_runnable = None
+                    try:
+                        recognizer.cancel()
+                        recognizer.destroy()
+                    except Exception as exc:
+                        print(f"[Jarvis Mobile] speech cleanup: {exc}")
+
+            runnable = CleanupRunnable()
+            self._cleanup_runnable = runnable
+            activity.runOnUiThread(runnable)
+        except Exception:
+            self._cleanup_runnable = None
+            try:
+                recognizer.cancel()
+                recognizer.destroy()
+            except Exception as exc:
+                print(f"[Jarvis Mobile] speech cleanup: {exc}")
 
     def speak(self, text: str):
         phrase = str(text or "").strip()
@@ -356,15 +420,7 @@ class AndroidVoice:
             return
         self._paused = True
         self._listening = False
-        try:
-            if self._recognizer is not None:
-                self._recognizer.cancel()
-                self._recognizer.destroy()
-        except Exception as exc:
-            print(f"[Jarvis Mobile] speech pause cleanup: {exc}")
-        finally:
-            self._recognizer = None
-            self._listener = None
+        self._release_recognizer()
         try:
             if self._tts is not None:
                 self._tts.stop()
@@ -394,15 +450,7 @@ class AndroidVoice:
         self._paused = True
         self._listening = False
         self._pending_speech = None
-        try:
-            if self._recognizer is not None:
-                self._recognizer.cancel()
-                self._recognizer.destroy()
-        except Exception as exc:
-            print(f"[Jarvis Mobile] speech recognizer cleanup: {exc}")
-        finally:
-            self._recognizer = None
-            self._listener = None
+        self._release_recognizer()
         try:
             if self._tts is not None:
                 self._tts.stop()

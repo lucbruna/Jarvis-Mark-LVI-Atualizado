@@ -14,6 +14,9 @@ android.add_src = src
 # python-for-android SDL2 manifest template before packaging.
 android.api = 36
 android.extra_manifest_application_xml = src/android/manifest_application.xml
+# Required on targetSdk >= 30 (Android 11+) so SpeechRecognizer can discover
+# the device's RecognitionService; injected at <manifest> root by Buildozer.
+android.extra_manifest_xml = src/android/manifest_queries.xml
 android.minapi = 24
 android.ndk = 28c
 android.ndk_api = 24
