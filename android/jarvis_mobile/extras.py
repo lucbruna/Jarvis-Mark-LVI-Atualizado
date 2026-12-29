@@ -94,47 +94,13 @@ def _finish_online(self, generation, command, *args, **kwargs):
 
 _App._finish_online = _finish_online
 
-# ---------- reconhecimento de voz pela tela do Android ----------
-_REQUEST = 4711
-
-
-def listen(self):
-    if self._closed:
-        return
-    try:
-        from jnius import autoclass
-        from android import activity
-        Intent = autoclass('android.content.Intent')
-        Speech = autoclass('android.speech.RecognizerIntent')
-        current = autoclass('org.kivy.android.PythonActivity').mActivity
-
-        if not getattr(self, '_bound', False):
-            def on_result(request, result, data):
-                if request != _REQUEST or self._closed:
-                    return
-                text = ''
-                if result == -1 and data is not None:
-                    found = data.getStringArrayListExtra(Speech.EXTRA_RESULTS)
-                    if found and found.size():
-                        text = str(found.get(0)).strip()
-                if text:
-                    Clock.schedule_once(lambda _dt: self.on_text(text), 0.3)
-                else:
-                    Clock.schedule_once(lambda _dt: self.on_status('NENHUMA FALA DETECTADA'), 0.3)
-
-            activity.bind(on_activity_result=on_result)
-            self._bound = True
-
-        intent = Intent(Speech.ACTION_RECOGNIZE_SPEECH)
-        intent.putExtra(Speech.EXTRA_LANGUAGE_MODEL, Speech.LANGUAGE_MODEL_FREE_FORM)
-        intent.putExtra(Speech.EXTRA_LANGUAGE, 'pt-BR')
-        current.startActivityForResult(intent, _REQUEST)
-    except Exception as exc:
-        print('[Jarvis Mobile] voice error:', exc)
-        self.on_status('VOZ INDISPONÍVEL: ' + str(exc)[:80].upper())
-
-
-_Voice.listen = listen
+# ---------- reconhecimento de voz do Android ----------
+# Não substituir AndroidVoice.listen por ACTION_RECOGNIZE_SPEECH/startActivityForResult.
+# O adaptador em jarvis_mobile/voice.py usa SpeechRecognizer + RecognitionListener,
+# verifica isRecognitionAvailable e converte os códigos de erro Android em estados
+# úteis (rede, serviço indisponível, áudio, permissão, timeout etc.). A substituição
+# antiga escondia o resultado real do serviço e deixava o app sem diagnóstico.
+# Mantemos a implementação original de AndroidVoice.listen.
 
 # ---------- API nativa do Gemini ----------
 import json
