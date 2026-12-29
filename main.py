@@ -2788,10 +2788,14 @@ class JarvisLive:
                 )
                 self.ui.write_log(f"[Web]: {text}")
                 if command_id:
-                    self._dashboard._command_status.update(
-                        command_id, "submitted",
-                        "Comando encaminhado à IA do PC; aguardando resposta final.",
-                    )
+                    # A resposta pode chegar antes de send_client_content() retornar.
+                    # Preserve "completed" se o receive loop já concluiu o comando.
+                    _current_status = self._dashboard._command_status.get(command_id) or {}
+                    if _current_status.get("status") == "dispatching":
+                        self._dashboard._command_status.update(
+                            command_id, "submitted",
+                            "Comando encaminhado à IA do PC; aguardando resposta final.",
+                        )
                     try:
                         # Poll instead of one long wait: if the session dies
                         # mid-turn the done event may never be set by a
