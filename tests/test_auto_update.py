@@ -307,11 +307,11 @@ def test_schedule_replace_rejects_unsafe_path(tmp_path):
 
 def test_safe_message_removes_sensitive_lines_and_keeps_diagnostic_context():
     message = (
-        "Falha ao baixar atualização.\\n"
-        "Authorization: Bearer abc123\\n"
-        "token=secret-value\\n"
-        "password=hunter2\\n"
-        "api_key=private-key\\n"
+        "Falha ao baixar atualização.\n"
+        "Authorization: Bearer abc123\n"
+        "token=secret-value\n"
+        "password=hunter2\n"
+        "api_key=private-key\n"
         "Erro de conexão"
     )
     safe = updater._safe_message(message)
