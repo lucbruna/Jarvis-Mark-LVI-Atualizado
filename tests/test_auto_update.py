@@ -241,6 +241,29 @@ def test_plugin_points_to_this_fork_and_reports_status(source_repo, monkeypatch)
 
 
 
+def test_release_asset_selection_ignores_installer_exe():
+    assets = [
+        {"name": "MarkLVI-Setup-1.0.1.exe", "browser_download_url": "installer"},
+        {"name": "update-manifest.json", "browser_download_url": "manifest"},
+        {"name": "Mark-LVI.exe", "browser_download_url": "app"},
+    ]
+    selected = updater._find_exe_asset(assets, {"exe_name": "Mark-LVI.exe"})
+    assert selected == assets[2]
+
+
+def test_release_asset_selection_uses_manifest_name_case_insensitively():
+    assets = [
+        {"name": "MarkLVI-Setup-1.0.1.exe"},
+        {"name": "mark-lvi.exe"},
+    ]
+    assert updater._find_exe_asset(assets, {"exe_name": "Mark-LVI.exe"}) == assets[1]
+
+
+def test_release_asset_selection_fails_closed_when_app_exe_missing():
+    assets = [{"name": "MarkLVI-Setup-1.0.1.exe"}]
+    assert updater._find_exe_asset(assets, {"exe_name": "Mark-LVI.exe"}) is None
+
+
 def test_windows_replace_script_waits_for_exit_and_keeps_rollback(tmp_path):
     exe = tmp_path / "Mark-LVI.exe"
     staged = tmp_path / "Mark-LVI.exe.new"

@@ -262,13 +262,22 @@ def _release_info(timeout: float = 15.0) -> dict:
             except Exception:
                 manifest = None
             break
-    exe_asset = next((a for a in assets
-                      if str(a.get("name", "")).lower().endswith(".exe")), None)
+    exe_asset = _find_exe_asset(assets, manifest or {})
     return {
         "tag": str(data.get("tag_name") or ""),
         "manifest": manifest if isinstance(manifest, dict) else None,
         "exe_asset": exe_asset,
     }
+
+
+def _find_exe_asset(assets: list, manifest: dict) -> Optional[dict]:
+    """Select the app executable by manifest name, never the installer .exe."""
+    expected = str((manifest or {}).get("exe_name") or "Mark-LVI.exe").strip()
+    if not expected:
+        return None
+    return next((asset for asset in assets
+                 if str(asset.get("name") or "").casefold() == expected.casefold()),
+                None)
 
 
 def _matching_delta(manifest: dict, current_sha: str) -> Optional[dict]:
