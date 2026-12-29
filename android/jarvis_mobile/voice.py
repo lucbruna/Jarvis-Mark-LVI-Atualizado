@@ -131,19 +131,25 @@ class AndroidVoice:
             # requests mid-sentence and sending the fragment. Ask for
             # conversation-length pauses instead (honored by Google's
             # service; harmless where ignored).
-            # Pass Java longs explicitly: a Python int goes out as Java int,
-            # and the recognizer service reads these keys with getLong(),
-            # which silently falls back to its short defaults for Integers.
-            _Long = autoclass("java.lang.Long")
-            intent.putExtra(
+            # Store timing extras as primitive longs through Bundle.putLong().
+            # Intent.putExtra() is overloaded; java.lang.Long may select its
+            # Serializable overload and store an object instead of a primitive,
+            # which can trigger a RuntimeException in speech services.
+            Bundle = autoclass("android.os.Bundle")
+            speech_extras = Bundle()
+            speech_extras.putLong(
                 RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                _Long.valueOf(7000))
-            intent.putExtra(
+                7000,
+            )
+            speech_extras.putLong(
                 RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                _Long.valueOf(10000))
-            intent.putExtra(
+                10000,
+            )
+            speech_extras.putLong(
                 RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
-                _Long.valueOf(1000))
+                1000,
+            )
+            intent.putExtras(speech_extras)
             self._listening = True
             self.on_status("INICIANDO MICROFONE…")
             self._recognizer.startListening(intent)
