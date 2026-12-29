@@ -1736,11 +1736,11 @@ class RemoteKeyOverlay(QWidget):
 
     closed = pyqtSignal()
 
-    _OW, _OH = 400, 465
+    _OW, _OH = 400, 520
 
     def __init__(self, url: str, key: str, auto_login_url: str = "",
                  manual_url: str = "", expiry_secs: int = 600, parent=None,
-                 bind_error: str = ""):
+                 bind_error: str = "", tls_fingerprint: str = ""):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(f"""
@@ -1754,6 +1754,7 @@ class RemoteKeyOverlay(QWidget):
         self._on_new_key      = None
         self._auto_login_url  = auto_login_url
         self._manual_url      = manual_url or url
+        self._tls_fingerprint = tls_fingerprint
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(24, 16, 24, 16)
@@ -1840,6 +1841,16 @@ class RemoteKeyOverlay(QWidget):
             Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(self._url_lbl)
 
+        self._fingerprint_lbl = QLabel()
+        self._fingerprint_lbl.setFont(hud_font(7))
+        self._fingerprint_lbl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
+        self._fingerprint_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._fingerprint_lbl.setWordWrap(True)
+        self._fingerprint_lbl.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._set_fingerprint(tls_fingerprint)
+        lay.addWidget(self._fingerprint_lbl)
+
         self._key_lbl = QLabel(key)
         self._key_lbl.setFont(hud_font(28, QFont.Weight.Bold))
         self._key_lbl.setStyleSheet(f"""
@@ -1896,6 +1907,15 @@ class RemoteKeyOverlay(QWidget):
 
     def set_new_key_callback(self, fn) -> None:
         self._on_new_key = fn
+
+    def _set_fingerprint(self, fingerprint: str) -> None:
+        self._tls_fingerprint = fingerprint or ""
+        if self._tls_fingerprint:
+            self._fingerprint_lbl.setText(
+                "TLS SHA-256 — confira e digite no Android:\n" + self._tls_fingerprint
+            )
+        else:
+            self._fingerprint_lbl.setText("HTTP sem impressão digital TLS")
 
     def _update_qr(self, url: str) -> None:
         if not url:
@@ -1968,8 +1988,10 @@ class RemoteKeyOverlay(QWidget):
                 key    = result[1]
                 auto   = result[2] if len(result) >= 3 else ""
                 manual = result[3] if len(result) >= 4 else url
+                fingerprint = result[5] if len(result) >= 6 else ""
                 self._manual_url     = manual or url
                 self._url_lbl.setText(self._manual_url)
+                self._set_fingerprint(fingerprint)
                 self._key_lbl.setText(key)
                 self._auto_login_url = auto
                 self._update_qr(auto or url)

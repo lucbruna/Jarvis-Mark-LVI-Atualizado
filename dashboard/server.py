@@ -841,6 +841,19 @@ class DashboardServer:
         """
         return f"{self._ip}:{PORT}"
 
+    def get_tls_fingerprint(self) -> str:
+        """SHA-256 of the public TLS certificate, formatted for manual pinning."""
+        if not self._ssl_enabled():
+            return ""
+        try:
+            import ssl
+            cert_path = BASE_DIR / "config" / "certs" / "jarvis.crt"
+            der = ssl.PEM_cert_to_DER_cert(cert_path.read_text(encoding="ascii"))
+            digest = hashlib.sha256(der).hexdigest().upper()
+            return ":".join(digest[i:i + 2] for i in range(0, len(digest), 2))
+        except Exception:
+            return ""
+
     def _aes_key(self, session_key: str) -> bytes:
         if session_key not in self._aes_cache:
             self._aes_cache[session_key] = _derive_key(session_key)

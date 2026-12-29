@@ -68,16 +68,17 @@ Não habilitamos escuta contínua nem serviço de primeiro plano nesta etapa: is
 Foi adicionado o módulo experimental `jarvis_mobile.desktop_link.DesktopLink`, cliente do servidor remoto já existente em `dashboard/server.py`. Ele reutiliza o fluxo `/login` e `/api/command`; não cria um segundo servidor no PC.
 
 - **Pré-requisito importante:** o servidor desktop atual vem com HTTPS desativado por padrão. Para usar HTTPS, ative `dashboard_https: true` na configuração local do desktop e reinicie o Jarvis; o servidor então gera/usa o certificado local e atende na porta 8001. O cliente também aceita HTTP na rede local (normalmente porta 8000). Não alteramos nem copiamos `config/api_keys.json` neste PR.
-- **Limite de segurança atual:** no HTTPS, o cliente Android aceita certificados autoassinados sem validar a identidade do PC (`CERT_NONE`). Embora o conteúdo do comando use AES-256-GCM, essa configuração não autentica o transporte e deixa o token de sessão exposto a um intermediário na rede. Use somente em uma rede confiável e não exponha a porta do dashboard à internet; validação por certificado confiável ou pinning ainda é necessária antes de oferecer acesso remoto pela internet.
+- Em HTTPS, o Android exige o SHA-256 do certificado exibido no painel **Remote Control** do PC. Compare os dois valores antes de parear; a conexão valida o certificado fixado em cada solicitação, inclusive após reiniciar o app.
+- HTTP continua disponível para a rede local, mas não autentica o PC nem protege o token de sessão durante o transporte. Use HTTPS com a impressão digital conferida para uma conexão autenticada; não exponha o dashboard por HTTP à internet.
 - O pareamento usa o código temporário de 8 caracteres gerado no painel Remote Control do PC.
 - Os comandos são cifrados com AES-256-GCM; a chave é derivada do código com PBKDF2-HMAC-SHA256 (200.000 iterações), compatível com o protocolo atual do desktop.
 - O cliente não tenta descobrir o PC, abrir portas, alterar firewall ou encaminhar conexões pela internet. A conexão é iniciada manualmente e sob demanda.
 - Ao encerrar a sessão, `close()` limpa o token e o código da memória do cliente. O código não é persistido em SQLite.
-- O cliente HTTPS aceita o certificado autoassinado do desktop sem validá-lo. A cifra AES-GCM protege o conteúdo do comando, mas não autentica o PC nem protege o token contra um intermediário; veja o limite de segurança acima.
-- A interface móvel agora tem o botão **PC**, com endereço HTTPS, código temporário, pareamento e opção de desconectar. O pareamento e o envio rodam em threads para não congelar a interface. O endereço fica apenas na memória desta sessão; token e código não são gravados em SQLite.
+- O fingerprint SHA-256 não é secreto. Ele deve ser comparado visualmente com o valor apresentado no PC para detectar substituição do certificado.
+- A interface móvel agora tem o botão **PC**, com endereço, código temporário, fingerprint, pareamento e opção de desconectar. O pareamento e o envio rodam em threads para não congelar a interface. O endereço, a chave de pareamento, os tokens e o fingerprint são guardados no armazenamento privado do app (`desktop_link.json`), não no SQLite.
 - Para enviar um comando ao Windows, use explicitamente o prefixo `no pc ` (por exemplo, `no pc abrir navegador`). Comandos sem esse prefixo continuam no núcleo local/IA online e não são encaminhados automaticamente.
 - Depois que o PC aceita o comando, o app acompanha o identificador retornado pelo servidor e mostra as etapas de fila, preparação e execução. Ao terminar, recebe o estado final e a transcrição da resposta do Jarvis; falhas e tempo esgotado aparecem como resultado, sem serem apresentados como sucesso.
-- A integração e as notificações ainda precisam ser validadas em aparelhos Android reais, incluindo retomada após reinicialização do app e do PC. Não considerar o acesso remoto pela internet pronto antes de corrigir a validação TLS e completar essa validação física.
+- A integração e as notificações ainda precisam ser validadas em aparelhos Android reais, incluindo comparação do fingerprint, retomada após reinicialização do app e do PC.
 
 Se o PC estiver desligado, a conexão simplesmente falha com mensagem de indisponibilidade; tarefas, notas, lembretes e ações locais do Android continuam independentes.
 

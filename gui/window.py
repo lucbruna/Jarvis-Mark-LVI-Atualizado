@@ -2572,6 +2572,7 @@ class MainWindow(QMainWindow):
         auto   = result[2] if len(result) >= 3 else ""
         manual = result[3] if len(result) >= 4 else url
         berr   = result[4] if len(result) >= 5 else ""
+        fingerprint = result[5] if len(result) >= 6 else ""
         if self._remote_overlay:
             try:
                 self._remote_overlay._do_close()
@@ -2581,7 +2582,7 @@ class MainWindow(QMainWindow):
         ow, oh = RemoteKeyOverlay._OW, RemoteKeyOverlay._OH
         ov  = RemoteKeyOverlay(url, key, auto_login_url=auto, manual_url=manual,
                                expiry_secs=600, parent=cw,
-                               bind_error=berr)
+                               bind_error=berr, tls_fingerprint=fingerprint)
         ov.set_new_key_callback(self.on_remote_clicked)
         ov.closed.connect(lambda: setattr(self, '_remote_overlay', None))
         self._show_popup(ov, ow, oh)

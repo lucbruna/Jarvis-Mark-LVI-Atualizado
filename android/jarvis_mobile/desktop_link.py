@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
+import http.client
 import json
 import os
 import re
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPSHandler, Request, build_opener, urlopen
 
 try:
     import ssl as _ssl
@@ -19,6 +21,46 @@ except Exception:  # pragma: no cover - Android builds may vary
 
 class DesktopLinkError(RuntimeError):
     """Safe error raised by the optional Android-to-desktop link."""
+
+
+class _FingerprintHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS connection that accepts only the certificate shown on the PC."""
+
+    def __init__(self, host, *, expected_fingerprint: str, **kwargs):
+        self._expected_fingerprint = expected_fingerprint
+        super().__init__(host, **kwargs)
+
+    def connect(self):
+        super().connect()
+        certificate = self.sock.getpeercert(binary_form=True) if self.sock else None
+        actual = hashlib.sha256(certificate or b"").hexdigest()
+        if not hmac.compare_digest(actual, self._expected_fingerprint):
+            if self.sock:
+                self.sock.close()
+                self.sock = None
+            raise OSError("TLS certificate fingerprint does not match the PC")
+
+
+class _FingerprintHTTPSHandler(HTTPSHandler):
+    def __init__(self, expected_fingerprint: str):
+        if _ssl is None:
+            raise DesktopLinkError("HTTPS não está disponível neste aparelho.")
+        context = _ssl.create_default_context()
+        context.check_hostname = False
+        context.verify_mode = _ssl.CERT_NONE
+        super().__init__(context=context, check_hostname=False)
+        self._expected_fingerprint = expected_fingerprint
+
+    def https_open(self, req):
+        expected = self._expected_fingerprint
+        return self.do_open(
+            lambda host, **kwargs: _FingerprintHTTPSConnection(
+                host, expected_fingerprint=expected, **kwargs
+            ),
+            req,
+            context=self._context,
+            check_hostname=self._check_hostname,
+        )
 
 
 class _Aes256:
@@ -219,9 +261,20 @@ class DesktopLink:
             raise DesktopLinkError("Informe somente o endereco base do Jarvis no PC.")
         return base
 
-    def __init__(self, base_url: str, *, opener=None, crypto=None, timeout: float = 8.0):
+    def __init__(self, base_url: str, *, opener=None, crypto=None, timeout: float = 8.0,
+                 tls_fingerprint: str = ""):
         self.base_url = self.normalize_base_url(base_url)
-        self.opener = opener or urlopen
+        fingerprint = re.sub(r"[^0-9a-f]", "", str(tls_fingerprint or "").casefold())
+        if fingerprint and not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+            raise DesktopLinkError("A impressão digital TLS deve conter 64 dígitos hexadecimais.")
+        self.tls_fingerprint = fingerprint
+        self._custom_opener = opener is not None
+        if opener is not None:
+            self.opener = opener
+        elif self.base_url.lower().startswith("https://") and fingerprint:
+            self.opener = build_opener(_FingerprintHTTPSHandler(fingerprint)).open
+        else:
+            self.opener = urlopen
         self.crypto = crypto or AndroidAesGcm()
         self.timeout = max(3.0, min(float(timeout), 15.0))
         self.token = ""
@@ -239,6 +292,8 @@ class DesktopLink:
         link.token = ""
         link.pairing_key = ""
         link.device_token = ""
+        link.tls_fingerprint = ""
+        link._custom_opener = opener is not None
         data = link._request("/api/discovery", None, token="", method="GET")
         if data.get("ok") is not True or data.get("service") != "jarvis-mark-lvi":
             raise DesktopLinkError("Endpoint Jarvis no PC nao reconhecido.")
@@ -259,6 +314,13 @@ class DesktopLink:
         raise DesktopLinkError("Nenhum Jarvis no PC foi encontrado na rede local.")
 
     def _request(self, path: str, payload: dict | None, token: str = "", method: str = "POST") -> dict:
+        if (self.base_url.lower().startswith("https://")
+                and not self.tls_fingerprint
+                and not self._custom_opener
+                and not (self.crypto is None and path == "/api/discovery")):
+            raise DesktopLinkError(
+                "HTTPS exige a impressão digital SHA-256 mostrada no painel Remote Control do PC."
+            )
         body = (json.dumps(payload, separators=(",", ":")).encode("utf-8")
                 if payload is not None else None)
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
@@ -267,12 +329,19 @@ class DesktopLink:
         request = Request(self.base_url + path, data=body, headers=headers, method=method)
         try:
             kwargs = {"timeout": self.timeout}
-            if self.base_url.lower().startswith("https://") and _ssl is not None:
-                # Dashboard uses self-signed cert by default; accept it for local pairing.
-                ctx = _ssl.create_default_context()
-                ctx.check_hostname = False
-                ctx.verify_mode = _ssl.CERT_NONE
-                kwargs["context"] = ctx
+            # The custom HTTPS opener verifies the certificate fingerprint
+            # before any token or command is sent. HTTP remains available for
+            # explicitly local, non-TLS connections.
+            if (self.base_url.lower().startswith("https://")
+                    and self.crypto is None and path == "/api/discovery"
+                    and _ssl is not None):
+                # Discovery returns public service metadata only. Let it read
+                # a self-signed certificate so the UI can show the fingerprint;
+                # authenticated endpoints still require an explicit pin.
+                context = _ssl.create_default_context()
+                context.check_hostname = False
+                context.verify_mode = _ssl.CERT_NONE
+                kwargs["context"] = context
             try:
                 with self.opener(request, **kwargs) as response:
                     raw = response.read(65537)
@@ -305,7 +374,11 @@ class DesktopLink:
             if exc.code == 429:
                 raise DesktopLinkError("Muitas tentativas. Aguarde antes de parear novamente.") from None
             raise DesktopLinkError(f"O PC respondeu com erro HTTP {exc.code}.") from None
-        except (URLError, TimeoutError, OSError):
+        except (URLError, TimeoutError, OSError) as exc:
+            if "fingerprint" in str(getattr(exc, "reason", exc)).casefold():
+                raise DesktopLinkError(
+                    "O certificado HTTPS do PC não corresponde à impressão digital informada."
+                ) from None
             raise DesktopLinkError("PC indisponivel. Verifique URL/rede, se o dashboard esta aberto e se o PC e o celular estao na mesma rede.") from None
         except (ValueError, UnicodeDecodeError):
             raise DesktopLinkError("O PC retornou uma resposta invalida.") from None

@@ -535,6 +535,7 @@ class JarvisMobileApp(App):
                     "pin": link.pairing_key,
                     "token": link.token,
                     "device_token": link.device_token,
+                    "tls_fingerprint": link.tls_fingerprint,
                 }, fh)
         except Exception as exc:
             print(f"[Jarvis Mobile] save desktop pairing: {exc}")
@@ -569,7 +570,10 @@ class JarvisMobileApp(App):
         if not state or not state.get("base_url"):
             return None
         try:
-            link = DesktopLink(state["base_url"])
+            link = DesktopLink(
+                state["base_url"],
+                tls_fingerprint=state.get("tls_fingerprint", ""),
+            )
             if state.get("device_token"):
                 link.reconnect(state["device_token"])
             elif state.get("token") and state.get("pin"):
@@ -601,13 +605,21 @@ class JarvisMobileApp(App):
             text="", multiline=False, password=True, size_hint_y=None,
             height=dp(43), hint_text="Codigo temporario de 8 caracteres",
         )
+        saved_state = self._load_desktop_state() or {}
+        fingerprint = TextInput(
+            text=saved_state.get("tls_fingerprint", ""), multiline=False,
+            size_hint_y=None, height=dp(43),
+            hint_text="TLS SHA-256 do Remote Control (obrigatorio em HTTPS)",
+        )
         panel.add_widget(Label(text="ENDERECO DO PC", size_hint_y=None, height=dp(18)))
         panel.add_widget(address)
         panel.add_widget(Label(text="CODIGO DE PAREAMENTO", size_hint_y=None, height=dp(18)))
         panel.add_widget(pin)
+        panel.add_widget(Label(text="IMPRESSAO DIGITAL TLS", size_hint_y=None, height=dp(18)))
+        panel.add_widget(fingerprint)
         panel.add_widget(Label(
-            text="Gere o codigo em Remote Control no PC. Use a URL mostrada no PC (HTTP 8000 ou HTTPS 8001).",
-            size_hint_y=None, height=dp(48), font_size="10sp",
+            text="Em HTTPS, compare esta impressão com a exibida no painel do PC antes de parear.",
+            size_hint_y=None, height=dp(32), font_size="10sp",
         ))
         buttons = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
         cancel = Button(text="FECHAR")
@@ -649,8 +661,9 @@ class JarvisMobileApp(App):
                 link = None
                 error = None
                 try:
-                    link = DesktopLink(self.desktop_url)
                     saved = self._load_desktop_state()
+                    tls_pin = fingerprint.text.strip() or (saved or {}).get("tls_fingerprint", "")
+                    link = DesktopLink(self.desktop_url, tls_fingerprint=tls_pin)
                     if not pairing_code.strip() and saved and saved.get("device_token"):
                         # Fixed sync: no code typed — reconnect the device
                         # this phone paired before.
