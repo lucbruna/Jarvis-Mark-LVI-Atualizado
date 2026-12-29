@@ -18,6 +18,8 @@ args = [
     "--include-package=memory", "--include-package=dashboard",
     "--include-data-file=core/prompt.txt=core/prompt.txt",
     "--include-data-dir=config/i18n=config/i18n",
+    # Dashboard serves these HTML files at runtime; include them in Nuitka onefile.
+    "--include-data-dir=dashboard/static=dashboard/static",
     "--output-dir=dist_nuitka",
     str(ROOT / "main.py"),
 ]
