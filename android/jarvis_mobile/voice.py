@@ -16,6 +16,8 @@ class AndroidVoice:
         self._listening = False
         self._start_pending = False
         self._start_runnable = None
+        self._speech_started = False
+        self._speech_peak_rms = None
         self._tts = None
         self._tts_listener = None
         self._tts_ready = False
@@ -106,15 +108,23 @@ class AndroidVoice:
 
                 @java_method("(Landroid/os/Bundle;)V")
                 def onReadyForSpeech(self, _params):
+                    owner._speech_started = False
+                    owner._speech_peak_rms = None
                     Clock.schedule_once(lambda _dt: owner.on_status("OUVINDO…"), 0)
 
                 @java_method("()V")
                 def onBeginningOfSpeech(self):
+                    owner._speech_started = True
                     Clock.schedule_once(lambda _dt: owner.on_status("CAPTANDO SUA VOZ…"), 0)
 
                 @java_method("(F)V")
-                def onRmsChanged(self, _rms):
-                    pass
+                def onRmsChanged(self, rms):
+                    try:
+                        level = float(rms)
+                        previous = owner._speech_peak_rms
+                        owner._speech_peak_rms = level if previous is None else max(previous, level)
+                    except Exception:
+                        pass
 
                 @java_method("([B)V")
                 def onBufferReceived(self, _buffer):
@@ -129,9 +139,25 @@ class AndroidVoice:
                     if not owner._listening:
                         return
                     owner._listening = False
-                    Clock.schedule_once(
-                        lambda _dt: owner.on_status(owner._speech_error(error)), 0
-                    )
+                    try:
+                        print(
+                            "[Jarvis Mobile] speech onError="
+                            + str(int(error))
+                            + " began="
+                            + str(owner._speech_started)
+                            + " peak_rms="
+                            + str(owner._speech_peak_rms)
+                        )
+                    except Exception:
+                        pass
+                    if int(error) == 7:
+                        if owner._speech_started:
+                            message = "OUVI SUA VOZ, MAS O RECONHECEDOR NÃO CONSEGUIU IDENTIFICAR AS PALAVRAS. TENTE FALAR MAIS PERTO DO MICROFONE."
+                        else:
+                            message = "NENHUMA FALA FOI DETECTADA PELO RECONHECEDOR. VERIFIQUE O MICROFONE E TENTE NOVAMENTE."
+                    else:
+                        message = owner._speech_error(error)
+                    Clock.schedule_once(lambda _dt: owner.on_status(message), 0)
 
                 @java_method("(Landroid/os/Bundle;)V")
                 def onResults(self, results):
@@ -145,7 +171,18 @@ class AndroidVoice:
                             Clock.schedule_once(lambda _dt: owner.on_text(spoken), 0)
                             Clock.schedule_once(lambda _dt: owner.on_status("COMANDO RECEBIDO"), 0)
                     else:
-                        Clock.schedule_once(lambda _dt: owner.on_status("NÃO ENTENDI. TENTE NOVAMENTE."), 0)
+                        print(
+                            "[Jarvis Mobile] speech onResults empty; began="
+                            + str(owner._speech_started)
+                            + " peak_rms="
+                            + str(owner._speech_peak_rms)
+                        )
+                        message = (
+                            "OUVI SUA VOZ, MAS NÃO CONSEGUI TRANSCRVER. TENTE FALAR MAIS DEVAGAR."
+                            if owner._speech_started
+                            else "NENHUMA FALA FOI DETECTADA. VERIFIQUE O MICROFONE."
+                        )
+                        Clock.schedule_once(lambda _dt: owner.on_status(message), 0)
 
                 @java_method("(Landroid/os/Bundle;)V")
                 def onPartialResults(self, _results):
@@ -198,6 +235,8 @@ class AndroidVoice:
             )
             intent.putExtras(speech_extras)
             stage = "CHAMANDO STARTLISTENING"
+            self._speech_started = False
+            self._speech_peak_rms = None
             self._listening = True
             self.on_status("INICIANDO MICROFONE…")
             self._recognizer.startListening(intent)
