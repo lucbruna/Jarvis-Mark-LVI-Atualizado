@@ -73,3 +73,22 @@ def test_login_malformed_json_returns_400(client):
                headers={"content-type": "application/json"})
     assert r.status_code == 400
     assert r.json()["ok"] is False
+
+
+
+def test_remote_access_login_page_accepts_eight_character_session_key(client):
+    c, srv = client
+    key = srv.new_key()
+    assert len(key) == 8
+
+    page = c.get("/login")
+    assert page.status_code == 200
+    assert 'maxlength="8"' in page.text
+    assert 'placeholder="· · · · · · · ·"' in page.text
+    assert "inp.value.length === 8" in page.text
+    assert "key.length !== 8" in page.text
+
+    # The exact eight-character key shown by the desktop must authenticate.
+    response = c.post("/login", json={"pin": key})
+    assert response.status_code == 200
+    assert response.json()["ok"] is True
