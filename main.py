@@ -2238,7 +2238,7 @@ class JarvisLive:
                             # voice audio can be delivered without a usable text transcript.
                             _remote_id = self._active_remote_command_id
                             if (_remote_id and not response.tool_call
-                                    and not self._tool_call_pending and self._dashboard):
+                                    and not getattr(self, "_tool_call_pending", False) and self._dashboard):
                                 _final_response = full_out or "Resposta de voz concluída no Windows."
                                 self._dashboard._command_status.update(
                                     _remote_id, "completed",
