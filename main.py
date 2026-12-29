@@ -3379,8 +3379,23 @@ def main():
             print("\n🔴 Shutting down...")
 
     try:
-        from core import auto_updater
-        auto_updater.start_watcher()
+        # Nuitka packaged installs update the published executable, not the
+        # loose source tree. Close the UI cleanly after staging a verified
+        # release so the Windows helper can replace the running executable.
+        if getattr(sys, "frozen", False) or "__compiled__" in globals():
+            from core import updater
+
+            def _restart_after_release_update():
+                try:
+                    ui.root.after(0, ui.root.destroy)
+                except Exception as restart_error:
+                    print(f"[Updater] could not close UI for restart: {restart_error}")
+
+            updater.start_background(ui=ui, on_restart=_restart_after_release_update)
+        else:
+            # Source checkouts keep the existing opt-in full-tree updater.
+            from core import auto_updater
+            auto_updater.start_watcher()
     except Exception as e:
         print(f"[AutoUpdate] could not start watcher: {e}")
 
