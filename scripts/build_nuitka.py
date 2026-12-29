@@ -6,6 +6,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 args = [
     sys.executable, "-m", "nuitka",
+    # GitHub Actions is non-interactive; let Nuitka fetch required build tools (e.g. Dependency Walker).
+    "--assume-yes-for-downloads",
     "--standalone", "--onefile",
     "--enable-plugin=pyqt6",
     # Qt's Python modules can be present while native multimedia backend DLLs
