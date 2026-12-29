@@ -455,13 +455,47 @@ class DesktopLink:
             "/api/command/" + command_id, None, self.token, method="GET"
         )
 
+    @staticmethod
+    def _is_retryable_status_error(error: DesktopLinkError) -> bool:
+        """Retry only read-only status checks for transient transport/server failures."""
+        message = str(error).casefold()
+        return (
+            "pc indisponivel" in message
+            or "respondeu com erro http 5" in message
+            or "http 408" in message
+            or "http 425" in message
+            or "muitas tentativas" in message
+        )
+
     def wait_for_command(self, command_id: str, timeout: float = 12.0,
                          on_status=None) -> dict:
         deadline = time.monotonic() + max(0.0, min(float(timeout), 150.0))
         latest = {"command_id": command_id, "status": "queued"}
         previous_status = None
+        retry_delay = 0.4
         while True:
-            latest = self.get_command_status(command_id)
+            try:
+                latest = self.get_command_status(command_id)
+                retry_delay = 0.4
+            except DesktopLinkError as exc:
+                if not self._is_retryable_status_error(exc):
+                    raise
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return {
+                        **latest,
+                        "command_id": command_id,
+                        "status": "connection_lost",
+                        "message": (
+                            "A conexão com o PC foi interrompida durante a consulta. "
+                            "O comando não foi reenviado e pode continuar em execução no PC."
+                        ),
+                        "connection_error": str(exc),
+                    }
+                time.sleep(min(retry_delay, remaining))
+                retry_delay = min(retry_delay * 1.7, 2.5)
+                continue
+
             status = latest.get("status")
             if status != previous_status:
                 previous_status = status
@@ -473,9 +507,10 @@ class DesktopLink:
                         pass
             if status in ("completed", "failed", "timeout"):
                 return latest
-            if time.monotonic() >= deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 return latest
-            time.sleep(min(0.6, max(0.0, deadline - time.monotonic())))
+            time.sleep(min(0.6, remaining))
 
     def close(self) -> None:
         self.token = ""
