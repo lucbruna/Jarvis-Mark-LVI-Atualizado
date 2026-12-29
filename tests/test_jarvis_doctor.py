@@ -82,13 +82,21 @@ class DoctorFixTest(unittest.TestCase):
             try:
                 cm.save_api_keys("test-key-0123456789")
                 self.assertNotIn("os_system", cm.load_api_keys())
-                out = doc.run({"action": "fix"}, player=stub)
-                self.assertIn("started", out)
-                deadline = time.time() + 60
-                while time.time() < deadline and not any(
-                        "Correções" in t for t, _x in stub.panels):
-                    time.sleep(0.5)
-                self.assertTrue(cm.load_api_keys().get("os_system"))
+                # This test verifies the config repair, not network/package
+                # installation. Keep pip mocked until the background worker
+                # has completed so CI never downloads optional dependencies.
+                from unittest.mock import patch
+                with patch.object(doc, "_pip_install", return_value=True):
+                    out = doc.run({"action": "fix"}, player=stub)
+                    self.assertIn("started", out)
+                    deadline = time.time() + 10
+                    while time.time() < deadline and not any(
+                            "Correções" in t for t, _x in stub.panels):
+                        time.sleep(0.1)
+                    self.assertTrue(
+                        any("Correções" in t for t, _x in stub.panels),
+                        "background fix worker did not finish in time")
+                    self.assertTrue(cm.load_api_keys().get("os_system"))
             finally:
                 cm.CONFIG_FILE = orig
 

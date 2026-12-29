@@ -32,6 +32,7 @@ class AndroidVoice:
             self.on_status("JÁ ESTOU OUVINDO…")
             return
 
+        stage = "PREPARANDO API DE VOZ"
         try:
             from android.permissions import Permission, check_permission, request_permissions
             from jnius import PythonJavaClass, java_method, autoclass
@@ -42,6 +43,7 @@ class AndroidVoice:
                 self.on_status("PERMISSÃO DE MICROFONE: AUTORIZE E TOQUE NOVAMENTE")
                 return
 
+            stage = "CARREGANDO SERVIÇO NATIVO"
             SpeechRecognizer = autoclass("android.speech.SpeechRecognizer")
             RecognizerIntent = autoclass("android.speech.RecognizerIntent")
             Intent = autoclass("android.content.Intent")
@@ -113,6 +115,7 @@ class AndroidVoice:
                 def onEvent(self, _event, _params):
                     pass
 
+            stage = "CRIANDO RECONHECEDOR ANDROID"
             if self._recognizer is None:
                 self._recognizer = SpeechRecognizer.createSpeechRecognizer(activity)
                 self._listener = Listener()
@@ -131,26 +134,50 @@ class AndroidVoice:
             # requests mid-sentence and sending the fragment. Ask for
             # conversation-length pauses instead (honored by Google's
             # service; harmless where ignored).
-            # Pass Java longs explicitly: a Python int goes out as Java int,
-            # and the recognizer service reads these keys with getLong(),
-            # which silently falls back to its short defaults for Integers.
-            _Long = autoclass("java.lang.Long")
-            intent.putExtra(
+            # Store timing extras as primitive longs through Bundle.putLong().
+            # Intent.putExtra() is overloaded; java.lang.Long may select its
+            # Serializable overload and store an object instead of a primitive,
+            # which can trigger a RuntimeException in speech services.
+            Bundle = autoclass("android.os.Bundle")
+            speech_extras = Bundle()
+            speech_extras.putLong(
                 RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                _Long.valueOf(7000))
-            intent.putExtra(
+                7000,
+            )
+            speech_extras.putLong(
                 RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                _Long.valueOf(10000))
-            intent.putExtra(
+                10000,
+            )
+            speech_extras.putLong(
                 RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
-                _Long.valueOf(1000))
+                1000,
+            )
+            intent.putExtras(speech_extras)
+            stage = "CHAMANDO STARTLISTENING"
             self._listening = True
             self.on_status("INICIANDO MICROFONE…")
             self._recognizer.startListening(intent)
         except Exception as exc:
             self._listening = False
-            self.on_status("NÃO FOI POSSÍVEL INICIAR O MICROFONE")
-            print(f"[Jarvis Mobile] speech recognition error: {exc}")
+            # Release a native recognizer after a failed start; Android may
+            # otherwise retain a broken instance and reject every later tap.
+            try:
+                if self._recognizer is not None:
+                    self._recognizer.cancel()
+                    self._recognizer.destroy()
+            except Exception as cleanup_exc:
+                print(f"[Jarvis Mobile] recognizer cleanup after start failure: {cleanup_exc}")
+            finally:
+                self._recognizer = None
+                self._listener = None
+            detail = " ".join(str(exc).split())[:75]
+            exception_name = exc.__class__.__name__
+            self.on_status(f"FALHA NO MICROFONE [{stage}]: {exception_name} {detail}".strip())
+            try:
+                import traceback
+                print("[Jarvis Mobile] speech recognition traceback:\\n" + traceback.format_exc())
+            except Exception:
+                print(f"[Jarvis Mobile] speech recognition error: {exception_name}: {exc}")
 
     @staticmethod
     def _speech_error(error: int) -> str:
