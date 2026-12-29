@@ -14,6 +14,8 @@ class AndroidVoice:
         self._recognizer = None
         self._listener = None
         self._listening = False
+        self._start_pending = False
+        self._start_runnable = None
         self._tts = None
         self._tts_listener = None
         self._tts_ready = False
@@ -22,6 +24,48 @@ class AndroidVoice:
         self._paused = False
 
     def listen(self):
+        """Dispatch every SpeechRecognizer operation onto Android's main thread.
+
+        Kivy's Python/UI thread is not guaranteed to be Android's main Looper.
+        SpeechRecognizer throws RuntimeException when created or used elsewhere.
+        """
+        if self._closed:
+            self.on_status("VOZ INDISPONÍVEL: APLICAÇÃO ENCERRADA")
+            return
+        if self._paused:
+            self.on_status("VOZ DISPONÍVEL QUANDO O JARVIS ESTIVER EM PRIMEIRO PLANO")
+            return
+        if self._listening or self._start_pending:
+            self.on_status("JÁ ESTOU OUVINDO…")
+            return
+
+        self._start_pending = True
+        owner = self
+        try:
+            from jnius import PythonJavaClass, java_method, autoclass
+
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+
+            class StartRunnable(PythonJavaClass):
+                __javainterfaces__ = ["java/lang/Runnable"]
+                __javacontext__ = "app"
+
+                @java_method("()V")
+                def run(self):
+                    owner._start_pending = False
+                    owner._listen_on_android_ui_thread()
+
+            # Keep the proxy alive until Android executes run().
+            self._start_runnable = StartRunnable()
+            activity.runOnUiThread(self._start_runnable)
+        except Exception as exc:
+            self._start_pending = False
+            detail = " ".join(str(exc).split())[:100]
+            self.on_status(
+                f"FALHA AO ACIONAR THREAD ANDROID: {exc.__class__.__name__} {detail}".strip()
+            )
+
+    def _listen_on_android_ui_thread(self):
         if self._closed:
             self.on_status("VOZ INDISPONÍVEL: APLICAÇÃO ENCERRADA")
             return
