@@ -810,6 +810,13 @@ class JarvisMobileApp(App):
                 elif command_status and command_status.get("status") == "submitted":
                     self._append_exchange(command, "Comando encaminhado à IA do PC; aguardando resposta final.")
                     self._status("COMANDO ENCAMINHADO À IA DO PC")
+                elif command_status and command_status.get("status") == "connection_lost":
+                    message = command_status.get("message") or (
+                        "A conexão caiu durante a consulta. O comando não foi reenviado "
+                        "e pode continuar em execução no PC."
+                    )
+                    self._append_exchange(command, message)
+                    self._status("LINK INTERROMPIDO • COMANDO NÃO REENVIADO")
                 elif command_status and command_status.get("status") == "failed":
                     message = command_status.get("message") or "O PC não conseguiu encaminhar o comando."
                     self._append_exchange(command, message)
