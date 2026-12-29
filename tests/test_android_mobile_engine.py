@@ -325,6 +325,30 @@ def test_desktop_worker_does_not_rebind_outer_link():
     assert not re.search(r"(?<!active_)link = self\._restore_desktop_link\(\)", src)
 
 
+def test_desktop_pair_popup_shows_error_and_keeps_code_on_failure():
+    # Regression: `pin.text = ""` ran before pairing and errors only went to
+    # self._status() behind the modal popup, so a typo in the 8-char code or
+    # TLS fingerprint silently wiped what the user typed and left the popup
+    # looking frozen with no explanation.
+    source = (ANDROID_ROOT / "main.py").read_text(encoding="utf-8")
+    start = source.index("        def pair_pc(*_):")
+    end = source.index("        connect.bind(on_release=pair_pc)", start)
+    body = source[start:end]
+    failure_branch = body.index("if error:")
+    success_branch = body.index("self._save_desktop_state(link)")
+
+    assert source.index("    def _open_desktop_settings(self):") < start
+    assert 'error_lbl.text = ""' in body[:body.index("def worker():")]
+    assert "error_lbl.text = error" in body[failure_branch:success_branch]
+    assert 'pin.text = ""' not in body[:failure_branch]
+    assert 'pin.text = ""' in body[success_branch:]
+
+    popup = source[source.index("    def _open_desktop_settings(self):"):start]
+    assert "password=False" in popup
+    assert "multiline=True" in popup
+    assert "error_lbl = Label(" in popup
+
+
 def test_desktop_link_requires_valid_url_and_pairing_pin():
     from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
 

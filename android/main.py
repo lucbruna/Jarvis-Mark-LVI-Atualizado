@@ -602,14 +602,18 @@ class JarvisMobileApp(App):
             height=dp(43), hint_text="http://IP-DO-PC:8000 (ou https://...:8001)",
         )
         pin = TextInput(
-            text="", multiline=False, password=True, size_hint_y=None,
-            height=dp(43), hint_text="Codigo temporario de 8 caracteres",
+            text="", multiline=False, password=False, size_hint_y=None,
+            height=dp(43), hint_text="Codigo alfanumerico de 8 caracteres (ex.: AB2CD3EF)",
         )
         saved_state = self._load_desktop_state() or {}
         fingerprint = TextInput(
-            text=saved_state.get("tls_fingerprint", ""), multiline=False,
-            size_hint_y=None, height=dp(43),
+            text=saved_state.get("tls_fingerprint", ""), multiline=True,
+            size_hint_y=None, height=dp(64),
             hint_text="TLS SHA-256 do Remote Control (obrigatorio em HTTPS)",
+        )
+        error_lbl = Label(
+            text="", size_hint_y=None, height=dp(48), font_size="10sp",
+            color=(1, 0.4, 0.4, 1),
         )
         panel.add_widget(Label(text="ENDERECO DO PC", size_hint_y=None, height=dp(18)))
         panel.add_widget(address)
@@ -617,6 +621,7 @@ class JarvisMobileApp(App):
         panel.add_widget(pin)
         panel.add_widget(Label(text="IMPRESSAO DIGITAL TLS", size_hint_y=None, height=dp(18)))
         panel.add_widget(fingerprint)
+        panel.add_widget(error_lbl)
         panel.add_widget(Label(
             text="Em HTTPS, compare esta impressão com a exibida no painel do PC antes de parear.",
             size_hint_y=None, height=dp(32), font_size="10sp",
@@ -653,7 +658,7 @@ class JarvisMobileApp(App):
             self.desktop_busy = True
             self.desktop_url = address.text.strip()
             pairing_code = pin.text
-            pin.text = ""
+            error_lbl.text = ""
             connect.disabled = True
             self._status("PAREANDO COM O PC…")
 
@@ -680,6 +685,10 @@ class JarvisMobileApp(App):
                     if error:
                         if link is not None:
                             link.close()
+                        # Show the real reason inside the modal popup (the HUD
+                        # status is behind it) and keep what the user typed so
+                        # they can fix a single character instead of retyping.
+                        error_lbl.text = error
                         self._status(error.upper())
                         return
                     previous = self.desktop_link
@@ -687,6 +696,8 @@ class JarvisMobileApp(App):
                     if previous is not None:
                         previous.close()
                     self._save_desktop_state(link)
+                    pin.text = ""
+                    error_lbl.text = ""
                     self._status("PC CONECTADO • SINCRONIZAÇÃO FIXA")
                     popup.dismiss()
                 Clock.schedule_once(self._safe_cb(finish), 0)
