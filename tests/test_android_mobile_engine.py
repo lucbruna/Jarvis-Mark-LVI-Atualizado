@@ -16,6 +16,16 @@ def test_android_voice_maps_recognition_errors_to_actionable_messages():
     assert " (42)" in AndroidVoice._speech_error(42)
 
 
+def test_android_voice_dispatches_speech_recognizer_to_android_main_thread():
+    source = (ANDROID_ROOT / "jarvis_mobile" / "voice.py").read_text(encoding="utf-8")
+    dispatch = source.index("activity.runOnUiThread(self._start_runnable)")
+    recognizer = source.index("SpeechRecognizer.createSpeechRecognizer(activity)")
+    assert "class StartRunnable(PythonJavaClass)" in source
+    assert '__javainterfaces__ = ["java/lang/Runnable"]' in source
+    assert "def _listen_on_android_ui_thread(self):" in source
+    assert dispatch < recognizer
+
+
 def test_android_voice_close_is_safe_without_android_runtime():
     voice = AndroidVoice(lambda _text: None, lambda _status: None)
     voice.close()
@@ -462,3 +472,137 @@ def test_local_commands_only_match_allowlisted_phrases():
     assert comando_local("abrir configurações de Wi-Fi") == ("abrir_configuracao", {"painel": "wifi"})
     assert comando_local("abrir spotify") is None
     assert comando_local("abrir whatsapp; rm -rf /") is None
+
+
+
+def test_desktop_status_poll_recovers_from_transient_network_error(monkeypatch):
+    from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
+
+    link = DesktopLink("http://127.0.0.1:8000", opener=lambda *_a, **_k: None)
+    calls = []
+    updates = []
+
+    def status(_command_id):
+        calls.append(1)
+        if len(calls) == 1:
+            raise DesktopLinkError("PC indisponivel. Verifique URL/rede.")
+        return {"command_id": "a" * 32, "status": "completed", "response": "Pronto"}
+
+    monkeypatch.setattr(link, "get_command_status", status)
+    monkeypatch.setattr("jarvis_mobile.desktop_link.time.sleep", lambda _delay: None)
+
+    result = link.wait_for_command("a" * 32, timeout=2.0, on_status=updates.append)
+
+    assert result["status"] == "completed"
+    assert len(calls) == 2
+    assert updates[-1]["status"] == "completed"
+
+
+def test_desktop_status_poll_reports_lost_link_without_resending_command(monkeypatch):
+    from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
+
+    link = DesktopLink("http://127.0.0.1:8000", opener=lambda *_a, **_k: None)
+    sends = []
+
+    def status(_command_id):
+        raise DesktopLinkError("PC indisponivel. Verifique URL/rede.")
+
+    monkeypatch.setattr(link, "get_command_status", status)
+    monkeypatch.setattr(link, "send_command", lambda _command: sends.append(_command))
+    monkeypatch.setattr("jarvis_mobile.desktop_link.time.sleep", lambda _delay: None)
+
+    result = link.wait_for_command("b" * 32, timeout=0.02)
+
+    assert result["status"] == "connection_lost"
+    assert "não foi reenviado" in result["message"]
+    assert sends == []
+
+
+def test_desktop_status_poll_does_not_retry_auth_or_permanent_errors(monkeypatch):
+    from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
+
+    link = DesktopLink("http://127.0.0.1:8000", opener=lambda *_a, **_k: None)
+    calls = []
+
+    def status(_command_id):
+        calls.append(1)
+        raise DesktopLinkError("Pareamento recusado ou sessao expirada.")
+
+    monkeypatch.setattr(link, "get_command_status", status)
+    with pytest.raises(DesktopLinkError, match="Pareamento recusado"):
+        link.wait_for_command("c" * 32, timeout=5.0)
+    assert len(calls) == 1
+
+
+
+def test_android_voice_distinguishes_no_match_from_no_speech_capture():
+    from pathlib import Path
+
+    source = (
+        Path(__file__).resolve().parent.parent
+        / "android"
+        / "jarvis_mobile"
+        / "voice.py"
+    ).read_text(encoding="utf-8")
+    assert "owner._speech_started = True" in source
+    assert "owner._speech_peak_rms = level" in source
+    assert "OUVI SUA VOZ, MAS O RECONHECEDOR NÃO CONSEGUIU IDENTIFICAR" in source
+    assert "NENHUMA FALA FOI DETECTADA PELO RECONHECEDOR" in source
+    assert "speech onError=" in source
+    assert "TRANScrever" not in source
+    assert "TRANSCREVER" in source
+
+
+def test_android_manifest_declares_speech_recognition_queries():
+    import xml.etree.ElementTree as ET
+
+    spec = (ANDROID_ROOT / "buildozer.spec").read_text(encoding="utf-8")
+    assert "android.extra_manifest_xml = src/android/manifest_queries.xml" in spec
+    assert "android.extra_manifest_application_xml = src/android/manifest_application.xml" in spec
+    permission_line = next(
+        (line for line in spec.splitlines() if line.startswith("android.permissions = ")),
+        "",
+    )
+    assert "RECORD_AUDIO" in permission_line
+
+    queries = ET.fromstring(
+        '<manifest xmlns:android="http://schemas.android.com/apk/res/android">'
+        + (ANDROID_ROOT / "src/android/manifest_queries.xml").read_text(encoding="utf-8")
+        + "</manifest>"
+    )
+    ns = {"android": "http://schemas.android.com/apk/res/android"}
+    assert queries.find(
+        "queries/intent/action[@android:name='android.speech.RecognitionService']", ns
+    ) is not None
+
+
+def test_android_voice_maps_all_recognizer_error_codes():
+    assert "SERVIÇO" in AndroidVoice._speech_error(4)
+    assert "CLIENTE" in AndroidVoice._speech_error(5)
+    assert "SOLICITAÇÕES" in AndroidVoice._speech_error(10)
+    assert "DESCONECTADO" in AndroidVoice._speech_error(11)
+    assert "PT-BR" in AndroidVoice._speech_error(12)
+    assert "MODELO" in AndroidVoice._speech_error(13)
+    assert "SUPORTE" in AndroidVoice._speech_error(14)
+    assert "DOWNLOAD" in AndroidVoice._speech_error(15)
+
+
+def test_android_voice_release_uses_main_thread_and_clears_pending_start():
+    source = (ANDROID_ROOT / "jarvis_mobile" / "voice.py").read_text(encoding="utf-8")
+    assert "def _release_recognizer(self):" in source
+    assert "activity.runOnUiThread(runnable)" in source
+    assert "owner._start_runnable = None" in source
+
+    voice = AndroidVoice(lambda _text: None, lambda _status: None)
+    voice._start_pending = True
+    voice._start_runnable = object()
+    voice.pause()
+    assert voice._start_pending is False
+    assert voice._start_runnable is None
+
+    voice.resume()
+    voice._start_pending = True
+    voice._start_runnable = object()
+    voice.close()
+    assert voice._start_pending is False
+    assert voice._start_runnable is None

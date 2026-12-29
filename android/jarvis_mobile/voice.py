@@ -13,7 +13,12 @@ class AndroidVoice:
         self.on_partial = on_partial
         self._recognizer = None
         self._listener = None
+        self._cleanup_runnable = None
         self._listening = False
+        self._start_pending = False
+        self._start_runnable = None
+        self._speech_started = False
+        self._speech_peak_rms = None
         self._tts = None
         self._tts_listener = None
         self._tts_ready = False
@@ -22,6 +27,49 @@ class AndroidVoice:
         self._paused = False
 
     def listen(self):
+        """Dispatch every SpeechRecognizer operation onto Android's main thread.
+
+        Kivy's Python/UI thread is not guaranteed to be Android's main Looper.
+        SpeechRecognizer throws RuntimeException when created or used elsewhere.
+        """
+        if self._closed:
+            self.on_status("VOZ INDISPONÍVEL: APLICAÇÃO ENCERRADA")
+            return
+        if self._paused:
+            self.on_status("VOZ DISPONÍVEL QUANDO O JARVIS ESTIVER EM PRIMEIRO PLANO")
+            return
+        if self._listening or self._start_pending:
+            self.on_status("JÁ ESTOU OUVINDO…")
+            return
+
+        self._start_pending = True
+        owner = self
+        try:
+            from jnius import PythonJavaClass, java_method, autoclass
+
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+
+            class StartRunnable(PythonJavaClass):
+                __javainterfaces__ = ["java/lang/Runnable"]
+                __javacontext__ = "app"
+
+                @java_method("()V")
+                def run(self):
+                    owner._start_pending = False
+                    owner._start_runnable = None
+                    owner._listen_on_android_ui_thread()
+
+            # Keep the proxy alive until Android executes run().
+            self._start_runnable = StartRunnable()
+            activity.runOnUiThread(self._start_runnable)
+        except Exception as exc:
+            self._start_pending = False
+            detail = " ".join(str(exc).split())[:100]
+            self.on_status(
+                f"FALHA AO ACIONAR THREAD ANDROID: {exc.__class__.__name__} {detail}".strip()
+            )
+
+    def _listen_on_android_ui_thread(self):
         if self._closed:
             self.on_status("VOZ INDISPONÍVEL: APLICAÇÃO ENCERRADA")
             return
@@ -32,6 +80,7 @@ class AndroidVoice:
             self.on_status("JÁ ESTOU OUVINDO…")
             return
 
+        stage = "PREPARANDO API DE VOZ"
         try:
             from android.permissions import Permission, check_permission, request_permissions
             from jnius import PythonJavaClass, java_method, autoclass
@@ -42,6 +91,7 @@ class AndroidVoice:
                 self.on_status("PERMISSÃO DE MICROFONE: AUTORIZE E TOQUE NOVAMENTE")
                 return
 
+            stage = "CARREGANDO SERVIÇO NATIVO"
             SpeechRecognizer = autoclass("android.speech.SpeechRecognizer")
             RecognizerIntent = autoclass("android.speech.RecognizerIntent")
             Intent = autoclass("android.content.Intent")
@@ -60,15 +110,23 @@ class AndroidVoice:
 
                 @java_method("(Landroid/os/Bundle;)V")
                 def onReadyForSpeech(self, _params):
+                    owner._speech_started = False
+                    owner._speech_peak_rms = None
                     Clock.schedule_once(lambda _dt: owner.on_status("OUVINDO…"), 0)
 
                 @java_method("()V")
                 def onBeginningOfSpeech(self):
+                    owner._speech_started = True
                     Clock.schedule_once(lambda _dt: owner.on_status("CAPTANDO SUA VOZ…"), 0)
 
                 @java_method("(F)V")
-                def onRmsChanged(self, _rms):
-                    pass
+                def onRmsChanged(self, rms):
+                    try:
+                        level = float(rms)
+                        previous = owner._speech_peak_rms
+                        owner._speech_peak_rms = level if previous is None else max(previous, level)
+                    except Exception:
+                        pass
 
                 @java_method("([B)V")
                 def onBufferReceived(self, _buffer):
@@ -83,9 +141,25 @@ class AndroidVoice:
                     if not owner._listening:
                         return
                     owner._listening = False
-                    Clock.schedule_once(
-                        lambda _dt: owner.on_status(owner._speech_error(error)), 0
-                    )
+                    try:
+                        print(
+                            "[Jarvis Mobile] speech onError="
+                            + str(int(error))
+                            + " began="
+                            + str(owner._speech_started)
+                            + " peak_rms="
+                            + str(owner._speech_peak_rms)
+                        )
+                    except Exception:
+                        pass
+                    if int(error) == 7:
+                        if owner._speech_started:
+                            message = "OUVI SUA VOZ, MAS O RECONHECEDOR NÃO CONSEGUIU IDENTIFICAR AS PALAVRAS. TENTE FALAR MAIS PERTO DO MICROFONE."
+                        else:
+                            message = "NENHUMA FALA FOI DETECTADA PELO RECONHECEDOR. VERIFIQUE O MICROFONE E TENTE NOVAMENTE."
+                    else:
+                        message = owner._speech_error(error)
+                    Clock.schedule_once(lambda _dt: owner.on_status(message), 0)
 
                 @java_method("(Landroid/os/Bundle;)V")
                 def onResults(self, results):
@@ -99,7 +173,18 @@ class AndroidVoice:
                             Clock.schedule_once(lambda _dt: owner.on_text(spoken), 0)
                             Clock.schedule_once(lambda _dt: owner.on_status("COMANDO RECEBIDO"), 0)
                     else:
-                        Clock.schedule_once(lambda _dt: owner.on_status("NÃO ENTENDI. TENTE NOVAMENTE."), 0)
+                        print(
+                            "[Jarvis Mobile] speech onResults empty; began="
+                            + str(owner._speech_started)
+                            + " peak_rms="
+                            + str(owner._speech_peak_rms)
+                        )
+                        message = (
+                            "OUVI SUA VOZ, MAS NÃO CONSEGUI TRANSCREVER. TENTE FALAR MAIS DEVAGAR."
+                            if owner._speech_started
+                            else "NENHUMA FALA FOI DETECTADA. VERIFIQUE O MICROFONE."
+                        )
+                        Clock.schedule_once(lambda _dt: owner.on_status(message), 0)
 
                 @java_method("(Landroid/os/Bundle;)V")
                 def onPartialResults(self, _results):
@@ -113,6 +198,7 @@ class AndroidVoice:
                 def onEvent(self, _event, _params):
                     pass
 
+            stage = "CRIANDO RECONHECEDOR ANDROID"
             if self._recognizer is None:
                 self._recognizer = SpeechRecognizer.createSpeechRecognizer(activity)
                 self._listener = Listener()
@@ -131,41 +217,129 @@ class AndroidVoice:
             # requests mid-sentence and sending the fragment. Ask for
             # conversation-length pauses instead (honored by Google's
             # service; harmless where ignored).
-            # Pass Java longs explicitly: a Python int goes out as Java int,
-            # and the recognizer service reads these keys with getLong(),
-            # which silently falls back to its short defaults for Integers.
-            _Long = autoclass("java.lang.Long")
-            intent.putExtra(
+            # Store timing extras as primitive longs through Bundle.putLong().
+            # Intent.putExtra() is overloaded; java.lang.Long may select its
+            # Serializable overload and store an object instead of a primitive,
+            # which can trigger a RuntimeException in speech services.
+            Bundle = autoclass("android.os.Bundle")
+            speech_extras = Bundle()
+            speech_extras.putLong(
                 RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                _Long.valueOf(7000))
-            intent.putExtra(
+                7000,
+            )
+            speech_extras.putLong(
                 RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                _Long.valueOf(10000))
-            intent.putExtra(
+                10000,
+            )
+            speech_extras.putLong(
                 RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
-                _Long.valueOf(1000))
+                1000,
+            )
+            intent.putExtras(speech_extras)
+            stage = "CHAMANDO STARTLISTENING"
+            self._speech_started = False
+            self._speech_peak_rms = None
             self._listening = True
             self.on_status("INICIANDO MICROFONE…")
             self._recognizer.startListening(intent)
         except Exception as exc:
             self._listening = False
-            self.on_status("NÃO FOI POSSÍVEL INICIAR O MICROFONE")
-            print(f"[Jarvis Mobile] speech recognition error: {exc}")
+            self._start_pending = False
+            self._start_runnable = None
+            # Release a native recognizer after a failed start; Android may
+            # otherwise retain a broken instance and reject every later tap.
+            # This method already executes on Android's main thread.
+            self._destroy_recognizer_sync()
+            detail = " ".join(str(exc).split())[:75]
+            exception_name = exc.__class__.__name__
+            self.on_status(f"FALHA NO MICROFONE [{stage}]: {exception_name} {detail}".strip())
+            try:
+                import traceback
+                print("[Jarvis Mobile] speech recognition traceback:\\n" + traceback.format_exc())
+            except Exception:
+                print(f"[Jarvis Mobile] speech recognition error: {exception_name}: {exc}")
 
     @staticmethod
     def _speech_error(error: int) -> str:
+        # Codes follow SpeechRecognizer.ERROR_* constants.
         messages = {
             1: "TEMPO ESGOTADO AO CONECTAR AO SERVIÇO DE VOZ",
             2: "FALHA NA REDE DE RECONHECIMENTO",
             3: "FALHA NO ÁUDIO DO MICROFONE",
-            4: "SERVIÇO DE VOZ NÃO DISPONÍVEL",
-            5: "CAPTURA DE ÁUDIO CANCELADA",
+            4: "ERRO DO SERVIÇO DE RECONHECIMENTO DE VOZ",
+            5: "ERRO DO CLIENTE DE RECONHECIMENTO DE VOZ",
             6: "NENHUMA FALA DETECTADA",
             7: "NÃO ENTENDI. TENTE NOVAMENTE.",
             8: "RECONHECEDOR OCUPADO. TENTE NOVAMENTE.",
             9: "PERMISSÃO DE MICROFONE NEGADA",
+            10: "MUITAS SOLICITAÇÕES DE VOZ. AGUARDE E TENTE NOVAMENTE.",
+            11: "SERVIÇO DE VOZ DESCONECTADO. TENTE NOVAMENTE.",
+            12: "IDIOMA PT-BR NÃO SUPORTADO PELO RECONHECEDOR",
+            13: "MODELO DE VOZ PT-BR INDISPONÍVEL. VERIFIQUE O DOWNLOAD DO IDIOMA",
+            14: "NÃO FOI POSSÍVEL VERIFICAR O SUPORTE DO RECONHECEDOR",
+            15: "RECONHECEDOR NÃO PERMITE ACOMPANHAR DOWNLOAD DO MODELO",
         }
         return messages.get(int(error), f"ERRO NO RECONHECIMENTO DE VOZ ({error})")
+
+    def _destroy_recognizer_sync(self):
+        """Cancel/destroy immediately when already on Android's main thread."""
+        recognizer = self._recognizer
+        self._recognizer = None
+        self._listener = None
+        self._cleanup_runnable = None
+        if recognizer is None:
+            return
+        try:
+            recognizer.cancel()
+            recognizer.destroy()
+        except Exception as exc:
+            print(f"[Jarvis Mobile] speech cleanup: {exc}")
+
+    def _release_recognizer(self):
+        """Release native audio resources on Android's main thread.
+
+        SpeechRecognizer.cancel()/destroy() must run on the main Looper; the
+        Kivy thread is not guaranteed to be that thread. Off Android (tests),
+        fall back to synchronous cleanup.
+        """
+        recognizer = self._recognizer
+        self._recognizer = None
+        self._listener = None
+        self._start_pending = False
+        self._start_runnable = None
+        self._cleanup_runnable = None
+        if recognizer is None:
+            return
+
+        try:
+            from jnius import PythonJavaClass, java_method, autoclass
+
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+            owner = self
+
+            class CleanupRunnable(PythonJavaClass):
+                __javainterfaces__ = ["java/lang/Runnable"]
+                __javacontext__ = "app"
+
+                @java_method("()V")
+                def run(self):
+                    owner._cleanup_runnable = None
+                    try:
+                        recognizer.cancel()
+                        recognizer.destroy()
+                    except Exception as exc:
+                        print(f"[Jarvis Mobile] speech cleanup: {exc}")
+
+            runnable = CleanupRunnable()
+            self._cleanup_runnable = runnable
+            activity.runOnUiThread(runnable)
+        except Exception:
+            self._cleanup_runnable = None
+            try:
+                recognizer.cancel()
+                recognizer.destroy()
+            except Exception as exc:
+                print(f"[Jarvis Mobile] speech cleanup: {exc}")
 
     def speak(self, text: str):
         phrase = str(text or "").strip()
@@ -246,15 +420,7 @@ class AndroidVoice:
             return
         self._paused = True
         self._listening = False
-        try:
-            if self._recognizer is not None:
-                self._recognizer.cancel()
-                self._recognizer.destroy()
-        except Exception as exc:
-            print(f"[Jarvis Mobile] speech pause cleanup: {exc}")
-        finally:
-            self._recognizer = None
-            self._listener = None
+        self._release_recognizer()
         try:
             if self._tts is not None:
                 self._tts.stop()
@@ -284,15 +450,7 @@ class AndroidVoice:
         self._paused = True
         self._listening = False
         self._pending_speech = None
-        try:
-            if self._recognizer is not None:
-                self._recognizer.cancel()
-                self._recognizer.destroy()
-        except Exception as exc:
-            print(f"[Jarvis Mobile] speech recognizer cleanup: {exc}")
-        finally:
-            self._recognizer = None
-            self._listener = None
+        self._release_recognizer()
         try:
             if self._tts is not None:
                 self._tts.stop()
