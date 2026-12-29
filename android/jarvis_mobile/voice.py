@@ -178,7 +178,7 @@ class AndroidVoice:
                             + str(owner._speech_peak_rms)
                         )
                         message = (
-                            "OUVI SUA VOZ, MAS NÃO CONSEGUI TRANSCRVER. TENTE FALAR MAIS DEVAGAR."
+                            "OUVI SUA VOZ, MAS NÃO CONSEGUI TRANScrever. TENTE FALAR MAIS DEVAGAR."
                             if owner._speech_started
                             else "NENHUMA FALA FOI DETECTADA. VERIFIQUE O MICROFONE."
                         )
