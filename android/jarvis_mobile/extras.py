@@ -249,6 +249,9 @@ def speak(self, text):
 def resume(self):
     if self._closed:
         return
+    # extras.py overrides AndroidVoice.resume; restore the capture lifecycle
+    # flag as well as resuming TTS, otherwise listen() stays blocked after
+    # the app returns from the background.
     self._paused = False
     if self._pending_speech and self._tts is not None and self._tts_ready:
         pending, self._pending_speech = self._pending_speech, None
