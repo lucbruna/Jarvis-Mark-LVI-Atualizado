@@ -340,6 +340,8 @@ def test_desktop_pair_popup_shows_error_and_keeps_code_on_failure():
     assert source.index("    def _open_desktop_settings(self):") < start
     assert 'error_lbl.text = ""' in body[:body.index("def worker():")]
     assert "error_lbl.text = error" in body[failure_branch:success_branch]
+    assert "traceback.print_exc()" in body
+    assert "type(exc).__name__" in body
     assert 'pin.text = ""' not in body[:failure_branch]
     assert 'pin.text = ""' in body[success_branch:]
 

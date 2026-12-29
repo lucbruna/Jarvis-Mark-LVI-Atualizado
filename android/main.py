@@ -677,8 +677,12 @@ class JarvisMobileApp(App):
                         link.pair(pairing_code)
                 except DesktopLinkError as exc:
                     error = str(exc)
-                except Exception:
-                    error = "Falha inesperada ao conectar ao PC."
+                except Exception as exc:
+                    # Keep the UI message safe, but retain the full traceback in
+                    # Android logcat so the actual transport/pairing failure can
+                    # be diagnosed instead of being silently collapsed.
+                    traceback.print_exc()
+                    error = f"Falha inesperada ao conectar ao PC ({type(exc).__name__})."
                 def finish(_dt):
                     self.desktop_busy = False
                     connect.disabled = False
