@@ -67,17 +67,17 @@ Não habilitamos escuta contínua nem serviço de primeiro plano nesta etapa: is
 
 Foi adicionado o módulo experimental `jarvis_mobile.desktop_link.DesktopLink`, cliente do servidor remoto já existente em `dashboard/server.py`. Ele reutiliza o fluxo `/login` e `/api/command`; não cria um segundo servidor no PC.
 
-- **Pré-requisito importante:** o servidor desktop atual vem com HTTPS desativado por padrão. Portanto, o endereço HTTP mostrado normalmente pelo painel não funciona neste cliente Android. Para habilitar a integração, o usuário precisa ativar `dashboard_https: true` na configuração local do desktop e reiniciar o Jarvis; o servidor então gera/usa o certificado local e atende HTTPS na porta 8001. Não alteramos nem copiamos `config/api_keys.json` neste PR.
-- O endereço precisa ser HTTPS e deve apontar para a porta HTTPS configurada no desktop (normalmente 8001). HTTP é recusado deliberadamente.
+- **Pré-requisito importante:** o servidor desktop atual vem com HTTPS desativado por padrão. Para usar HTTPS, ative `dashboard_https: true` na configuração local do desktop e reinicie o Jarvis; o servidor então gera/usa o certificado local e atende na porta 8001. O cliente também aceita HTTP na rede local (normalmente porta 8000). Não alteramos nem copiamos `config/api_keys.json` neste PR.
+- **Limite de segurança atual:** no HTTPS, o cliente Android aceita certificados autoassinados sem validar a identidade do PC (`CERT_NONE`). Embora o conteúdo do comando use AES-256-GCM, essa configuração não autentica o transporte e deixa o token de sessão exposto a um intermediário na rede. Use somente em uma rede confiável e não exponha a porta do dashboard à internet; validação por certificado confiável ou pinning ainda é necessária antes de oferecer acesso remoto pela internet.
 - O pareamento usa o código temporário de 8 caracteres gerado no painel Remote Control do PC.
 - Os comandos são cifrados com AES-256-GCM; a chave é derivada do código com PBKDF2-HMAC-SHA256 (200.000 iterações), compatível com o protocolo atual do desktop.
 - O cliente não tenta descobrir o PC, abrir portas, alterar firewall ou encaminhar conexões pela internet. A conexão é iniciada manualmente e sob demanda.
 - Ao encerrar a sessão, `close()` limpa o token e o código da memória do cliente. O código não é persistido em SQLite.
-- O certificado HTTPS autoassinado do desktop precisa ser confiado pelo Android; não desabilitamos a validação TLS. A instalação/confiabilidade desse certificado no Android ainda é um passo manual e precisa ser validada no aparelho; se o sistema não confiar nele, o pareamento falhará de forma segura.
+- O cliente HTTPS aceita o certificado autoassinado do desktop sem validá-lo. A cifra AES-GCM protege o conteúdo do comando, mas não autentica o PC nem protege o token contra um intermediário; veja o limite de segurança acima.
 - A interface móvel agora tem o botão **PC**, com endereço HTTPS, código temporário, pareamento e opção de desconectar. O pareamento e o envio rodam em threads para não congelar a interface. O endereço fica apenas na memória desta sessão; token e código não são gravados em SQLite.
 - Para enviar um comando ao Windows, use explicitamente o prefixo `no pc ` (por exemplo, `no pc abrir navegador`). Comandos sem esse prefixo continuam no núcleo local/IA online e não são encaminhados automaticamente.
-- O app confirma apenas que o servidor desktop aceitou a mensagem na fila; isso não significa que a ação Windows terminou com sucesso. A confirmação de execução real ainda depende de retorno do executor, que será uma etapa posterior.
-- Também depende de HTTPS habilitado no desktop e de o certificado ser confiável no Android. Não desabilitamos a validação TLS. Não considerar a integração pronta até o fluxo completo ser testado em dois aparelhos reais na mesma rede.
+- Depois que o PC aceita o comando, o app acompanha o identificador retornado pelo servidor e mostra as etapas de fila, preparação e execução. Ao terminar, recebe o estado final e a transcrição da resposta do Jarvis; falhas e tempo esgotado aparecem como resultado, sem serem apresentados como sucesso.
+- A integração e as notificações ainda precisam ser validadas em aparelhos Android reais, incluindo retomada após reinicialização do app e do PC. Não considerar o acesso remoto pela internet pronto antes de corrigir a validação TLS e completar essa validação física.
 
 Se o PC estiver desligado, a conexão simplesmente falha com mensagem de indisponibilidade; tarefas, notas, lembretes e ações locais do Android continuam independentes.
 

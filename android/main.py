@@ -737,7 +737,25 @@ class JarvisMobileApp(App):
                 self._log_step('worker: before send_command')
                 command_id = active_link.send_command(command)
                 self._log_step(f'worker: sent {command_id}')
-                command_status = active_link.wait_for_command(command_id, timeout=150.0)
+
+                progress_labels = {
+                    "queued": "COMANDO NA FILA DO PC...",
+                    "dispatching": "JARVIS NO PC ESTÁ PREPARANDO...",
+                    "submitted": "JARVIS NO PC ESTÁ EXECUTANDO...",
+                }
+
+                def report_progress(status_update):
+                    label = progress_labels.get(status_update.get("status"))
+                    if label:
+                        # The poller runs on a worker; Kivy widgets must only
+                        # be touched from the UI thread.
+                        Clock.schedule_once(
+                            lambda _dt, _label=label: self._status(_label), 0
+                        )
+
+                command_status = active_link.wait_for_command(
+                    command_id, timeout=150.0, on_status=report_progress
+                )
                 if command_status.get("status") == "completed":
                     # Native notification works independently of Kivy's UI clock.
                     self.command_notifier.notify_completion()

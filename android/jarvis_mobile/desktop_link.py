@@ -382,12 +382,23 @@ class DesktopLink:
             "/api/command/" + command_id, None, self.token, method="GET"
         )
 
-    def wait_for_command(self, command_id: str, timeout: float = 12.0) -> dict:
+    def wait_for_command(self, command_id: str, timeout: float = 12.0,
+                         on_status=None) -> dict:
         deadline = time.monotonic() + max(0.0, min(float(timeout), 150.0))
         latest = {"command_id": command_id, "status": "queued"}
+        previous_status = None
         while True:
             latest = self.get_command_status(command_id)
-            if latest.get("status") in ("completed", "failed", "timeout"):
+            status = latest.get("status")
+            if status != previous_status:
+                previous_status = status
+                if on_status is not None:
+                    try:
+                        on_status(dict(latest))
+                    except Exception:
+                        # A UI observer must never interrupt command tracking.
+                        pass
+            if status in ("completed", "failed", "timeout"):
                 return latest
             if time.monotonic() >= deadline:
                 return latest
