@@ -549,3 +549,60 @@ def test_android_voice_distinguishes_no_match_from_no_speech_capture():
     assert "OUVI SUA VOZ, MAS O RECONHECEDOR NÃO CONSEGUIU IDENTIFICAR" in source
     assert "NENHUMA FALA FOI DETECTADA PELO RECONHECEDOR" in source
     assert "speech onError=" in source
+    assert "TRANScrever" not in source
+    assert "TRANSCREVER" in source
+
+
+def test_android_manifest_declares_speech_recognition_queries():
+    import xml.etree.ElementTree as ET
+
+    spec = (ANDROID_ROOT / "buildozer.spec").read_text(encoding="utf-8")
+    assert "android.extra_manifest_xml = src/android/manifest_queries.xml" in spec
+    assert "android.extra_manifest_application_xml = src/android/manifest_application.xml" in spec
+    permission_line = next(
+        (line for line in spec.splitlines() if line.startswith("android.permissions = ")),
+        "",
+    )
+    assert "RECORD_AUDIO" in permission_line
+
+    queries = ET.fromstring(
+        '<manifest xmlns:android="http://schemas.android.com/apk/res/android">'
+        + (ANDROID_ROOT / "src/android/manifest_queries.xml").read_text(encoding="utf-8")
+        + "</manifest>"
+    )
+    ns = {"android": "http://schemas.android.com/apk/res/android"}
+    assert queries.find(
+        "queries/intent/action[@android:name='android.speech.RecognitionService']", ns
+    ) is not None
+
+
+def test_android_voice_maps_all_recognizer_error_codes():
+    assert "SERVIÇO" in AndroidVoice._speech_error(4)
+    assert "CLIENTE" in AndroidVoice._speech_error(5)
+    assert "SOLICITAÇÕES" in AndroidVoice._speech_error(10)
+    assert "DESCONECTADO" in AndroidVoice._speech_error(11)
+    assert "PT-BR" in AndroidVoice._speech_error(12)
+    assert "MODELO" in AndroidVoice._speech_error(13)
+    assert "SUPORTE" in AndroidVoice._speech_error(14)
+    assert "DOWNLOAD" in AndroidVoice._speech_error(15)
+
+
+def test_android_voice_release_uses_main_thread_and_clears_pending_start():
+    source = (ANDROID_ROOT / "jarvis_mobile" / "voice.py").read_text(encoding="utf-8")
+    assert "def _release_recognizer(self):" in source
+    assert "activity.runOnUiThread(runnable)" in source
+    assert "owner._start_runnable = None" in source
+
+    voice = AndroidVoice(lambda _text: None, lambda _status: None)
+    voice._start_pending = True
+    voice._start_runnable = object()
+    voice.pause()
+    assert voice._start_pending is False
+    assert voice._start_runnable is None
+
+    voice.resume()
+    voice._start_pending = True
+    voice._start_runnable = object()
+    voice.close()
+    assert voice._start_pending is False
+    assert voice._start_runnable is None
