@@ -462,3 +462,63 @@ def test_local_commands_only_match_allowlisted_phrases():
     assert comando_local("abrir configurações de Wi-Fi") == ("abrir_configuracao", {"painel": "wifi"})
     assert comando_local("abrir spotify") is None
     assert comando_local("abrir whatsapp; rm -rf /") is None
+
+
+
+def test_desktop_status_poll_recovers_from_transient_network_error(monkeypatch):
+    from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
+
+    link = DesktopLink("http://127.0.0.1:8000", opener=lambda *_a, **_k: None)
+    calls = []
+    updates = []
+
+    def status(_command_id):
+        calls.append(1)
+        if len(calls) == 1:
+            raise DesktopLinkError("PC indisponivel. Verifique URL/rede.")
+        return {"command_id": "a" * 32, "status": "completed", "response": "Pronto"}
+
+    monkeypatch.setattr(link, "get_command_status", status)
+    monkeypatch.setattr("jarvis_mobile.desktop_link.time.sleep", lambda _delay: None)
+
+    result = link.wait_for_command("a" * 32, timeout=2.0, on_status=updates.append)
+
+    assert result["status"] == "completed"
+    assert len(calls) == 2
+    assert updates[-1]["status"] == "completed"
+
+
+def test_desktop_status_poll_reports_lost_link_without_resending_command(monkeypatch):
+    from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
+
+    link = DesktopLink("http://127.0.0.1:8000", opener=lambda *_a, **_k: None)
+    sends = []
+
+    def status(_command_id):
+        raise DesktopLinkError("PC indisponivel. Verifique URL/rede.")
+
+    monkeypatch.setattr(link, "get_command_status", status)
+    monkeypatch.setattr(link, "send_command", lambda _command: sends.append(_command))
+    monkeypatch.setattr("jarvis_mobile.desktop_link.time.sleep", lambda _delay: None)
+
+    result = link.wait_for_command("b" * 32, timeout=0.02)
+
+    assert result["status"] == "connection_lost"
+    assert "não foi reenviado" in result["message"]
+    assert sends == []
+
+
+def test_desktop_status_poll_does_not_retry_auth_or_permanent_errors(monkeypatch):
+    from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
+
+    link = DesktopLink("http://127.0.0.1:8000", opener=lambda *_a, **_k: None)
+    calls = []
+
+    def status(_command_id):
+        calls.append(1)
+        raise DesktopLinkError("Pareamento recusado ou sessao expirada.")
+
+    monkeypatch.setattr(link, "get_command_status", status)
+    with pytest.raises(DesktopLinkError, match="Pareamento recusado"):
+        link.wait_for_command("c" * 32, timeout=5.0)
+    assert len(calls) == 1
