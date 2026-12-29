@@ -240,6 +240,41 @@ def test_plugin_points_to_this_fork_and_reports_status(source_repo, monkeypatch)
     assert "status=failed" in updater_plugin.run({"action": "check"})  # offline
 
 
+
+def test_windows_replace_script_waits_for_exit_and_keeps_rollback(tmp_path):
+    exe = tmp_path / "Mark-LVI.exe"
+    staged = tmp_path / "Mark-LVI.exe.new"
+    script = updater._windows_replace_script(exe, staged, 12345)
+
+    assert 'tasklist /FI "PID eq %TARGET_PID%"' in script
+    assert "goto wait_for_exit" in script
+    assert '"Mark-LVI.exe.bak"' in script
+    assert "if errorlevel 1" in script
+    assert 'start ""' in script
+
+
+def test_request_ui_restart_uses_ui_event_loop():
+    calls = []
+
+    class Root:
+        def after(self, delay, callback):
+            calls.append(("after", delay))
+            callback()
+
+        def destroy(self):
+            calls.append(("destroy",))
+
+    ui = type("UI", (), {"root": Root()})()
+    assert updater._request_ui_restart(ui) is True
+    assert calls == [("after", 0), ("destroy",)]
+
+
+def test_request_ui_restart_prefers_explicit_callback():
+    calls = []
+    ui = type("UI", (), {"root": None})()
+    assert updater._request_ui_restart(ui, lambda: calls.append("restart")) is True
+    assert calls == ["restart"]
+
 def test_schedule_replace_rejects_unsafe_path(tmp_path):
     bad = tmp_path / 'bad"name.exe'
     with pytest.raises(ValueError):
