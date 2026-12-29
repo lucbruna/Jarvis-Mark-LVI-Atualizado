@@ -532,3 +532,20 @@ def test_desktop_status_poll_does_not_retry_auth_or_permanent_errors(monkeypatch
     with pytest.raises(DesktopLinkError, match="Pareamento recusado"):
         link.wait_for_command("c" * 32, timeout=5.0)
     assert len(calls) == 1
+
+
+
+def test_android_voice_distinguishes_no_match_from_no_speech_capture():
+    from pathlib import Path
+
+    source = (
+        Path(__file__).resolve().parent.parent
+        / "android"
+        / "jarvis_mobile"
+        / "voice.py"
+    ).read_text(encoding="utf-8")
+    assert "owner._speech_started = True" in source
+    assert "owner._speech_peak_rms = level" in source
+    assert "OUVI SUA VOZ, MAS O RECONHECEDOR NÃO CONSEGUIU IDENTIFICAR" in source
+    assert "NENHUMA FALA FOI DETECTADA PELO RECONHECEDOR" in source
+    assert '"speech onError="' in source
