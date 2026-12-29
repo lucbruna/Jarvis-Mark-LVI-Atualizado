@@ -548,4 +548,4 @@ def test_android_voice_distinguishes_no_match_from_no_speech_capture():
     assert "owner._speech_peak_rms = level" in source
     assert "OUVI SUA VOZ, MAS O RECONHECEDOR NÃO CONSEGUIU IDENTIFICAR" in source
     assert "NENHUMA FALA FOI DETECTADA PELO RECONHECEDOR" in source
-    assert '"speech onError="' in source
+    assert "speech onError=" in source
