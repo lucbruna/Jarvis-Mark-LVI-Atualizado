@@ -299,6 +299,19 @@ def test_reminder_alarm_plan_handles_empty_list():
     assert build_reminder_alarm_plan([], now=datetime(2030, 1, 1, tzinfo=timezone.utc)) == ([], [])
 
 
+def test_desktop_worker_does_not_rebind_outer_link():
+    # Regression: assigning `link = self._restore_desktop_link()` inside the
+    # send worker made `link` a worker-local, so the preceding
+    # `if link is None` raised UnboundLocalError and every send died right
+    # after "desktop worker begin" (breadcrumb log). The worker must use a
+    # differently-named local (active_link) and only read the outer link.
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parent.parent / "android" / "main.py").read_text(encoding="utf-8")
+    assert "active_link = link" in src
+    assert "link = self._restore_desktop_link()" not in src
+
+
 def test_desktop_link_requires_valid_url_and_pairing_pin():
     from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
 
