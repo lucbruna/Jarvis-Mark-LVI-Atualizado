@@ -32,6 +32,7 @@ class AndroidVoice:
             self.on_status("JÁ ESTOU OUVINDO…")
             return
 
+        stage = "PREPARANDO API DE VOZ"
         try:
             from android.permissions import Permission, check_permission, request_permissions
             from jnius import PythonJavaClass, java_method, autoclass
@@ -42,6 +43,7 @@ class AndroidVoice:
                 self.on_status("PERMISSÃO DE MICROFONE: AUTORIZE E TOQUE NOVAMENTE")
                 return
 
+            stage = "CARREGANDO SERVIÇO NATIVO"
             SpeechRecognizer = autoclass("android.speech.SpeechRecognizer")
             RecognizerIntent = autoclass("android.speech.RecognizerIntent")
             Intent = autoclass("android.content.Intent")
@@ -113,6 +115,7 @@ class AndroidVoice:
                 def onEvent(self, _event, _params):
                     pass
 
+            stage = "CRIANDO RECONHECEDOR ANDROID"
             if self._recognizer is None:
                 self._recognizer = SpeechRecognizer.createSpeechRecognizer(activity)
                 self._listener = Listener()
@@ -150,6 +153,7 @@ class AndroidVoice:
                 1000,
             )
             intent.putExtras(speech_extras)
+            stage = "CHAMANDO STARTLISTENING"
             self._listening = True
             self.on_status("INICIANDO MICROFONE…")
             self._recognizer.startListening(intent)
@@ -166,9 +170,14 @@ class AndroidVoice:
             finally:
                 self._recognizer = None
                 self._listener = None
-            detail = " ".join(str(exc).split())[:110] or exc.__class__.__name__
-            self.on_status("FALHA AO INICIAR MICROFONE: " + detail)
-            print(f"[Jarvis Mobile] speech recognition error: {exc}")
+            detail = " ".join(str(exc).split())[:75]
+            exception_name = exc.__class__.__name__
+            self.on_status(f"FALHA NO MICROFONE [{stage}]: {exception_name} {detail}".strip())
+            try:
+                import traceback
+                print("[Jarvis Mobile] speech recognition traceback:\\n" + traceback.format_exc())
+            except Exception:
+                print(f"[Jarvis Mobile] speech recognition error: {exception_name}: {exc}")
 
     @staticmethod
     def _speech_error(error: int) -> str:
