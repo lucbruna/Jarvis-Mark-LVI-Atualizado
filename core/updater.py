@@ -283,8 +283,39 @@ def _matching_delta(manifest: dict, current_sha: str) -> Optional[dict]:
     return None
 
 
+def _windows_replace_script(exe: Path, new_exe: Path, pid: int) -> str:
+    """Batch helper that waits for this process and rolls back a failed move."""
+    target = str(exe)
+    staged = str(new_exe)
+    backup = str(exe.with_name(exe.name + ".bak"))
+    return (
+        "@echo off\r\n"
+        "setlocal\r\n"
+        f'set "TARGET_PID={int(pid)}"\r\n'
+        ":wait_for_exit\r\n"
+        'tasklist /FI "PID eq %TARGET_PID%" /NH | find "%TARGET_PID%" >nul\r\n'
+        "if not errorlevel 1 (\r\n"
+        "  timeout /t 1 /nobreak >nul\r\n"
+        "  goto wait_for_exit\r\n"
+        ")\r\n"
+        f'if exist "{backup}" del /f /q "{backup}" >nul 2>&1\r\n'
+        f'move /y "{target}" "{backup}" >nul\r\n'
+        "if errorlevel 1 goto failed\r\n"
+        f'move /y "{staged}" "{target}" >nul\r\n'
+        "if errorlevel 1 (\r\n"
+        f'  move /y "{backup}" "{target}" >nul\r\n'
+        "  goto failed\r\n"
+        ")\r\n"
+        f'start "" "{target}"\r\n'
+        'del "%~f0"\r\n'
+        "exit /b 0\r\n"
+        ":failed\r\n"
+        "exit /b 1\r\n"
+    )
+
+
 def _schedule_replace(exe: Path, new_data: bytes) -> None:
-    """Grava o exe novo e agenda a troca após o processo atual encerrar."""
+    """Stage the verified exe and replace it only after this process exits."""
     text = str(exe)
     new_exe = exe.with_name(exe.name + ".new")
     new_text = str(new_exe)
@@ -300,14 +331,8 @@ def _schedule_replace(exe: Path, new_data: bytes) -> None:
             pass
         return
     bat = Path(tempfile.gettempdir()) / f"marklvi_update_{os.getpid()}.bat"
-    bat.write_text(
-        "@echo off\r\n"
-        "timeout /t 2 /nobreak >nul\r\n"
-        f'move /y "{new_text}" "{text}" >nul\r\n'
-        f'start "" "{text}"\r\n'
-        'del "%~f0"\r\n',
-        encoding="ascii",
-    )
+    bat.write_text(_windows_replace_script(exe, new_exe, os.getpid()),
+                   encoding="ascii")
     subprocess.Popen(
         ["cmd", "/c", "start", "", str(bat)],
         **_hide_flags(),
@@ -490,10 +515,28 @@ def run_once(ui=None, auto_apply: Optional[bool] = None) -> dict:
     return result
 
 
+def _request_ui_restart(ui=None, on_restart=None) -> bool:
+    """Ask the UI thread to close so the process can exit before exe replacement."""
+    try:
+        if callable(on_restart):
+            on_restart()
+            return True
+        root = getattr(ui, "root", None)
+        after = getattr(root, "after", None)
+        destroy = getattr(root, "destroy", None)
+        if callable(after) and callable(destroy):
+            after(0, destroy)
+            return True
+    except Exception as e:
+        _log(ui, f"SYS: Não foi possível reiniciar após atualização: {_safe_message(e)}")
+    return False
+
+
 def start_background(ui=None, current: str = "",
                      interval: float = DEFAULT_INTERVAL,
-                     auto_apply: Optional[bool] = None) -> threading.Thread:
-    """Thread daemon: checa ao abrir e periodicamente, aplicando incrementalmente."""
+                     auto_apply: Optional[bool] = None,
+                     on_restart=None) -> threading.Thread:
+    """Thread daemon: checks on launch and periodically; closes UI after a staged update."""
     cfg = _config()
     hours = float(cfg.get("check_interval_hours", 24))
     wait_s = float(interval) if interval else max(1.0, hours * 3600.0)
@@ -502,9 +545,13 @@ def start_background(ui=None, current: str = "",
     def loop() -> None:
         while True:
             try:
-                run_once(ui=ui, auto_apply=apply_flag)
-            except Exception:
-                pass
+                result = run_once(ui=ui, auto_apply=apply_flag)
+                if result.get("changed") and result.get("restart_required"):
+                    if not _request_ui_restart(ui, on_restart):
+                        _log(ui, "SYS: Atualização baixada; feche o Jarvis para concluir a troca do executável.")
+                    return
+            except Exception as e:
+                _log(ui, f"SYS: Verificação de atualização falhou: {_safe_message(e)}")
             time.sleep(max(5.0, wait_s))
 
     t = threading.Thread(target=loop, daemon=True, name="MarkLVIAutoUpdater")
