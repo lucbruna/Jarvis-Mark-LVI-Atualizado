@@ -309,7 +309,9 @@ def test_desktop_worker_does_not_rebind_outer_link():
 
     src = (Path(__file__).resolve().parent.parent / "android" / "main.py").read_text(encoding="utf-8")
     assert "active_link = link" in src
-    assert "link = self._restore_desktop_link()" not in src
+    # Negative lookbehind: `active_link = ...` legitimately contains the
+    # substring; only a bare rebinding of `link` is the bug.
+    assert not re.search(r"(?<!active_)link = self\._restore_desktop_link\(\)", src)
 
 
 def test_desktop_link_requires_valid_url_and_pairing_pin():
