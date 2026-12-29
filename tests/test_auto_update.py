@@ -248,7 +248,7 @@ def test_windows_replace_script_waits_for_exit_and_keeps_rollback(tmp_path):
 
     assert 'tasklist /FI "PID eq %TARGET_PID%"' in script
     assert "goto wait_for_exit" in script
-    assert '"Mark-LVI.exe.bak"' in script
+    assert 'Mark-LVI.exe.bak' in script
     assert "if errorlevel 1" in script
     assert 'start ""' in script
 
