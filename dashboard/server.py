@@ -39,6 +39,38 @@ try:
 except Exception:
     pass
 
+
+def _uvicorn_log_config() -> dict | None:
+    """Private, console-safe logging config for uvicorn.Config.
+
+    pythonw.exe has sys.stdout/sys.stderr = None when started without a
+    console. Uvicorn's default ColourizedFormatter calls sys.stdout.isatty()
+    whenever use_colors is None, so dictConfig raises AttributeError wrapped as
+    "ValueError: Unable to configure formatter 'default'" and the dashboard
+    dies on startup in a two-second restart loop. A private copy with colors
+    explicitly disabled (and devnull streams when there is no console) avoids
+    that without ever mutating uvicorn.config.LOGGING_CONFIG.
+    """
+    try:
+        import copy
+        import os
+        import sys
+        import uvicorn.config as _uvicorn_config
+
+        cfg = copy.deepcopy(_uvicorn_config.LOGGING_CONFIG)
+        for formatter in cfg.get("formatters", {}).values():
+            if isinstance(formatter, dict) and "()" in formatter:
+                formatter["use_colors"] = False
+        if sys.stdout is None or sys.stderr is None:
+            devnull = open(os.devnull, "w", encoding="utf-8", errors="replace")
+            for handler in cfg.get("handlers", {}).values():
+                if isinstance(handler, dict) and "stream" in handler:
+                    handler["stream"] = devnull
+        return cfg
+    except Exception:
+        return None
+
+
 BASE_DIR    = Path(__file__).resolve().parent.parent
 STATIC_DIR  = Path(__file__).parent / "static"
 # Paired-device tokens ("fixed sync"): a phone that paired once should not
@@ -1406,7 +1438,8 @@ class DashboardServer:
                 status_code=307)
 
         cfg = uvicorn.Config(bounce, host="0.0.0.0", port=PORT,
-                             log_level="warning")
+                             log_level="warning",
+                             log_config=_uvicorn_log_config())
         print(f"[Dashboard] Type by hand:  {self._ip}:{PORT}  "
               f"(sends you to the secure page)")
         await uvicorn.Server(cfg).serve()
@@ -1463,6 +1496,7 @@ class DashboardServer:
         cfg = uvicorn.Config(
             self.app, host="0.0.0.0",
             port=SECURE_PORT if use_ssl else PORT, log_level="warning",
+            log_config=_uvicorn_log_config(),
             **({"ssl_keyfile": str(ssl_key), "ssl_certfile": str(ssl_cert)}
                if use_ssl else {}),
         )

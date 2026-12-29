@@ -17,6 +17,26 @@ def client(monkeypatch):
         yield c, srv
 
 
+def test_uvicorn_log_config_survives_consoleless_pythonw(monkeypatch):
+    """pythonw.exe has sys.stdout = None; uvicorn's formatter calls isatty()."""
+    import uvicorn
+
+    cfg = ds._uvicorn_log_config()
+    assert cfg is not None
+    assert cfg is not uvicorn.config.LOGGING_CONFIG
+    assert all(
+        f.get("use_colors") is False
+        for f in cfg["formatters"].values()
+        if isinstance(f, dict) and "()" in f
+    )
+
+    monkeypatch.setattr("sys.stdout", None)
+    monkeypatch.setattr("sys.stderr", None)
+    uvicorn.Config(
+        ds.FastAPI(), log_config=ds._uvicorn_log_config(), log_level="warning"
+    ).configure_logging()
+
+
 def test_auto_login_throttles_guesses(client):
     c, _ = client
     for _ in range(ds._LOGIN_MAX_TRIES):
