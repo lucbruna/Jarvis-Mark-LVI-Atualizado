@@ -177,12 +177,19 @@ jobs:
               + "</manifest>"
           )
           queries_root = ET.fromstring(queries_xml)
+          ns = {"android": "http://schemas.android.com/apk/res/android"}
           action = queries_root.find(
               "queries/intent/action[@android:name='android.speech.RecognitionService']",
-              {"android": "http://schemas.android.com/apk/res/android"},
+              ns,
           )
           if action is None:
               raise SystemExit("RecognitionService query is missing for Android 11+ speech visibility")
+          voice_activity = queries_root.find(
+              "queries/intent/action[@android:name='android.speech.action.RECOGNIZE_SPEECH']",
+              ns,
+          )
+          if voice_activity is None:
+              raise SystemExit("ACTION_RECOGNIZE_SPEECH query is missing for native voice input on Android 11+")
           print("Android manifest fragments: valid XML, service registered, queries declared, and foreground permissions declared")
           PY
       - name: Prepare python-for-android ThorVG PNG compatibility

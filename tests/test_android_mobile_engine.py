@@ -574,6 +574,21 @@ def test_android_manifest_declares_speech_recognition_queries():
     assert queries.find(
         "queries/intent/action[@android:name='android.speech.RecognitionService']", ns
     ) is not None
+    assert queries.find(
+        "queries/intent/action[@android:name='android.speech.action.RECOGNIZE_SPEECH']", ns
+    ) is not None
+
+
+def test_android_extras_restores_native_voice_activity_with_embedded_fallback():
+    source = (ANDROID_ROOT / "jarvis_mobile" / "extras.py").read_text(encoding="utf-8")
+    assert "_native_listen = _Voice.listen" in source
+    assert "_Voice.listen = listen" in source
+    assert "Intent(Speech.ACTION_RECOGNIZE_SPEECH)" in source
+    assert "queryIntentActivities(intent, 0)" in source
+    assert "android_activity.bind(on_activity_result=on_result)" in source
+    assert "current.startActivityForResult(intent, _REQUEST)" in source
+    assert "current.runOnUiThread(self._voice_runnable)" in source
+    assert "return _native_listen(self)" in source
 
 
 def test_android_voice_maps_all_recognizer_error_codes():
