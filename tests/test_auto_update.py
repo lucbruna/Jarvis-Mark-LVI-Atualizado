@@ -302,3 +302,24 @@ def test_schedule_replace_rejects_unsafe_path(tmp_path):
     bad = tmp_path / 'bad"name.exe'
     with pytest.raises(ValueError):
         updater._schedule_replace(bad, b"data")
+
+
+
+def test_safe_message_removes_sensitive_lines_and_keeps_diagnostic_context():
+    message = (
+        "Falha ao baixar atualização.\\n"
+        "Authorization: Bearer abc123\\n"
+        "token=secret-value\\n"
+        "password=hunter2\\n"
+        "api_key=private-key\\n"
+        "Erro de conexão"
+    )
+    safe = updater._safe_message(message)
+    assert "Falha ao baixar atualização." in safe
+    assert "Erro de conexão" in safe
+    for secret in ("abc123", "secret-value", "hunter2", "private-key"):
+        assert secret not in safe
+
+
+def test_safe_message_truncates_long_diagnostics():
+    assert len(updater._safe_message("x" * 500)) == 300
