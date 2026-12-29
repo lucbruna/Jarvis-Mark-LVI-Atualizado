@@ -103,12 +103,16 @@ def _config() -> dict:
 
 
 def _safe_message(text) -> str:
-    """Mensagens curtas e sem URLs com token ou caminho de usuário sensível."""
-    msg = str(text or "").strip()
-    for line in msg.splitlines():
-        if line and ("token=" in line.lower() or "password=" in line.lower()):
-            continue
-    return msg[:300]
+    """Remove linhas que possam expor credenciais antes de registrar erros."""
+    sensitive_markers = (
+        "token=", "password=", "authorization:", "bearer ",
+        "api_key=", "secret=", "client_secret=",
+    )
+    safe_lines = [
+        line for line in str(text or "").strip().splitlines()
+        if not any(marker in line.lower() for marker in sensitive_markers)
+    ]
+    return "\n".join(safe_lines)[:300]
 
 
 def _log(ui, message: str) -> None:
