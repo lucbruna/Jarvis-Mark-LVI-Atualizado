@@ -32,6 +32,15 @@ for _stream in ("stdout", "stderr"):
     except Exception:
         pass          # pythonw / redirected pipes / anything exotic — never fatal
 
+# pythonw.exe started without a console has sys.stdout/sys.stderr = None.
+# Uvicorn's logging formatters call sys.stdout.isatty(), which then fails with
+# "ValueError: Unable to configure formatter 'default'" and kills the dashboard.
+import os as _os
+
+for _stream in ("stdout", "stderr"):
+    if getattr(_sys, _stream, None) is None:
+        setattr(_sys, _stream, open(_os.devnull, "w", encoding="utf-8", errors="replace"))
+
 # ─────────────────────────────────────────────────────────────────────────────
 
 import asyncio
@@ -1049,8 +1058,10 @@ class JarvisLive:
                 raise
             except Exception as e:
                 traceback.print_exc()
+                cause = (f" ← {type(e.__cause__).__name__}: {e.__cause__}"
+                         if e.__cause__ is not None else "")
                 self.ui.write_log(
-                    f"SYS: Dashboard caiu ({type(e).__name__}: {e}) — reiniciando.")
+                    f"SYS: Dashboard caiu ({type(e).__name__}: {e}){cause} — reiniciando.")
                 await asyncio.sleep(2)
                 continue
             bind_error = getattr(self._dashboard, "_bind_error", "")
