@@ -2234,15 +2234,16 @@ class JarvisLive:
                                     }))
                             out_buf = []
 
-                            # Tool-call turns are intermediate. Only a final assistant transcript
-                            # without a tool hand-off closes the currently serialized Android command.
+                            # Tool-call turns are intermediate. A final turn_complete
+                            # closes the Android command even when audio has no transcript.
                             _remote_id = self._active_remote_command_id
-                            if (_remote_id and full_out and not response.tool_call
-                                    and not self._tool_call_pending and self._dashboard):
+                            if (_remote_id and not response.tool_call
+                                    and not getattr(self, "_tool_call_pending", False) and self._dashboard):
+                                _final_response = full_out or "Resposta de voz concluída no Windows."
                                 self._dashboard._command_status.update(
                                     _remote_id, "completed",
                                     "Resposta final recebida do Jarvis no Windows.",
-                                    response=full_out,
+                                    response=_final_response,
                                 )
                                 self._active_remote_command_id = None
                                 self._remote_command_done_event.set()
@@ -2789,10 +2790,14 @@ class JarvisLive:
                 )
                 self.ui.write_log(f"[Web]: {text}")
                 if command_id:
-                    self._dashboard._command_status.update(
-                        command_id, "submitted",
-                        "Comando encaminhado à IA do PC; aguardando resposta final.",
-                    )
+                    # The receive loop can finish before send_client_content returns.
+                    # Do not overwrite a terminal status with "submitted".
+                    _current_status = self._dashboard._command_status.get(command_id) or {}
+                    if _current_status.get("status") == "dispatching":
+                        self._dashboard._command_status.update(
+                            command_id, "submitted",
+                            "Comando encaminhado à IA do PC; aguardando resposta final.",
+                        )
                     try:
                         # Poll instead of one long wait: if the session dies
                         # mid-turn the done event may never be set by a
