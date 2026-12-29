@@ -2233,15 +2233,17 @@ class JarvisLive:
                                     }))
                             out_buf = []
 
-                            # Tool-call turns are intermediate. Only a final assistant transcript
-                            # without a tool hand-off closes the currently serialized Android command.
+                            # Tool-call turns are intermediate. A final turn_complete
+                            # closes the Android command even if output transcription is absent:
+                            # voice audio can be delivered without a usable text transcript.
                             _remote_id = self._active_remote_command_id
-                            if (_remote_id and full_out and not response.tool_call
+                            if (_remote_id and not response.tool_call
                                     and not self._tool_call_pending and self._dashboard):
+                                _final_response = full_out or "Resposta de voz concluída no Windows."
                                 self._dashboard._command_status.update(
                                     _remote_id, "completed",
                                     "Resposta final recebida do Jarvis no Windows.",
-                                    response=full_out,
+                                    response=_final_response,
                                 )
                                 self._active_remote_command_id = None
                                 self._remote_command_done_event.set()
