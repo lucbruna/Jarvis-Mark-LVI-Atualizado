@@ -94,16 +94,101 @@ def _finish_online(self, generation, command, *args, **kwargs):
 
 _App._finish_online = _finish_online
 
-# ---------- reconhecimento de voz ----------
-# No listen() override here (was removed, PR #38 substance): the
-# ACTION_RECOGNIZE_SPEECH activity popup discarded the service's detailed
-# error codes, showed Google's own "problem with the voice model" dialog,
-# and ignored the silence windows / partial-result settings configured in
-# jarvis_mobile/voice.py — which is why longer requests still truncated
-# despite those fixes. The SpeechRecognizer/RecognitionListener adapter in
-# voice.py (permission check, pt-BR, long silence windows, specific error
-# messages) is the only voice path now. (_Voice stays bound: later blocks
-# in this file patch __init__/speak/pause on it.)
+# ---------- reconhecimento de voz pela tela nativa do Android ----------
+# The ACTION_RECOGNIZE_SPEECH activity is the voice path that worked on this
+# device before bafa332. It lets the system voice service handle permissions,
+# language model downloads and detailed error UI, while Jarvis receives the
+# final transcript via on_activity_result. Embedded SpeechRecognizer in
+# voice.py stays as a fallback when no voice-input activity can be resolved.
+_REQUEST = 4711
+_native_listen = _Voice.listen
+
+
+def listen(self):
+    if self._closed:
+        return self.on_status('VOZ INDISPONÍVEL: APLICAÇÃO ENCERRADA')
+    if self._paused:
+        return self.on_status('VOZ DISPONÍVEL QUANDO O JARVIS ESTIVER EM PRIMEIRO PLANO')
+    if self._listening or self._start_pending or getattr(self, '_native_voice_pending', False):
+        return self.on_status('JÁ ESTOU OUVINDO…')
+    self._native_voice_pending = True
+    try:
+        from jnius import PythonJavaClass, autoclass, java_method
+        from android import activity as android_activity
+
+        Intent = autoclass('android.content.Intent')
+        Speech = autoclass('android.speech.RecognizerIntent')
+        current = _activity()
+
+        if not getattr(self, '_bound', False):
+            def on_result(request, result, data):
+                if request != _REQUEST or self._closed:
+                    return
+                self._native_voice_pending = False
+                text = ''
+                if result == -1 and data is not None:
+                    found = data.getStringArrayListExtra(Speech.EXTRA_RESULTS)
+                    if found and found.size():
+                        text = str(found.get(0)).strip()
+                if text:
+                    Clock.schedule_once(lambda _dt: self.on_text(text), 0.3)
+                elif result == -1:
+                    Clock.schedule_once(
+                        lambda _dt: self.on_status('NENHUMA FALA DETECTADA'), 0.3
+                    )
+                else:
+                    Clock.schedule_once(
+                        lambda _dt: self.on_status('CAPTURA DE VOZ CANCELADA'), 0.3
+                    )
+
+            android_activity.bind(on_activity_result=on_result)
+            self._bound = True
+
+        intent = Intent(Speech.ACTION_RECOGNIZE_SPEECH)
+        intent.putExtra(Speech.EXTRA_LANGUAGE_MODEL, Speech.LANGUAGE_MODEL_FREE_FORM)
+        intent.putExtra(Speech.EXTRA_LANGUAGE, 'pt-BR')
+        intent.putExtra(Speech.EXTRA_MAX_RESULTS, 1)
+        matches = current.getPackageManager().queryIntentActivities(intent, 0)
+        if not matches or (matches.size() if hasattr(matches, 'size') else len(matches)) == 0:
+            self._native_voice_pending = False
+            self.on_status('TELA DE VOZ NATIVA AUSENTE • USANDO RECONHECEDOR EMBUTIDO')
+            return _native_listen(self)
+
+        owner = self
+
+        class StartVoiceRunnable(PythonJavaClass):
+            __javainterfaces__ = ['java/lang/Runnable']
+            __javacontext__ = 'app'
+
+            @java_method('()V')
+            def run(self):
+                owner._voice_runnable = None
+                try:
+                    current.startActivityForResult(intent, _REQUEST)
+                except Exception as exc:
+                    print('[Jarvis Mobile] native voice start error:', exc)
+                    owner._native_voice_pending = False
+                    Clock.schedule_once(
+                        lambda _dt: owner.on_status(
+                            'FALHA AO ABRIR VOZ NATIVA: ' + str(exc)[:80].upper()
+                        ), 0
+                    )
+                    _native_listen(owner)
+
+        self._voice_runnable = StartVoiceRunnable()
+        self.on_status('ABRINDO TELA DE VOZ DO ANDROID…')
+        current.runOnUiThread(self._voice_runnable)
+    except Exception as exc:
+        print('[Jarvis Mobile] native voice error:', exc)
+        self._native_voice_pending = False
+        self.on_status('VOZ NATIVA INDISPONÍVEL: ' + str(exc)[:80].upper())
+        try:
+            _native_listen(self)
+        except Exception:
+            pass
+
+
+_Voice.listen = listen
 
 # ---------- API nativa do Gemini ----------
 import json
@@ -456,6 +541,7 @@ _pause = _Voice.pause
 
 def pause(self):
     stop_audio()
+    self._native_voice_pending = False
     _pause(self)
 
 
