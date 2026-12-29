@@ -16,6 +16,16 @@ def test_android_voice_maps_recognition_errors_to_actionable_messages():
     assert " (42)" in AndroidVoice._speech_error(42)
 
 
+def test_android_voice_dispatches_speech_recognizer_to_android_main_thread():
+    source = (ANDROID_ROOT / "jarvis_mobile" / "voice.py").read_text(encoding="utf-8")
+    dispatch = source.index("activity.runOnUiThread(self._start_runnable)")
+    recognizer = source.index("SpeechRecognizer.createSpeechRecognizer(activity)")
+    assert "class StartRunnable(PythonJavaClass)" in source
+    assert '__javainterfaces__ = ["java/lang/Runnable"]' in source
+    assert "def _listen_on_android_ui_thread(self):" in source
+    assert dispatch < recognizer
+
+
 def test_android_voice_close_is_safe_without_android_runtime():
     voice = AndroidVoice(lambda _text: None, lambda _status: None)
     voice.close()
