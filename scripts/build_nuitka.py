@@ -11,6 +11,9 @@ args = [
     # The generated Google GenAI type module can exceed MSVC heap limits on hosted runners.
     # Nuitka low-memory mode serializes C compilation and reduces peak memory use.
     "--low-memory",
+    # Keep the generated Google GenAI type definitions bundled as bytecode;
+    # compiling this single huge module exhausts MSVC C compiler heap.
+    f"--user-plugin={ROOT / 'scripts' / 'nuitka_google_genai_plugin.py'}",
     "--standalone", "--onefile",
     "--enable-plugin=pyqt6",
     # Qt's Python modules can be present while native multimedia backend DLLs
