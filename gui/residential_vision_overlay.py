@@ -28,6 +28,7 @@ class ResidentialVisionOverlay(QWidget):
     _discovery_done = pyqtSignal(str)
     _stream_frame = pyqtSignal(bytes)
     _stream_state = pyqtSignal(str)
+    _stream_finished = pyqtSignal(str)
 
     _OW = 620
     _OH = 520
@@ -47,10 +48,12 @@ class ResidentialVisionOverlay(QWidget):
         self._stream_stop = threading.Event()
         self._stream_thread = None
         self._stream_camera_id = None
+        self._pending_camera_id = None
         self._test_done.connect(self._on_test_done)
         self._discovery_done.connect(self._on_discovery_done)
         self._stream_frame.connect(self._on_stream_frame)
         self._stream_state.connect(self._on_stream_state)
+        self._stream_finished.connect(self._on_stream_finished)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
@@ -111,6 +114,7 @@ class ResidentialVisionOverlay(QWidget):
             f"QComboBox {{ color: {C.TEXT}; background: rgba(0, 20, 28, 220); "
             f"border: 1px solid {C.BORDER}; padding: 5px; }}"
         )
+        self._live_camera.currentIndexChanged.connect(self._on_live_camera_changed)
         self._live_start_btn = self._action_button("▶ AO VIVO", self.start_live)
         self._live_stop_btn = self._action_button("■ PARAR", self.stop_live)
         self._live_stop_btn.setEnabled(False)
@@ -259,10 +263,13 @@ class ResidentialVisionOverlay(QWidget):
         if self._stream_thread and self._stream_thread.is_alive():
             if self._stream_camera_id == camera_id:
                 return
-            self.stop_live()
-            self._message.setText(
-                "Aguarde o encerramento da transmissão anterior antes de trocar de câmera."
-            )
+            self._pending_camera_id = camera_id
+            self._stream_stop.set()
+            self._live_start_btn.setEnabled(False)
+            self._live_stop_btn.setEnabled(False)
+            self._live_status.setText("TROCANDO CÂMERA…")
+            self._live_view.setText("Encerrando a câmera anterior e conectando à próxima…")
+            self._message.setText("Alternando transmissão automaticamente.")
             return
         self._stream_stop = threading.Event()
         self._stream_camera_id = camera_id
@@ -315,6 +322,7 @@ class ResidentialVisionOverlay(QWidget):
                     except Exception:
                         pass
                 self._stream_state.emit("OFFLINE")
+                self._stream_finished.emit(camera_id)
 
         self._stream_thread = threading.Thread(
             target=work, daemon=True, name="JarvisResidentialLiveStream"
@@ -322,10 +330,30 @@ class ResidentialVisionOverlay(QWidget):
         self._stream_thread.start()
 
     def stop_live(self):
+        self._pending_camera_id = None
         self._stream_stop.set()
         self._live_stop_btn.setEnabled(False)
         self._live_status.setText("ENCERRANDO…")
         self._live_view.setText("Transmissão encerrada")
+
+    def _on_live_camera_changed(self, _index):
+        camera_id = self._live_camera.currentData()
+        if camera_id and self._stream_camera_id and camera_id != self._stream_camera_id:
+            self.start_live(camera_id)
+
+    def _on_stream_finished(self, camera_id: str):
+        if self._stream_camera_id != camera_id:
+            return
+        self._stream_thread = None
+        self._stream_camera_id = None
+        pending = self._pending_camera_id
+        self._pending_camera_id = None
+        if pending:
+            self.start_live(pending)
+        else:
+            self._live_start_btn.setEnabled(True)
+            self._live_stop_btn.setEnabled(False)
+            self._live_status.setText("OFFLINE")
 
     def _on_stream_frame(self, data: bytes):
         pixmap = QPixmap()
