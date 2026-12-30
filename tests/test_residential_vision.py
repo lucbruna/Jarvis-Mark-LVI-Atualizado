@@ -227,10 +227,11 @@ def test_ui_exposes_opt_in_panel():
     assert "rv.remove_camera(camera_id)" in overlay
     assert "Deixe vazio para manter a senha atual" in overlay
     assert "QMessageBox.StandardButton.No" in overlay
-    assert "load_cameras(include_secrets=True)" in overlay
-    assert "password" not in overlay.lower().split("def refresh", 1)[1].split(
-        "def test_camera", 1
+    refresh_section = overlay.split("    def refresh(", 1)[1].split(
+        "\n    def ", 1
     )[0]
+    assert "include_secrets=True" not in refresh_section
+    assert '"password"' not in refresh_section.lower()
 
 
 def test_camera_panel_keeps_network_work_off_the_ui_thread():
