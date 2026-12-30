@@ -86,6 +86,8 @@ from gui.providers_panel import (
     ProvidersOverlay,
 )
 
+from gui.residential_vision_overlay import ResidentialVisionOverlay
+
 from PyQt6.QtWidgets import QGridLayout
 
 from gui.style import DISPLAY_CSS, btn_css, hud_font, px_font, scroll_css
@@ -469,6 +471,9 @@ class MainWindow(QMainWindow):
         self._ultra_hud = None
         sc_ultra = QShortcut(QKeySequence("Ctrl+Shift+J"), self)
         sc_ultra.activated.connect(self._toggle_ultra_hud)
+
+        sc_cameras = QShortcut(QKeySequence("Ctrl+Shift+C"), self)
+        sc_cameras.activated.connect(self._open_residential_vision)
 
         # Real-time Earth view (core/globe.py), shown by the earth_globe tool
         # through JarvisUI's thread-safe emitters.
@@ -1706,6 +1711,7 @@ class MainWindow(QMainWindow):
         _btn("🎧  AUDIO DEVICES", self._open_audio_devices)
         _btn("🧠  MEMORY", self._open_memory_panel)
         _btn("🧩  PLUGINS", self._open_plugin_manager)
+        _btn("📷  HOME SECURITY  [CTRL+SHIFT+C]", self._open_residential_vision, self._BTN_PRI)
         _btn("⚙  PLUGIN SETTINGS", self._open_plugin_settings)
         _btn("🔒  UNLOCK PIN", self._set_unlock_pin)
         # The button is built here with the rest of the drawer; the panel behind
@@ -3284,6 +3290,13 @@ class MainWindow(QMainWindow):
             resolve(bool(accepted))
         except Exception as e:
             self._log.append_log(f"ERR: Confirmation failed — {e}")
+
+    def _open_residential_vision(self):
+        """Open the LAN camera manager; never route this to the OS app launcher."""
+        cw = self.centralWidget()
+        ov = ResidentialVisionOverlay(parent=cw)
+        self._show_popup(ov, ov._OW, ov._OH)
+        self._residential_vision_overlay = ov
 
     def _open_plugin_manager(self):
         plugins = self.get_plugins() if self.get_plugins else []
