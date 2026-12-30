@@ -214,6 +214,12 @@ def test_ui_exposes_opt_in_panel():
     assert 'QKeySequence("Ctrl+Shift+C")' in window
     assert 'HOME SECURITY' in window
     assert "self._open_residential_vision" in window
+    ui = (ROOT / "ui.py").read_text(encoding="utf-8")
+    assistant = (ROOT / "main.py").read_text(encoding="utf-8")
+    assert "def open_residential_vision(self)" in ui
+    assert '"name": "open_residential_vision"' in assistant
+    assert 'elif name == "open_residential_vision"' in assistant
+    assert "Never use open_app for this" in assistant
     assert "rv.public_cameras()" in overlay
     assert "load_cameras(include_secrets=True)" in overlay
     assert "password" not in overlay.lower().split("def refresh", 1)[1].split(
