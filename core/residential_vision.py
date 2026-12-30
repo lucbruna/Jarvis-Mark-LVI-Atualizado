@@ -32,6 +32,7 @@ import base64
 import concurrent.futures
 import ipaddress
 import json
+from collections import deque
 import os
 import re
 import socket
@@ -1250,6 +1251,53 @@ def list_recordings(camera_id: str = "", limit: int = 100) -> list[dict]:
     return items[:max(1, int(limit))]
 
 
+
+def record_clip_from_frames(frames: list, cam_id: str = "cam", fps: float = 2.0) -> str:
+    """Grava clipe MP4 a partir de frames já capturados (sem nova conexão RTSP)."""
+    import cv2
+    if not frames:
+        return ""
+    out = ""
+    writer = None
+    try:
+        frame0 = frames[0]
+        h, w = frame0.shape[:2]
+        SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
+        safe = re.sub(r"[^a-zA-Z0-9_-]", "_", str(cam_id or "cam"))[:24]
+        unique = f"{int(time.time())}_{uuid.uuid4().hex[:6]}"
+        out = str(SNAPSHOT_DIR / f"{safe}_{unique}.mp4")
+        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+        writer = cv2.VideoWriter(out, fourcc, max(1.0, float(fps)), (w, h))
+        if not writer.isOpened():
+            return ""
+        for frame in frames:
+            if frame is None:
+                continue
+            try:
+                if frame.shape[:2] != (h, w):
+                    frame = cv2.resize(frame, (w, h))
+            except Exception:
+                pass
+            writer.write(frame)
+        try:
+            _restrict_permissions(Path(out))
+        except Exception:
+            pass
+        return out
+    except Exception:
+        try:
+            if out and os.path.exists(out) and os.path.getsize(out) < 1024:
+                os.remove(out)
+        except Exception:
+            pass
+        return ""
+    finally:
+        try:
+            if writer is not None:
+                writer.release()
+        except Exception:
+            pass
+
 class _SegmentRecorder:
     """Grava segmentos contínuos reutilizando frames já lidos pelo monitor."""
 
@@ -1524,6 +1572,7 @@ class ResidentialMonitor:
     def _loop(self) -> None:
         recorder = _SegmentRecorder()
         last_cleanup = 0.0
+        frame_buffers: dict[str, deque] = {}
         try:
             while not self._stop.is_set():
                 if self._pause.is_set():
@@ -1612,6 +1661,12 @@ class ResidentialMonitor:
                         recorder.write(cam, frame, fps=rec_fps)
                     except Exception:
                         pass
+                    # buffer para clipe de evento sem abrir RTSP extra
+                    try:
+                        buf = frame_buffers.setdefault(cid, deque(maxlen=12))
+                        buf.append(frame.copy())
+                    except Exception:
+                        pass
                     for event in self.detector.analyze(cam, frame):
                         # Snapshot rápido (best-effort) para evento.
                         try:
@@ -1629,12 +1684,12 @@ class ResidentialMonitor:
                             pass
                         saved = self._emit(event)
                         if event.get("kind") in ("motion", "person"):
-                            cam_copy = dict(cam)
                             ev_id = str((saved or event).get("id") or "")
-                            def _clip_job(cid=ev_id, cam_data=cam_copy):
-                                path = record_clip(cam_data, seconds=6.0, fps=6.0)
-                                if path and cid:
-                                    update_event(cid, {"clip_path": path})
+                            frames = list(frame_buffers.get(cid, []))
+                            def _clip_job(eid=ev_id, cam_id=str(cid), clip_frames=frames):
+                                path = record_clip_from_frames(clip_frames, cam_id=cam_id, fps=2.0)
+                                if path and eid:
+                                    update_event(eid, {"clip_path": path})
                             threading.Thread(target=_clip_job, daemon=True,
                                              name="jarvis-cam-clip").start()
                 if self._pause.is_set():

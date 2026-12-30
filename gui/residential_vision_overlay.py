@@ -918,6 +918,58 @@ class ResidentialVisionOverlay(QWidget):
         player.play()
         dlg.exec()
 
+    def cleanup_recordings_now(self):
+        from core import residential_vision as rv
+        res = rv.cleanup_recordings()
+        self._message.setText(f"Limpeza concluída: {res.get('deleted',0)} arquivo(s) removido(s), {int(res.get('freed_bytes',0))//1024//1024} MB liberados.")
+        self.refresh_events()
+
+    def open_grid_view(self):
+        from core import residential_vision as rv
+        cams = rv.public_cameras()[:4]
+        if not cams:
+            self._message.setText("Cadastre ao menos uma câmera para usar a grade.")
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Grade de câmeras (2x2)")
+        dlg.resize(1200, 800)
+        grid = QVBoxLayout(dlg)
+        row1 = QHBoxLayout(); row2 = QHBoxLayout()
+        grid.addLayout(row1, 1); grid.addLayout(row2, 1)
+        dlg._streams = []
+        def on_frame(lbl, data):
+            pix = QPixmap()
+            if not pix.loadFromData(bytes(data)):
+                return
+            lbl.setPixmap(pix.scaled(lbl.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        for i, cam in enumerate(cams):
+            box = QVBoxLayout()
+            name = QLabel(str(cam.get('name') or cam.get('host') or 'Câmera'))
+            name.setFont(hud_font(8, QFont.Weight.Bold))
+            name.setStyleSheet(f"color: {C.CYAN}; background: transparent;")
+            lbl = QLabel("Conectando...")
+            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl.setMinimumSize(320, 240)
+            lbl.setStyleSheet("background: #050f14; color: #7fb3c9; border: 1px solid #183845;")
+            box.addWidget(name)
+            box.addWidget(lbl, 1)
+            wrap = QWidget(); wrap.setLayout(box)
+            (row1 if i < 2 else row2).addWidget(wrap, 1)
+            s = rv.LiveStream.start(str(cam.get('id')))
+            dlg._streams.append(s)
+            def mk(lbl=lbl):
+                return lambda data: on_frame(lbl, data)
+            s.frame_ready.connect(mk())
+            s.state_changed.connect(lambda msg, n=name: n.setToolTip(msg))
+        def close_all(*_):
+            for st in getattr(dlg, '_streams', []):
+                try:
+                    st.stop()
+                except Exception:
+                    pass
+        dlg.finished.connect(close_all)
+        dlg.exec()
+
     def hideEvent(self, event):
         self.stop_ptz()
         self._exit_fullscreen_view()
