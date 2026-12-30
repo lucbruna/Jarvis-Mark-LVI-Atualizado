@@ -106,6 +106,7 @@ class MainWindow(QMainWindow):
     _codejob_sig    = pyqtSignal(object)     # dev_agent job state — live coding panel
     _reconfig_sig   = pyqtSignal()           # trigger setup overlay from any thread
     _camera_sig     = pyqtSignal(bytes)      # show camera frame preview (small overlay)
+    _camera_settings_sig = pyqtSignal()     # open residential camera manager from any thread
     _cam_stream_sig = pyqtSignal(bool)       # True=start live stream, False=stop
     _cam_frame_sig  = pyqtSignal(bytes)      # live camera frame → HUD area
     _apps_sig       = pyqtSignal(list)       # Deck: the open apps, looked up off the UI thread
@@ -423,6 +424,7 @@ class MainWindow(QMainWindow):
         self._codejob_sig.connect(self._show_code_job)
         self._reconfig_sig.connect(self._show_setup)
         self._camera_sig.connect(self._show_camera_frame)
+        self._camera_settings_sig.connect(self._open_residential_vision)
         self._confirm_sig.connect(self._show_confirm_banner)
         self._confirm_hide_sig.connect(self._hide_confirm_banner)
         self._cam_stream_sig.connect(self._on_cam_stream)
