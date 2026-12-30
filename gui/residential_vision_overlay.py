@@ -248,13 +248,36 @@ class ResidentialVisionOverlay(QWidget):
         actions.addWidget(self._watch_btn)
         root.addLayout(actions)
 
+        events_title = QLabel("EVENTOS RECENTES (movimento/pessoa)")
+        events_title.setFont(hud_font(8, QFont.Weight.Bold))
+        events_title.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        root.addWidget(events_title)
+        from PyQt6.QtWidgets import QListWidget, QFileDialog as _QFD
+        self._events_list = QListWidget()
+        self._events_list.setMaximumHeight(120)
+        self._events_list.setStyleSheet(
+            f"QListWidget {{ color: {C.TEXT}; background: rgba(0, 12, 18, 220); border: 1px solid {C.BORDER}; }}"
+        )
+        root.addWidget(self._events_list)
+        ev_actions = QHBoxLayout()
+        self._ev_refresh_btn = self._action_button("ATUALIZAR EVENTOS", self.refresh_events)
+        self._ev_open_clip_btn = self._action_button("ABRIR CLIPE", self.open_selected_clip)
+        self._ev_open_snap_btn = self._action_button("ABRIR FOTO", self.open_selected_snapshot)
+        self._ev_export_btn = self._action_button("EXPORTAR CLIPE", self.export_selected_clip)
+        for b in (self._ev_refresh_btn, self._ev_open_clip_btn, self._ev_open_snap_btn, self._ev_export_btn):
+            ev_actions.addWidget(b)
+        root.addLayout(ev_actions)
+
         self._fs_hide = [
             subtitle, line, self._message, self._camera_scroll,
             self._live_camera, self._live_start_btn, self._live_stop_btn,
             self._add_btn, self._refresh_btn, self._discover_btn, self._watch_btn,
+            events_title, self._events_list, self._ev_refresh_btn,
+            self._ev_open_clip_btn, self._ev_open_snap_btn, self._ev_export_btn,
         ]
 
         self.refresh()
+        self.refresh_events()
 
     def _action_button(self, label, callback):
         button = QPushButton(label)
@@ -735,6 +758,64 @@ class ResidentialVisionOverlay(QWidget):
             self._live_status.setText("OFFLINE")
             self._live_start_btn.setEnabled(True)
             self._live_stop_btn.setEnabled(False)
+
+    def refresh_events(self):
+        from core import residential_vision as rv
+        from PyQt6.QtWidgets import QListWidgetItem
+        self._events_list.clear()
+        for ev in rv.load_events(limit=30):
+            kind = str(ev.get('kind') or '')
+            cam = str(ev.get('camera_name') or ev.get('camera_id') or 'camera')
+            when = str(ev.get('time') or '')
+            clip = ' [CLIP]' if ev.get('clip_path') else ''
+            snap = ' [FOTO]' if ev.get('snapshot') else ''
+            label = f"{when}  {cam}  {kind}{snap}{clip}"
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, ev)
+            self._events_list.addItem(item)
+
+    def _selected_event(self):
+        item = self._events_list.currentItem()
+        return item.data(Qt.ItemDataRole.UserRole) if item else None
+
+    def _open_path(self, path: str):
+        import os, subprocess
+        if not path or not os.path.exists(path):
+            self._message.setText('Arquivo não encontrado (ainda gravando ou já removido).')
+            return
+        try:
+            os.startfile(path)
+        except Exception:
+            try:
+                subprocess.Popen(['explorer', '/select,', path])
+            except Exception as e:
+                self._message.setText(f'Não foi possível abrir: {e}')
+
+    def open_selected_clip(self):
+        ev = self._selected_event() or {}
+        self._open_path(str(ev.get('clip_path') or ''))
+
+    def open_selected_snapshot(self):
+        ev = self._selected_event() or {}
+        self._open_path(str(ev.get('snapshot') or ''))
+
+    def export_selected_clip(self):
+        import os, shutil
+        from PyQt6.QtWidgets import QFileDialog
+        ev = self._selected_event() or {}
+        src = str(ev.get('clip_path') or '')
+        if not src or not os.path.exists(src):
+            self._message.setText('Selecione um evento que já tenha clipe gravado.')
+            return
+        name = os.path.basename(src)
+        dst, _ = QFileDialog.getSaveFileName(self, 'Exportar clipe', name, 'Vídeo MP4 (*.mp4);;Todos (*.*)')
+        if not dst:
+            return
+        try:
+            shutil.copy2(src, dst)
+            self._message.setText(f'Clipe exportado: {dst}')
+        except Exception as e:
+            self._message.setText(f'Falha ao exportar: {e}')
 
     def hideEvent(self, event):
         self.stop_ptz()

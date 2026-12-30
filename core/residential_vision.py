@@ -1142,6 +1142,89 @@ def record_event(event: dict) -> dict:
         return clean
 
 
+def update_event(event_id: str, patch: dict) -> Optional[dict]:
+    """Atualiza um evento existente (ex.: anexar clip_path após gravação)."""
+    if not event_id or not isinstance(patch, dict):
+        return None
+    with _IO_LOCK:
+        events = load_events(limit=MAX_EVENTS)
+        found = None
+        for e in events:
+            if str(e.get("id")) == str(event_id):
+                for k, v in patch.items():
+                    if k not in ("password", "url", "url_enc", "password_enc"):
+                        e[k] = v
+                found = e
+                break
+        if found is not None:
+            _atomic_json(EVENTS_PATH, {"version": 2, "events": events[:MAX_EVENTS]})
+        return found
+
+
+def record_clip(cam: dict, seconds: float = 6.0, fps: float = 6.0) -> str:
+    """Grava um clipe MP4 curto da câmera (best-effort, vídeo sem áudio)."""
+    import cv2
+    url = camera_url(cam)
+    allowed = cam.get("allowed_subnets")
+    validate_target(url, allowed)
+    cap = None
+    writer = None
+    out = ""
+    try:
+        cap = _open_capture(url, 5000, 5000, allowed_subnets=allowed)
+        if cap is None or not cap.isOpened():
+            return ""
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            return ""
+        h, w = frame.shape[:2]
+        SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
+        safe = re.sub(r"[^a-zA-Z0-9_-]", "_", str(cam.get("id") or "cam"))[:24]
+        unique = f"{int(time.time())}_{uuid.uuid4().hex[:6]}"
+        out = str(SNAPSHOT_DIR / f"{safe}_{unique}.mp4")
+        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+        writer = cv2.VideoWriter(out, fourcc, max(1.0, float(fps)), (w, h))
+        if not writer.isOpened():
+            return ""
+        deadline = time.monotonic() + max(2.0, min(30.0, float(seconds)))
+        next_t = 0.0
+        interval = 1.0 / max(1.0, float(fps))
+        while time.monotonic() < deadline:
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                time.sleep(0.1)
+                continue
+            now = time.monotonic()
+            if now < next_t:
+                time.sleep(min(0.05, next_t - now))
+                continue
+            writer.write(frame)
+            next_t = now + interval
+        try:
+            _restrict_permissions(Path(out))
+        except Exception:
+            pass
+        return out
+    except Exception:
+        try:
+            if out and os.path.exists(out) and os.path.getsize(out) < 1024:
+                os.remove(out)
+        except Exception:
+            pass
+        return ""
+    finally:
+        try:
+            if writer is not None:
+                writer.release()
+        except Exception:
+            pass
+        if cap is not None:
+            try:
+                cap.release()
+            except Exception:
+                pass
+
+
 class ResidentialMonitor:
     """Thread única de vigilância opt-in, compartilhada entre HUD e plugin."""
 
@@ -1259,10 +1342,12 @@ class ResidentialMonitor:
                 pass
         entry["cap"] = None
 
-    def _emit(self, event: dict) -> None:
+    def _emit(self, event: dict) -> dict:
         err = ""
+        saved = event
         try:
-            record_event(event)
+            saved = record_event(event)
+            event.update(saved)
         except Exception as e:
             err = redact(str(e))
             print(f"[ResidentialVision] Falha ao salvar histórico: {err}")
@@ -1287,6 +1372,7 @@ class ResidentialMonitor:
                     cb(alert)
                 except Exception:
                     pass
+        return saved
 
     def _loop(self) -> None:
         try:
@@ -1362,7 +1448,30 @@ class ResidentialMonitor:
                                     "camera_name": cam.get("name", ""),
                                     "kind": "connection_restored", "detail": ""})
                     for event in self.detector.analyze(cam, frame):
-                        self._emit(event)
+                        # Snapshot rápido (best-effort) para evento.
+                        try:
+                            import cv2 as _cv2
+                            SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
+                            safe = re.sub(r"[^a-zA-Z0-9_-]", "_", str(cam.get("id") or "cam"))[:24]
+                            unique = f"{int(time.time())}_{uuid.uuid4().hex[:6]}"
+                            snap = str(SNAPSHOT_DIR / f"{safe}_{unique}.jpg")
+                            ok_jpg, buf = _cv2.imencode('.jpg', frame, [int(_cv2.IMWRITE_JPEG_QUALITY), 82])
+                            if ok_jpg:
+                                Path(snap).write_bytes(buf.tobytes())
+                                _restrict_permissions(Path(snap))
+                                event["snapshot"] = snap
+                        except Exception:
+                            pass
+                        saved = self._emit(event)
+                        if event.get("kind") in ("motion", "person"):
+                            cam_copy = dict(cam)
+                            ev_id = str((saved or event).get("id") or "")
+                            def _clip_job(cid=ev_id, cam_data=cam_copy):
+                                path = record_clip(cam_data, seconds=6.0, fps=6.0)
+                                if path and cid:
+                                    update_event(cid, {"clip_path": path})
+                            threading.Thread(target=_clip_job, daemon=True,
+                                             name="jarvis-cam-clip").start()
                 if self._pause.is_set():
                     self._pause.wait(self.interval)
                 else:
