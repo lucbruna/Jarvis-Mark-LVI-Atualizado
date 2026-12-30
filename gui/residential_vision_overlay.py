@@ -375,7 +375,6 @@ class ResidentialVisionOverlay(QWidget):
             self._live_status.setText("OFFLINE")
             self._live_start_btn.setEnabled(True)
             self._live_stop_btn.setEnabled(False)
-            self._stream_camera_id = None
 
     def hideEvent(self, event):
         self.stop_live()
