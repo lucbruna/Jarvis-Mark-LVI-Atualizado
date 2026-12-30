@@ -8,11 +8,11 @@ args = [
     sys.executable, "-m", "nuitka",
     # GitHub Actions is non-interactive; let Nuitka fetch required build tools (e.g. Dependency Walker).
     "--assume-yes-for-downloads",
-    # The generated Google GenAI type module can exceed MSVC heap limits on hosted runners.
+    # Large generated modules can exceed MSVC heap limits on hosted runners.
     # Nuitka low-memory mode serializes C compilation and reduces peak memory use.
     "--low-memory",
-    # Keep the generated Google GenAI type definitions bundled as bytecode;
-    # compiling this single huge module exhausts MSVC C compiler heap.
+    # Keep oversized generated modules (Google GenAI types and yt-dlp lazy extractors)
+    # bundled as bytecode; compiling them can exhaust MSVC's C compiler heap.
     f"--user-plugin={ROOT / 'scripts' / 'nuitka_google_genai_plugin.py'}",
     "--standalone", "--onefile",
     "--enable-plugin=pyqt6",
