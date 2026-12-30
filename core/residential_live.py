@@ -137,7 +137,14 @@ class LiveStream:
             pinned = rv.validate_target(self._url, self._allowed_subnets)
             url = rv._replace_host(self._url, pinned)
             container = av.open(
-                url, options={"rtsp_transport": "tcp"}, timeout=self._read_timeout
+                url,
+                options={
+                    "rtsp_transport": "tcp",
+                    "fflags": "nobuffer",
+                    "flags": "low_delay",
+                    "max_delay": "500000",
+                },
+                timeout=self._read_timeout,
             )
             self._container = container
             self.status = "AO VIVO"
@@ -156,23 +163,36 @@ class LiveStream:
                 self.audio_error = ""
                 self._audio_unavailable = True  # camera has no audio stream
             last_frame = 0.0
-            for frame in container.decode(video=0, audio=0):
+            for packet in container.demux(video=0, audio=0):
                 if self._stop.is_set():
                     break
-                if isinstance(frame, av.VideoFrame):
-                    now = time.monotonic()
-                    if now - last_frame < 0.045:  # ~22 fps
-                        continue
-                    arr = frame.to_ndarray(format="bgr24")
-                    ok, encoded = cv2.imencode(
-                        ".jpg", arr, [int(cv2.IMWRITE_JPEG_QUALITY), 78]
-                    )
-                    if ok:
-                        last_frame = now
-                        self._on_video(encoded.tobytes())
-                elif isinstance(frame, av.AudioFrame) and resampler is not None:
-                    if time.monotonic() >= self._audio_retry_at:
-                        self._play_audio(av, frame, resampler)
+                try:
+                    frames = packet.decode()
+                except Exception:
+                    continue
+                for frame in frames:
+                    if self._stop.is_set():
+                        break
+                    if isinstance(frame, av.VideoFrame):
+                        now = time.monotonic()
+                        if now - last_frame < 0.045:  # ~22 fps
+                            continue
+                        try:
+                            arr = frame.to_ndarray(format="bgr24")
+                            ok, encoded = cv2.imencode(
+                                ".jpg", arr, [int(cv2.IMWRITE_JPEG_QUALITY), 78]
+                            )
+                        except Exception:
+                            continue
+                        if ok:
+                            last_frame = now
+                            self._on_video(encoded.tobytes())
+                    elif isinstance(frame, av.AudioFrame) and resampler is not None:
+                        if time.monotonic() >= self._audio_retry_at:
+                            try:
+                                self._play_audio(av, frame, resampler)
+                            except Exception:
+                                pass
         except Exception as exc:
             self.last_error = rv.redact(str(exc))
             self.status = "ERRO: " + self.last_error
