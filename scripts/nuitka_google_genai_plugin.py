@@ -1,16 +1,20 @@
-"""Keep Google's very large generated GenAI type module as bundled bytecode.
+"""Keep generated modules that overflow MSVC's C compiler heap as bundled bytecode.
 
-Nuitka's C backend can exhaust MSVC's compiler heap on this generated module.
-The module remains bundled in the onefile executable and is interpreted by
-Nuitka's embedded Python runtime; it is not excluded from the application.
+The modules remain included in the onefile executable and are interpreted by
+Nuitka's embedded Python runtime; they are not excluded from the application.
 """
 from nuitka.plugins.PluginBase import NuitkaPluginBase
 
 
-class NuitkaPluginGoogleGenaiTypes(NuitkaPluginBase):
+class NuitkaPluginLargeGeneratedModules(NuitkaPluginBase):
     plugin_name = __name__
 
+    _BYTECODE_MODULES = {
+        "google.genai.types",
+        "yt_dlp.extractor.lazy_extractors",
+    }
+
     def decideCompilation(self, module_name):
-        if str(module_name) == "google.genai.types":
+        if str(module_name) in self._BYTECODE_MODULES:
             return "bytecode"
         return None
