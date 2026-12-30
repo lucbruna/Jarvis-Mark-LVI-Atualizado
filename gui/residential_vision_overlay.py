@@ -134,7 +134,7 @@ class ResidentialVisionOverlay(QWidget):
         self._summary.setText(
             f"{len(cameras)} câmera(s) cadastrada(s)  •  "
             f"Vigilância: {'ATIVA' if monitor.running else 'DESLIGADA'}  •  "
-            f"Processamento: {rv.hardware_info().get('backend', 'indisponível')}"
+            "Motor de câmeras: disponível sob demanda"
         )
         self._watch_btn.setText(
             "DESLIGAR VIGILÂNCIA" if monitor.running else "INICIAR VIGILÂNCIA"
