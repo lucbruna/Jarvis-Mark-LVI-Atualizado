@@ -260,6 +260,11 @@ class ResidentialVisionOverlay(QWidget):
         if not camera_id:
             self._message.setText("Cadastre ou selecione uma câmera primeiro.")
             return
+        selected_index = self._live_camera.findData(camera_id)
+        if selected_index >= 0 and selected_index != self._live_camera.currentIndex():
+            self._live_camera.blockSignals(True)
+            self._live_camera.setCurrentIndex(selected_index)
+            self._live_camera.blockSignals(False)
         if self._stream_thread and self._stream_thread.is_alive():
             if self._stream_camera_id == camera_id:
                 return
