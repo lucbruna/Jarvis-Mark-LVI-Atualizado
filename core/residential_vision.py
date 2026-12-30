@@ -701,8 +701,14 @@ def camera_url(cam: dict) -> str:
         raw = _replace_host(raw, pinned) if pinned else raw
     else:
         host = str(cam.get("host") or "").strip()
-        scheme = "http" if str(cam.get("kind")) == "ip" else "rtsp"
-        port = int(cam.get("port") or 554)
+        default_port = 80 if str(cam.get("kind")) == "ip" else 554
+        try:
+            port = int(cam.get("port") or default_port)
+        except (TypeError, ValueError):
+            port = default_port
+        # Porta 554 é RTSP padrão mesmo quando o registro foi salvo como
+        # "IP / HTTP" — montar http://IP:554/stream sempre falha por timeout.
+        scheme = "http" if str(cam.get("kind")) == "ip" and port != 554 else "rtsp"
         h = f"[{host}]" if ":" in host else host
         raw = f"{scheme}://{h}:{port}{cam.get('path') or '/stream'}"
     user = str(cam.get("username") or "") or user
@@ -868,7 +874,10 @@ def test_camera(cam: dict, timeout: float = 3.0) -> dict:
     try:
         cap = _open_capture(url, limit_ms, limit_ms, cam.get("allowed_subnets"))
         if not cap.isOpened():
-            return {"ok": False, "error": "Não foi possível abrir o fluxo da câmera."}
+            return {"ok": False, "error": (
+                "Não foi possível abrir o fluxo da câmera. Confira RTSP/HTTP, "
+                "porta, caminho do stream e usuário/senha."
+            )}
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         ok, frame = cap.read()
         if not ok or frame is None:

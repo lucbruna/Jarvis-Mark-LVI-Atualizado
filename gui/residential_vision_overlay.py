@@ -294,7 +294,10 @@ class ResidentialVisionOverlay(QWidget):
                     allowed_subnets=cam.get("allowed_subnets"),
                 )
                 if not cap.isOpened():
-                    raise RuntimeError("A câmera não aceitou a conexão de vídeo.")
+                    raise RuntimeError(
+                        "A câmera não aceitou a conexão de vídeo. Confira o tipo "
+                        "(RTSP na porta 554), o caminho do stream e usuário/senha."
+                    )
                 self._stream_state.emit("AO VIVO")
                 import cv2
                 last_frame = 0.0

@@ -148,6 +148,17 @@ def test_camera_url_embeds_credentials_only_in_memory():
     assert "Secreto" not in json.dumps(rv.public_cameras())
 
 
+def test_camera_url_uses_rtsp_for_port_554_even_on_ip_kind():
+    url = rv.camera_url({
+        "kind": "ip", "host": "192.168.1.12", "port": 554,
+        "path": "/stream", "username": "admin", "password": "pw",
+    })
+    assert url.startswith("rtsp://admin:pw@192.168.1.12:554/")
+    assert rv.camera_url({
+        "kind": "ip", "host": "192.168.1.12", "port": 80, "path": "/stream",
+    }).startswith("http://192.168.1.12:80/")
+
+
 def test_test_camera_rejects_public_ip_before_connecting():
     with pytest.raises(rv.SecurityError):
         rv.test_camera({"host": "8.8.8.8", "url": "rtsp://admin:pw@8.8.8.8/stream"})
