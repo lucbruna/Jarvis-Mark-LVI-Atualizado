@@ -363,6 +363,21 @@ def test_desktop_link_requires_valid_url_and_pairing_pin():
         link.pair("1234")
 
 
+def test_desktop_link_pins_tls_even_from_plain_http_manual_url():
+    """The PC shows IP:8000 for manual entry; with HTTPS on, POST /login is
+    redirected to https://IP:8001. The fingerprint must pin that redirect too.
+    """
+    from jarvis_mobile.desktop_link import DesktopLink, _FingerprintHTTPSHandler
+
+    fp = "a" * 64
+    link = DesktopLink("http://192.168.1.10:8000", tls_fingerprint=fp)
+    assert getattr(link.opener, "__self__", None) is not None
+    handler = getattr(link.opener.__self__, "handlers", [])
+    assert any(isinstance(h, _FingerprintHTTPSHandler) for h in handler)
+    assert any(h._expected_fingerprint == fp for h in handler
+               if isinstance(h, _FingerprintHTTPSHandler))
+
+
 def test_desktop_link_pairs_and_sends_only_encrypted_commands():
     import json
     from jarvis_mobile.desktop_link import DesktopLink

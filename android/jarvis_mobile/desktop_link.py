@@ -271,7 +271,11 @@ class DesktopLink:
         self._custom_opener = opener is not None
         if opener is not None:
             self.opener = opener
-        elif self.base_url.lower().startswith("https://") and fingerprint:
+        elif fingerprint:
+            # Pin the TLS certificate even when the user typed the plain-HTTP
+            # manual address (IP:8000) shown on the PC: the dashboard redirects
+            # POST /login to https://IP:8001/login with 307, and that redirect
+            # must be verified against the same fingerprint.
             self.opener = build_opener(_FingerprintHTTPSHandler(fingerprint)).open
         else:
             self.opener = urlopen
@@ -369,6 +373,11 @@ class DesktopLink:
                         return result
                     except Exception:
                         pass
+            if exc.code in (307, 308):
+                raise DesktopLinkError(
+                    "O PC redirecionou para HTTPS. Use https://IP:8001 e informe "
+                    "a impressão digital TLS mostrada no painel Remote Control."
+                ) from None
             if exc.code in (401, 403):
                 raise DesktopLinkError("Pareamento recusado ou sessao expirada.") from None
             if exc.code == 429:

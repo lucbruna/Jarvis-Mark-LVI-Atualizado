@@ -178,6 +178,30 @@ def _decrypt(aes_key: bytes, enc_b64: str) -> str:
 _BLOCK_CACHE = None
 
 
+def _network_is_public() -> bool:
+    """True when Windows classifies any active network as Public.
+
+    Public networks have stricter inbound defaults, so a phone on the same Wi-Fi
+    can be blocked even when every allow rule is in place. Read-only, never
+    elevated, False on every other platform.
+    """
+    import subprocess
+    import sys
+    if sys.platform != "win32":
+        return False
+    try:
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             "(Get-NetConnectionProfile | "
+             "Where-Object {$_.NetworkCategory -eq 'Public'} | "
+             "Measure-Object).Count"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=6,
+        )
+        return r.stdout.strip() not in ("", "0")
+    except Exception:
+        return False
+
+
 def blocking_firewall_rules() -> list:
     """Inbound Windows BLOCK rules aimed at the interpreter running this app.
 
@@ -327,19 +351,6 @@ def _ensure_network_access(*ports: int) -> None:
                     capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
                 )
                 return r.returncode == 0 and "No rules match" not in r.stdout
-            except Exception:
-                return False
-
-        def _network_is_public() -> bool:
-            try:
-                r = subprocess.run(
-                    ["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                     "(Get-NetConnectionProfile | "
-                     "Where-Object {$_.NetworkCategory -eq 'Public'} | "
-                     "Measure-Object).Count"],
-                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=6,
-                )
-                return r.stdout.strip() not in ("", "0")
             except Exception:
                 return False
 
@@ -582,14 +593,14 @@ def _ensure_network_access(*ports: int) -> None:
 def _local_ip() -> str:
     """Return the best LAN-facing IPv4 address, no internet required."""
     # Method 1: route trick (fast, works when internet is available)
-    for probe in ("8.8.8.8", "1.1.1.1", "192.168.1.1"):
+    for probe in ("8.8.8.8", "1.1.1.1", "192.168.1.1", "10.0.0.1"):
         try:
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             s.settimeout(0.5)
             s.connect((probe, 80))
             ip = s.getsockname()[0]
             s.close()
-            if not ip.startswith("127."):
+            if not ip.startswith("127.") and not ip.startswith("169.254."):
                 return ip
         except Exception:
             pass
@@ -597,7 +608,7 @@ def _local_ip() -> str:
     # Method 2: hostname resolution (works offline on most systems)
     try:
         ip = socket.gethostbyname(socket.gethostname())
-        if not ip.startswith("127."):
+        if not ip.startswith("127.") and not ip.startswith("169.254."):
             return ip
     except Exception:
         pass
@@ -608,6 +619,18 @@ def _local_ip() -> str:
             ip = info[4][0]
             if not ip.startswith("127.") and not ip.startswith("169.254."):
                 return ip
+    except Exception:
+        pass
+
+    # Method 4: psutil fallback - all interfaces
+    try:
+        import psutil
+        for iface, addrs in psutil.net_if_addrs().items():
+            for addr in addrs:
+                if addr.family == socket.AF_INET:
+                    ip = addr.address
+                    if not ip.startswith("127.") and not ip.startswith("169.254."):
+                        return ip
     except Exception:
         pass
 
@@ -658,10 +681,28 @@ def _ensure_certs() -> bool:
         # QR code encodes, plus localhost when testing on the machine itself.
         alt = [x509.DNSName("localhost"),
                x509.IPAddress(ipaddress.IPv4Address("127.0.0.1"))]
+        # Collect ALL local non-loopback IPs for the certificate SAN
+        try:
+            import psutil
+            for iface, addrs in psutil.net_if_addrs().items():
+                for addr in addrs:
+                    if addr.family == socket.AF_INET:
+                        ip = addr.address
+                        if not ip.startswith("127.") and not ip.startswith("169.254."):
+                            try:
+                                alt.append(x509.IPAddress(ipaddress.IPv4Address(ip)))
+                            except Exception:
+                                pass
+        except Exception:
+            pass
+        # Fallback to single IP detection if psutil didn't find anything
         try:
             lan = _local_ip()
-            if not lan.startswith("127."):
-                alt.append(x509.IPAddress(ipaddress.IPv4Address(lan)))
+            if not lan.startswith("127.") and not lan.startswith("169.254."):
+                try:
+                    alt.append(x509.IPAddress(ipaddress.IPv4Address(lan)))
+                except Exception:
+                    pass
         except Exception:
             pass          # no LAN address resolvable — localhost entries still work
 
@@ -1178,6 +1219,24 @@ class DashboardServer:
                 return JSONResponse({"ok": True, "command_id": command_id, "status": "queued"})
             return JSONResponse({"ok": False, "error": "Empty command"}, status_code=400)
 
+        @app.get("/health")
+        async def health():
+            """Public, unauthenticated reachability probe for the PC overlay.
+
+            No pairing key, no token, no secrets: it exists solely so the
+            "Testar Conexão" button can tell a firewall problem from a working
+            dashboard before the phone ever tries to pair.
+            """
+            tls = bool(self._ssl_enabled())
+            return JSONResponse({
+                "ok": True,
+                "status": "online",
+                "service": "jarvis-mark-lvi",
+                "https": tls,
+                "port": SECURE_PORT if tls else PORT,
+                "url": self.get_url(),
+            })
+
         @app.get("/api/discovery")
         async def discovery():
             """Public, minimal LAN discovery payload (no secrets, no pairing key)."""
@@ -1407,6 +1466,41 @@ class DashboardServer:
 
     # ── serve ─────────────────────────────────────────────────────────────
 
+    def _build_redirect_app(self) -> "FastAPI":
+        """The plain-HTTP redirector app (kept separate so it can be tested)."""
+        from fastapi.responses import JSONResponse, RedirectResponse
+
+        bounce = FastAPI(docs_url=None, redoc_url=None)
+
+        @bounce.api_route("/health", methods=["GET", "HEAD"])
+        async def _redirector_health():
+            """Plain-HTTP reachability probe on the redirect port.
+
+            The PC's "Testar Conexão" button probes this first: a reply here
+            proves the firewall and Wi-Fi path are open even before TLS.
+            """
+            return JSONResponse({
+                "ok": True,
+                "status": "online",
+                "service": "jarvis-mark-lvi",
+                "redirect": f"https://{self._ip}:{SECURE_PORT}",
+            })
+
+        @bounce.api_route(
+            "/{path:path}",
+            methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
+        )
+        async def _to_https(path: str, request: Request):
+            query = f"?{request.url.query}" if request.url.query else ""
+            # 307 preserves the method AND the body, so an Android client that
+            # POSTs /login to the manual http://IP:8000 address is redirected to
+            # https://IP:8001/login instead of getting 405 Method Not Allowed.
+            return RedirectResponse(
+                f"https://{self._ip}:{SECURE_PORT}/{path}{query}",
+                status_code=307)
+
+        return bounce
+
     async def _serve_redirector(self) -> None:
         """A plain-HTTP listener whose only job is to send people to HTTPS.
 
@@ -1426,17 +1520,7 @@ class DashboardServer:
         path on the HTTPS port. Typing the address by hand now works, which is
         what people do when a QR code is inconvenient.
         """
-        from fastapi.responses import RedirectResponse
-
-        bounce = FastAPI(docs_url=None, redoc_url=None)
-
-        @bounce.get("/{path:path}")
-        async def _to_https(path: str, request: Request):
-            query = f"?{request.url.query}" if request.url.query else ""
-            return RedirectResponse(
-                f"https://{self._ip}:{SECURE_PORT}/{path}{query}",
-                status_code=307)
-
+        bounce = self._build_redirect_app()
         cfg = uvicorn.Config(bounce, host="0.0.0.0", port=PORT,
                              log_level="warning",
                              log_config=_uvicorn_log_config())
@@ -1515,19 +1599,23 @@ class DashboardServer:
         # No SO_REUSEADDR. On Windows that option lets a second socket bind a
         # port another socket already holds — which is exactly the condition
         # being tested for, so setting it made the probe always succeed.
-        _probe = _socket.socket()
-        try:
-            _probe.bind(("0.0.0.0", SECURE_PORT if use_ssl else PORT))
-        except OSError as exc:
+        # With TLS on, BOTH ports are needed: 8001 serves the app, 8000
+        # redirects the phone's browser and Android /login POSTs to it. A
+        # conflict on 8000 used to go unnoticed until the phone failed.
+        for port in ((PORT, SECURE_PORT) if use_ssl else (PORT,)):
+            _probe = _socket.socket()
+            try:
+                _probe.bind(("0.0.0.0", port))
+            except OSError as exc:
+                _probe.close()
+                self._bind_error = (
+                    f"port {port} is already in use — "
+                    f"another copy of JARVIS is probably running. Close it and "
+                    f"restart, or the phone dashboard will stay unreachable "
+                    f"({exc.__class__.__name__})")
+                print(f"[Dashboard] {self._bind_error}")
+                return
             _probe.close()
-            self._bind_error = (
-                f"port {SECURE_PORT if use_ssl else PORT} is already in use — "
-                f"another copy of JARVIS is probably running. Close it and "
-                f"restart, or the phone dashboard will stay unreachable "
-                f"({exc.__class__.__name__})")
-            print(f"[Dashboard] {self._bind_error}")
-            return
-        _probe.close()
 
         print(f"[Dashboard] {self.get_url()}")
         print("[Dashboard] Press 'Remote Control' in JARVIS UI to get the QR code.")

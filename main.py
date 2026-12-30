@@ -1355,8 +1355,32 @@ class JarvisLive:
         # The firewall is fixed HERE, not at startup: this is the moment the
         # user asked for the phone dashboard, so a Windows admin prompt now has
         # an obvious reason. Once per run, and a no-op when nothing is blocked.
+        diagnostics = []
         try:
-            from dashboard.server import PORT, SECURE_PORT, fix_network_access
+            from dashboard.server import (
+                PORT, SECURE_PORT, _network_is_public,
+                blocking_firewall_rules, fix_network_access,
+            )
+            # The repair runs in the background (it may raise a UAC prompt),
+            # but its diagnosis has to reach the popup NOW: a BLOCK rule or a
+            # Public network otherwise looks identical to "the PC is off".
+            try:
+                blocked = blocking_firewall_rules()
+            except Exception:
+                blocked = []
+            if blocked:
+                names = ", ".join(sorted({n for n, _ in blocked}))
+                diagnostics.append(
+                    "Windows Firewall está bloqueando este Python "
+                    f"({names}). Remova essas regras de Entrada no Firewall do "
+                    "Windows ou aceite o aviso do Windows ao reabrir o JARVIS.")
+            if _network_is_public():
+                diagnostics.append(
+                    "A rede do Windows está como Pública e pode bloquear o "
+                    "celular. Se for sua rede, alterne para Privada em "
+                    "Configurações > Rede e Internet.")
+            if diagnostics:
+                print("[Dashboard] " + " ".join(diagnostics))
             threading.Thread(target=fix_network_access, args=(PORT, SECURE_PORT),
                              daemon=True, name="dashboard-firewall").start()
         except Exception as e:
@@ -1366,9 +1390,14 @@ class JarvisLive:
         manual = self._dashboard.get_manual_url()
         fingerprint = self._dashboard.get_tls_fingerprint()
         # The bind error travels with the URL because the UI has no reference to
-        # this object — it only ever sees what this callback returns.
+        # this object — it only ever sees what this callback returns. Firewall
+        # and network warnings ride in the same slot so the QR overlay shows
+        # every reason the phone cannot connect in one place.
+        bind_error = getattr(self._dashboard, "_bind_error", "") or ""
+        if diagnostics:
+            bind_error = (bind_error + "  " if bind_error else "") + " ".join(diagnostics)
         return (url, key, f"{url}/auto-login?key={key}", manual,
-                getattr(self._dashboard, "_bind_error", "") or "", fingerprint)
+                bind_error, fingerprint)
 
     def _on_text_command(self, text: str):
         if not self._loop or not self.session:

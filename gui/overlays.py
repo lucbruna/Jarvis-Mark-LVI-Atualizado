@@ -1735,8 +1735,9 @@ class RemoteKeyOverlay(QWidget):
     """Floating overlay — QR code for instant phone pairing + manual key fallback."""
 
     closed = pyqtSignal()
+    _test_done = pyqtSignal(bool, str)
 
-    _OW, _OH = 400, 520
+    _OW, _OH = 400, 610
 
     def __init__(self, url: str, key: str, auto_login_url: str = "",
                  manual_url: str = "", expiry_secs: int = 600, parent=None,
@@ -1791,6 +1792,11 @@ class RemoteKeyOverlay(QWidget):
         self._update_qr(auto_login_url)
 
         lay.addWidget(_lbl("Scan with phone camera to connect instantly", 8, color=C.TEXT_DIM))
+        lay.addWidget(_lbl(
+            "No Android: use o mesmo Wi-Fi do PC, toque em PC no app e informe "
+            "o endereço acima, o código de 8 caracteres e — se o PC usar HTTPS "
+            "— a impressão digital TLS exibida abaixo.",
+            7, color=C.TEXT_MED))
 
         # THE ONE FAILURE THAT LOOKS LIKE THE SERVER BEING OFF.
         #
@@ -1825,6 +1831,25 @@ class RemoteKeyOverlay(QWidget):
                 + " under Windows Defender Firewall → Inbound Rules.",
                 8, color="#f4b942")
             lay.addWidget(warn)
+
+        # A one-click reachability probe: tells the user whether the PC is
+        # actually listening on the LAN before they walk over to the phone.
+        self._test_done.connect(self._on_test_done)
+        self._test_result_lbl = _lbl("", 7, color=C.TEXT_DIM)
+        lay.addWidget(self._test_result_lbl)
+        test_btn = QPushButton("TESTAR CONEXÃO")
+        test_btn.setFixedHeight(26)
+        test_btn.setFont(hud_font(7, QFont.Weight.Bold))
+        test_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        test_btn.setStyleSheet(f"""
+            QPushButton {{
+                background: {C.PANEL}; color: {C.PRI};
+                border: 1px solid {C.PRI_DIM}; border-radius: 5px;
+            }}
+            QPushButton:hover {{ background: {C.PRI_GHO}; border: 1px solid {C.PRI}; }}
+        """)
+        test_btn.clicked.connect(self._test_connection)
+        lay.addWidget(test_btn)
 
         sep2 = QFrame(); sep2.setFrameShape(QFrame.Shape.HLine)
         sep2.setStyleSheet(f"color: {C.BORDER}; margin: 1px 0;")
@@ -1907,6 +1932,92 @@ class RemoteKeyOverlay(QWidget):
 
     def set_new_key_callback(self, fn) -> None:
         self._on_new_key = fn
+
+    def _test_connection(self) -> None:
+        """Probe /health on the PC's LAN ports without blocking the Qt thread."""
+        self._test_result_lbl.setText("Testando conexão com o PC…")
+        self._test_result_lbl.setStyleSheet(
+            f"color: {C.TEXT_DIM}; background: transparent;")
+        threading.Thread(target=self._test_connection_worker, daemon=True,
+                         name="jarvis-connection-test").start()
+
+    def _test_connection_worker(self) -> None:
+        import hashlib
+        import json
+        import ssl
+        from urllib.parse import urlparse
+        from urllib.request import Request, urlopen
+
+        try:
+            from dashboard.server import PORT, SECURE_PORT
+        except Exception as exc:
+            self._test_done.emit(False, f"Dashboard indisponível: {exc}")
+            return
+
+        raw = (self._manual_url or "").strip()
+        parsed = urlparse(raw if "://" in raw else "http://" + raw)
+        host = parsed.hostname or ""
+        if not host:
+            self._test_done.emit(False, "Endereço do PC inválido.")
+            return
+
+        def _probe(scheme: str, port: int) -> dict:
+            url = f"{scheme}://{host}:{port}/health"
+            ctx = None
+            if scheme == "https":
+                ctx = ssl.create_default_context()
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+            req = Request(url, headers={"Accept": "application/json"})
+            try:
+                resp = urlopen(req, timeout=3, context=ctx)
+            except TypeError:
+                resp = urlopen(req, timeout=3)
+            with resp:
+                if scheme == "https" and self._tls_fingerprint:
+                    cert = resp.fp.getpeercert(binary_form=True) or b""
+                    actual = hashlib.sha256(cert).hexdigest()
+                    expected = "".join(
+                        c for c in str(self._tls_fingerprint).lower()
+                        if c in "0123456789abcdef")
+                    if expected and actual != expected:
+                        raise RuntimeError("impressão digital TLS não confere")
+                body = resp.read(4096)
+            data = json.loads(body.decode("utf-8"))
+            return data if isinstance(data, dict) else {}
+
+        ok_ports, problems = [], []
+        try:
+            if _probe("http", PORT).get("ok") is True:
+                ok_ports.append(f"HTTP :{PORT}")
+        except Exception as exc:
+            problems.append(f"HTTP :{PORT} ({type(exc).__name__})")
+        if self._tls_fingerprint:
+            try:
+                if _probe("https", SECURE_PORT).get("ok") is True:
+                    ok_ports.append(f"HTTPS :{SECURE_PORT}")
+            except Exception as exc:
+                problems.append(f"HTTPS :{SECURE_PORT} ({type(exc).__name__})")
+
+        if ok_ports and not problems:
+            self._test_done.emit(
+                True, "✓ " + ", ".join(ok_ports)
+                + " respondendo. O celular na mesma rede já pode parear.")
+        elif ok_ports:
+            self._test_done.emit(
+                False, "⚠ " + ", ".join(ok_ports) + " OK, mas "
+                + ", ".join(problems) + " — confira os avisos acima.")
+        else:
+            self._test_done.emit(
+                False, "✗ " + ", ".join(problems)
+                + ". Libere o firewall, use rede Privada e mantenha PC e "
+                  "celular no mesmo Wi-Fi.")
+
+    def _on_test_done(self, ok: bool, msg: str) -> None:
+        self._test_result_lbl.setText(msg)
+        color = C.PRI if ok else "#f4b942"
+        self._test_result_lbl.setStyleSheet(
+            f"color: {color}; background: transparent;")
 
     def _set_fingerprint(self, fingerprint: str) -> None:
         self._tls_fingerprint = fingerprint or ""

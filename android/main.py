@@ -677,8 +677,14 @@ class JarvisMobileApp(App):
                         link.pair(pairing_code)
                 except DesktopLinkError as exc:
                     error = str(exc)
-                except Exception:
-                    error = "Falha inesperada ao conectar ao PC."
+                except Exception as exc:
+                    # Never hide the real reason behind a generic sentence:
+                    # SSL/urllib errors on Android used to show up as an
+                    # unexplained "unexpected failure" with no action to take.
+                    detail = str(exc).strip()
+                    error = ("Falha inesperada ao conectar ao PC."
+                             + (f" ({type(exc).__name__}: {detail[:120]})"
+                                if detail else f" ({type(exc).__name__})"))
                 def finish(_dt):
                     self.desktop_busy = False
                     connect.disabled = False

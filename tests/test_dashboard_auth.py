@@ -92,3 +92,24 @@ def test_remote_access_login_page_accepts_eight_character_session_key(client):
     response = c.post("/login", json={"pin": key})
     assert response.status_code == 200
     assert response.json()["ok"] is True
+
+
+def test_health_endpoint_is_public(client):
+    """The PC overlay's Testar Conexão button must not need a pairing key."""
+    c, _ = client
+    r = c.get("/health")
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+    assert r.json()["status"] == "online"
+    assert r.json()["service"] == "jarvis-mark-lvi"
+
+
+def test_redirector_forwards_post_and_answers_health():
+    """POST /login to the manual http://IP:8000 address gets 307, not 405."""
+    srv = ds.DashboardServer()
+    with TestClient(srv._build_redirect_app(), base_url="http://127.0.0.1:8000") as c:
+        r = c.post("/login", json={"pin": "ABCD2345"}, follow_redirects=False)
+        assert r.status_code == 307
+        assert r.headers["location"].startswith("https://")
+        assert r.headers["location"].endswith(":8001/login")
+        assert c.get("/health").json()["ok"] is True
