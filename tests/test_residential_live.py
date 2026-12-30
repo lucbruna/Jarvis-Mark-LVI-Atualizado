@@ -1,5 +1,6 @@
 """Regression tests for the PyAV-based RTSP audio+video live reader."""
 import sys
+import types
 
 import pytest
 
@@ -83,8 +84,13 @@ def test_livestream_emits_video_and_audio(monkeypatch):
     monkeypatch.setattr(av, "VideoFrame", FakeVideoFrame, raising=False)
     monkeypatch.setattr(av, "AudioFrame", FakeAudioFrame, raising=False)
     monkeypatch.setattr(av.audio, "AudioResampler", FakeResampler, raising=False)
-    import sounddevice as sd
-    monkeypatch.setattr(sd, "RawOutputStream", lambda **k: FakeAudioOut(), raising=False)
+
+    # The test verifies the audio pipeline, not the host's audio hardware.
+    # Stub sounddevice before LiveStream's worker imports it so CI does not
+    # require the native PortAudio library or an audio device.
+    fake_sd = types.ModuleType("sounddevice")
+    fake_sd.RawOutputStream = lambda **_kwargs: FakeAudioOut()
+    monkeypatch.setitem(sys.modules, "sounddevice", fake_sd)
 
     frames = []
     stream = live.LiveStream(
