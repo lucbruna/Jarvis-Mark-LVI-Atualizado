@@ -7,9 +7,10 @@ is requested; they are never placed in widget text or signal payloads.
 from __future__ import annotations
 
 import threading
+import time
 
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QFont
+from PyQt6.QtGui import QFont, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
     QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
@@ -25,6 +26,8 @@ class ResidentialVisionOverlay(QWidget):
 
     _test_done = pyqtSignal(str, str)
     _discovery_done = pyqtSignal(str)
+    _stream_frame = pyqtSignal(bytes)
+    _stream_state = pyqtSignal(str)
 
     _OW = 620
     _OH = 520
@@ -41,8 +44,13 @@ class ResidentialVisionOverlay(QWidget):
         """)
         self.setFixedSize(self._OW, self._OH)
         self._rows = {}
+        self._stream_stop = threading.Event()
+        self._stream_thread = None
+        self._stream_camera_id = None
         self._test_done.connect(self._on_test_done)
         self._discovery_done.connect(self._on_discovery_done)
+        self._stream_frame.connect(self._on_stream_frame)
+        self._stream_state.connect(self._on_stream_state)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
@@ -75,6 +83,41 @@ class ResidentialVisionOverlay(QWidget):
         line.setFrameShape(QFrame.Shape.HLine)
         line.setStyleSheet(f"color: {C.BORDER};")
         root.addWidget(line)
+
+        live_header = QHBoxLayout()
+        live_title = QLabel("◉  TRANSMISSÃO AO VIVO")
+        live_title.setFont(hud_font(9, QFont.Weight.Bold))
+        live_title.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        live_header.addWidget(live_title, 1)
+        self._live_status = QLabel("OFFLINE")
+        self._live_status.setFont(hud_font(8, QFont.Weight.Bold))
+        self._live_status.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        live_header.addWidget(self._live_status)
+        root.addLayout(live_header)
+
+        self._live_view = QLabel("Selecione uma câmera e pressione AO VIVO")
+        self._live_view.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._live_view.setMinimumHeight(170)
+        self._live_view.setMaximumHeight(250)
+        self._live_view.setStyleSheet(
+            f"color: {C.TEXT_DIM}; background: rgba(0, 12, 18, 230); "
+            f"border: 1px solid {C.BORDER};"
+        )
+        root.addWidget(self._live_view)
+        live_controls = QHBoxLayout()
+        self._live_camera = QComboBox()
+        self._live_camera.setMinimumWidth(180)
+        self._live_camera.setStyleSheet(
+            f"QComboBox {{ color: {C.TEXT}; background: rgba(0, 20, 28, 220); "
+            f"border: 1px solid {C.BORDER}; padding: 5px; }}"
+        )
+        self._live_start_btn = self._action_button("▶ AO VIVO", self.start_live)
+        self._live_stop_btn = self._action_button("■ PARAR", self.stop_live)
+        self._live_stop_btn.setEnabled(False)
+        live_controls.addWidget(self._live_camera, 1)
+        live_controls.addWidget(self._live_start_btn)
+        live_controls.addWidget(self._live_stop_btn)
+        root.addLayout(live_controls)
 
         self._summary = QLabel("Carregando câmeras…")
         self._summary.setWordWrap(True)
@@ -138,6 +181,19 @@ class ResidentialVisionOverlay(QWidget):
         self._rows.clear()
 
         cameras = rv.public_cameras()
+        selected = self._live_camera.currentData()
+        self._live_camera.blockSignals(True)
+        self._live_camera.clear()
+        for camera in cameras:
+            self._live_camera.addItem(
+                f"{camera.get('name', 'Câmera')} — {camera.get('host', '')}",
+                camera.get('id'),
+            )
+        if selected:
+            idx = self._live_camera.findData(selected)
+            if idx >= 0:
+                self._live_camera.setCurrentIndex(idx)
+        self._live_camera.blockSignals(False)
         monitor = rv.ResidentialMonitor.shared()
         status = monitor.camera_status()
         self._summary.setText(
@@ -180,8 +236,10 @@ class ResidentialVisionOverlay(QWidget):
             layout.addWidget(name, 1)
             test = self._action_button("TESTAR", lambda _=False, cid=cam["id"]: self.test_camera(cid))
             controls = QVBoxLayout()
+            live = self._action_button("AO VIVO", lambda _=False, cid=cam["id"]: self.start_live(cid))
             edit = self._action_button("EDITAR", lambda _=False, item=dict(cam): self.edit_camera(item))
             remove = self._action_button("REMOVER", lambda _=False, cid=cam["id"]: self.remove_camera(cid))
+            controls.addWidget(live)
             controls.addWidget(test)
             controls.addWidget(edit)
             controls.addWidget(remove)
@@ -189,6 +247,107 @@ class ResidentialVisionOverlay(QWidget):
             self._rows[cam["id"]] = test
             self._camera_layout.addWidget(row)
         self._camera_layout.addStretch(1)
+
+    def start_live(self, camera_id=None):
+        """Open one registered LAN camera stream without blocking the Qt UI."""
+        from core import residential_vision as rv
+
+        camera_id = camera_id or self._live_camera.currentData()
+        if not camera_id:
+            self._message.setText("Cadastre ou selecione uma câmera primeiro.")
+            return
+        if self._stream_thread and self._stream_thread.is_alive():
+            if self._stream_camera_id == camera_id:
+                return
+            self.stop_live()
+        self._stream_stop = threading.Event()
+        self._stream_camera_id = camera_id
+        self._live_start_btn.setEnabled(False)
+        self._live_stop_btn.setEnabled(True)
+        self._live_status.setText("CONECTANDO…")
+        self._live_view.setText("Conectando à câmera da rede local…")
+        stop_event = self._stream_stop
+
+        def work():
+            cap = None
+            try:
+                cam = next(
+                    (item for item in rv.load_cameras(include_secrets=True)
+                     if item.get("id") == camera_id), None
+                )
+                if cam is None:
+                    raise RuntimeError("Câmera não encontrada.")
+                url = rv.camera_url(cam)
+                cap = rv._open_capture(
+                    url, open_timeout_ms=5000, read_timeout_ms=5000,
+                    allowed_subnets=cam.get("allowed_subnets"),
+                )
+                if not cap.isOpened():
+                    raise RuntimeError("A câmera não aceitou a conexão de vídeo.")
+                self._stream_state.emit("AO VIVO")
+                import cv2
+                last_frame = 0.0
+                while not stop_event.is_set():
+                    ok, frame = cap.read()
+                    if stop_event.is_set():
+                        break
+                    if not ok or frame is None:
+                        raise RuntimeError("O fluxo parou de enviar imagens.")
+                    now = time.monotonic()
+                    if now - last_frame < 0.045:
+                        continue
+                    ok, encoded = cv2.imencode(
+                        ".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 78]
+                    )
+                    if ok:
+                        self._stream_frame.emit(encoded.tobytes())
+                        last_frame = now
+            except Exception as exc:
+                self._stream_state.emit("ERRO: " + rv.redact(str(exc)))
+            finally:
+                if cap is not None:
+                    try:
+                        cap.release()
+                    except Exception:
+                        pass
+                self._stream_state.emit("OFFLINE")
+
+        self._stream_thread = threading.Thread(
+            target=work, daemon=True, name="JarvisResidentialLiveStream"
+        )
+        self._stream_thread.start()
+
+    def stop_live(self):
+        self._stream_stop.set()
+        self._live_stop_btn.setEnabled(False)
+        self._live_status.setText("ENCERRANDO…")
+        self._live_view.setText("Transmissão encerrada")
+
+    def _on_stream_frame(self, data: bytes):
+        pixmap = QPixmap()
+        if not pixmap.loadFromData(data):
+            return
+        self._live_view.setPixmap(pixmap.scaled(
+            self._live_view.size(), Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        ))
+
+    def _on_stream_state(self, message: str):
+        if message.startswith("ERRO:"):
+            self._message.setText(message)
+            self._live_status.setText("FALHA")
+        elif message == "AO VIVO":
+            self._live_status.setText("AO VIVO")
+            self._message.setText("Transmissão recebida da câmera.")
+        else:
+            self._live_status.setText("OFFLINE")
+            self._live_start_btn.setEnabled(True)
+            self._live_stop_btn.setEnabled(False)
+            self._stream_camera_id = None
+
+    def hideEvent(self, event):
+        self.stop_live()
+        super().hideEvent(event)
 
     def _camera_dialog(self, camera=None):
         """Collect camera fields without pre-filling or displaying secrets."""
