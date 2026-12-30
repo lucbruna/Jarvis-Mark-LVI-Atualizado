@@ -1131,7 +1131,7 @@ class ResidentialMonitor:
                     entry["cap"] = None
             self._paused_ack.set()
             return
-        self._paused_ack.wait(timeout=6.0)
+        self._paused_ack.wait(timeout=20.0)
 
     def resume(self) -> None:
         self._paused_ack.clear()
@@ -1217,7 +1217,7 @@ class ResidentialMonitor:
                             self._online.discard(cid)
                             self._status.pop(cid, None)
                 for cid, cam in enabled.items():
-                    if self._stop.is_set():
+                    if self._stop.is_set() or self._pause.is_set():
                         break
                     now = time.monotonic()
                     url = camera_url(cam)
