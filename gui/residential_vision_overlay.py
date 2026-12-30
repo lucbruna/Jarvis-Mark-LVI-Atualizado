@@ -9,7 +9,7 @@ from __future__ import annotations
 import threading
 import time
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QRect, Qt, pyqtSignal
 from PyQt6.QtGui import QFont, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
@@ -29,6 +29,7 @@ class ResidentialVisionOverlay(QWidget):
     _stream_frame = pyqtSignal(bytes)
     _stream_state = pyqtSignal(str)
     _stream_finished = pyqtSignal(str)
+    _ptz_done = pyqtSignal(str)
 
     _OW = 1100
     _OH = 820
@@ -53,11 +54,17 @@ class ResidentialVisionOverlay(QWidget):
         self._pending_camera_id = None
         self._fullscreen = False
         self._full_window_was = False
+        self._last_frame = None
+        self._lens_mode = "both"
+        self._ptz_lock = threading.RLock()
+        self._ptz_session = None
+        self._ptz_thread = None
         self._test_done.connect(self._on_test_done)
         self._discovery_done.connect(self._on_discovery_done)
         self._stream_frame.connect(self._on_stream_frame)
         self._stream_state.connect(self._on_stream_state)
         self._stream_finished.connect(self._on_stream_finished)
+        self._ptz_done.connect(self._on_ptz_done)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
@@ -131,6 +138,52 @@ class ResidentialVisionOverlay(QWidget):
         live_controls.addWidget(self._live_start_btn)
         live_controls.addWidget(self._live_stop_btn)
         root.addLayout(live_controls)
+
+        ptz_row = QHBoxLayout()
+        ptz_row.setSpacing(5)
+        lens_label = QLabel("LENTES:")
+        lens_label.setFont(hud_font(8, QFont.Weight.Bold))
+        lens_label.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        ptz_row.addWidget(lens_label)
+        self._lens_combo = QComboBox()
+        self._lens_combo.addItem("JUNTAS (2 lentes)", "both")
+        self._lens_combo.addItem("FIXA (superior)", "fixed")
+        self._lens_combo.addItem("GIRATÓRIA (inferior)", "ptz")
+        self._lens_combo.setFixedHeight(28)
+        self._lens_combo.setStyleSheet(
+            f"QComboBox {{ color: {C.TEXT}; background: rgba(0, 20, 28, 220); "
+            f"border: 1px solid {C.BORDER}; padding: 3px; }}"
+        )
+        self._lens_combo.currentIndexChanged.connect(self._on_lens_mode_changed)
+        ptz_row.addWidget(self._lens_combo)
+
+        ptz_label = QLabel("PTZ:")
+        ptz_label.setFont(hud_font(8, QFont.Weight.Bold))
+        ptz_label.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        ptz_row.addWidget(ptz_label)
+        self._ptz_buttons = {}
+        for label, direction in (
+            ("◀ GIRAR", "left"), ("▶ GIRAR", "right"),
+            ("▲", "up"), ("▼", "down"),
+            ("⊕ ZOOM", "zoom_in"), ("⊖ ZOOM", "zoom_out"),
+        ):
+            button = self._action_button(label, lambda _=False, d=direction: self.run_ptz(d))
+            button.setFixedHeight(28)
+            ptz_row.addWidget(button)
+            self._ptz_buttons[direction] = button
+        stop_btn = self._action_button("■ PARAR", self.stop_ptz)
+        stop_btn.setFixedHeight(28)
+        stop_btn.setStyleSheet(
+            f"QPushButton {{ color: {C.RED}; background: transparent; "
+            f"border: 1px solid {C.BORDER}; padding: 4px 8px; }}"
+            f"QPushButton:hover {{ color: {C.RED}; border-color: {C.RED}; }}"
+            f"QPushButton:disabled {{ color: {C.BORDER}; }}"
+        )
+        ptz_row.addWidget(stop_btn)
+        self._ptz_stop_btn = stop_btn
+        ptz_row.addStretch(1)
+        root.addLayout(ptz_row)
+        self._ptz_row_widgets = [lens_label, self._lens_combo, ptz_label, stop_btn]
 
         self._summary = QLabel("Carregando câmeras…")
         self._summary.setWordWrap(True)
@@ -244,10 +297,6 @@ class ResidentialVisionOverlay(QWidget):
                 win._fit_popup(self)
         self._live_view.update()
 
-    def hideEvent(self, event):
-        self._exit_fullscreen_view()
-        super().hideEvent(event)
-
     def keyPressEvent(self, event):
         if self._fullscreen and event.key() == Qt.Key.Key_Escape:
             self._exit_fullscreen_view()
@@ -289,6 +338,7 @@ class ResidentialVisionOverlay(QWidget):
         self._watch_btn.setText(
             "DESLIGAR VIGILÂNCIA" if monitor.running else "INICIAR VIGILÂNCIA"
         )
+        self._update_ptz_buttons()
 
         if not cameras:
             empty = QLabel(
@@ -490,13 +540,100 @@ class ResidentialVisionOverlay(QWidget):
             self._live_status.setText("OFFLINE")
 
     def _on_stream_frame(self, data: bytes):
+        self._last_frame = data
         pixmap = QPixmap()
         if not pixmap.loadFromData(data):
             return
+        # Câmeras duplas iCSee enviam as duas lentes empilhadas em um único
+        # quadro (2304x2592 = 2 x 2304x1296). O recorte permite ver cada lente
+        # separadamente sem perder o áudio ou a transmissão ao vivo.
+        if self._lens_mode != "both" and pixmap.height() > pixmap.width():
+            half = pixmap.height() // 2
+            area = (QRect(0, 0, pixmap.width(), half) if self._lens_mode == "fixed"
+                    else QRect(0, half, pixmap.width(), pixmap.height() - half))
+            pixmap = pixmap.copy(area)
         self._live_view.setPixmap(pixmap.scaled(
             self._live_view.size(), Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         ))
+
+    def _on_lens_mode_changed(self, _index):
+        self._lens_mode = str(self._lens_combo.currentData() or "both")
+        if self._last_frame:
+            self._on_stream_frame(self._last_frame)
+        labels = {
+            "both": "Exibindo as duas lentes juntas.",
+            "fixed": "Exibindo somente a lente fixa (superior).",
+            "ptz": "Exibindo somente a lente giratória (inferior); use os botões PTZ.",
+        }
+        self._message.setText(labels.get(self._lens_mode, ""))
+
+    def _update_ptz_buttons(self):
+        selected = bool(self._live_camera.currentData())
+        with self._ptz_lock:
+            busy = self._ptz_thread is not None and self._ptz_thread.is_alive()
+        for button in self._ptz_buttons.values():
+            button.setEnabled(selected and not busy)
+        self._ptz_stop_btn.setEnabled(selected and busy)
+
+    def run_ptz(self, direction: str):
+        """Aciona um passo de giro/zoom na lente móvel sem travar a interface."""
+        from core import residential_vision as rv
+        from core.residential_ptz import PTZSession
+
+        camera_id = self._stream_camera_id or self._live_camera.currentData()
+        if not camera_id:
+            self._message.setText("Selecione uma câmera para usar o controle PTZ.")
+            return
+        with self._ptz_lock:
+            if self._ptz_thread is not None and self._ptz_thread.is_alive():
+                self._message.setText(
+                    "Movimento PTZ em andamento; pressione ■ PARAR para interromper."
+                )
+                return
+            try:
+                session = PTZSession(camera_id)
+                session.open()
+            except Exception as exc:
+                self._message.setText("Falha no PTZ: " + rv.redact(str(exc)))
+                return
+            self._ptz_session = session
+            self._update_ptz_buttons()
+            self._message.setText("Acionando movimento PTZ…")
+
+            def work():
+                try:
+                    session.step(direction)
+                    result = "Movimento PTZ concluído (lente giratória)."
+                except Exception as exc:
+                    result = "Falha no PTZ: " + rv.redact(str(exc))
+                finally:
+                    with self._ptz_lock:
+                        if self._ptz_session is session:
+                            self._ptz_session = None
+                    session.close()
+                    self._ptz_done.emit(result)
+
+            self._ptz_thread = threading.Thread(
+                target=work, daemon=True, name="JarvisResidentialPTZ"
+            )
+            self._ptz_thread.start()
+
+    def stop_ptz(self):
+        """Envia parada na mesma sessão do movimento em curso."""
+        with self._ptz_lock:
+            session = self._ptz_session
+        if session is None:
+            return
+        try:
+            session.stop()
+            self._message.setText("Parando movimento PTZ…")
+        except Exception:
+            pass
+
+    def _on_ptz_done(self, message: str):
+        self._message.setText(message)
+        self._update_ptz_buttons()
 
     def _on_stream_state(self, message: str):
         if message.startswith("ERRO:"):
@@ -520,6 +657,8 @@ class ResidentialVisionOverlay(QWidget):
             self._live_stop_btn.setEnabled(False)
 
     def hideEvent(self, event):
+        self.stop_ptz()
+        self._exit_fullscreen_view()
         self.stop_live()
         super().hideEvent(event)
 
