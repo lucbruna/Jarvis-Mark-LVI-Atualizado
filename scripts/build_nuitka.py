@@ -8,6 +8,9 @@ args = [
     sys.executable, "-m", "nuitka",
     # GitHub Actions is non-interactive; let Nuitka fetch required build tools (e.g. Dependency Walker).
     "--assume-yes-for-downloads",
+    # The generated Google GenAI type module can exceed MSVC heap limits on hosted runners.
+    # Nuitka low-memory mode serializes C compilation and reduces peak memory use.
+    "--low-memory",
     "--standalone", "--onefile",
     "--enable-plugin=pyqt6",
     # Qt's Python modules can be present while native multimedia backend DLLs
