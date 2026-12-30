@@ -49,6 +49,7 @@ class ResidentialVisionOverlay(QWidget):
         self._stream_thread = None
         self._stream_camera_id = None
         self._pending_camera_id = None
+        self._stream_failed = False
         self._test_done.connect(self._on_test_done)
         self._discovery_done.connect(self._on_discovery_done)
         self._stream_frame.connect(self._on_stream_frame)
@@ -278,6 +279,7 @@ class ResidentialVisionOverlay(QWidget):
             return
         self._stream_stop = threading.Event()
         self._stream_camera_id = camera_id
+        self._stream_failed = False
         self._live_start_btn.setEnabled(False)
         self._live_stop_btn.setEnabled(True)
         self._live_status.setText("CONECTANDO…")
@@ -361,7 +363,8 @@ class ResidentialVisionOverlay(QWidget):
         else:
             self._live_start_btn.setEnabled(True)
             self._live_stop_btn.setEnabled(False)
-            self._live_status.setText("OFFLINE")
+            if not self._stream_failed:
+                self._live_status.setText("OFFLINE")
 
     def _on_stream_frame(self, data: bytes):
         pixmap = QPixmap()
@@ -374,6 +377,7 @@ class ResidentialVisionOverlay(QWidget):
 
     def _on_stream_state(self, message: str):
         if message.startswith("ERRO:"):
+            self._stream_failed = True
             self._message.setText(message)
             self._live_status.setText("FALHA")
         elif message == "AO VIVO":
