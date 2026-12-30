@@ -133,10 +133,19 @@ class ResidentialVisionOverlay(QWidget):
             f"border: 1px solid {C.BORDER}; padding: 5px; }}"
         )
         self._live_camera.currentIndexChanged.connect(self._on_live_camera_changed)
+        self._live_quality = QComboBox()
+        self._live_quality.addItem("ALTA", "0")
+        self._live_quality.addItem("SUAVE", "1")
+        self._live_quality.setFixedWidth(90)
+        self._live_quality.setStyleSheet(
+            f"QComboBox {{ color: {C.TEXT}; background: rgba(0, 20, 28, 220); "
+            f"border: 1px solid {C.BORDER}; padding: 5px; }}"
+        )
         self._live_start_btn = self._action_button("▶ AO VIVO", self.start_live)
         self._live_stop_btn = self._action_button("■ PARAR", self.stop_live)
         self._live_stop_btn.setEnabled(False)
         live_controls.addWidget(self._live_camera, 1)
+        live_controls.addWidget(self._live_quality)
         live_controls.addWidget(self._live_start_btn)
         live_controls.addWidget(self._live_stop_btn)
         root.addLayout(live_controls)
@@ -410,6 +419,14 @@ class ResidentialVisionOverlay(QWidget):
         if not camera_id:
             self._message.setText("Cadastre ou selecione uma câmera primeiro.")
             return
+        # Best-effort: rebind by ONVIF serial when DHCP changed the camera IP.
+        try:
+            cam_probe = next((c for c in rv.load_cameras(include_secrets=True)
+                              if c["id"] == camera_id), None)
+            if cam_probe and str(cam_probe.get("serial") or "").strip():
+                rv.resolve_camera_hosts_by_serial()
+        except Exception:
+            pass
         if self._stream_thread and self._stream_thread.is_alive():
             if self._stream_camera_id == camera_id:
                 return
@@ -444,6 +461,11 @@ class ResidentialVisionOverlay(QWidget):
                 if cam is None:
                     raise RuntimeError("Câmera não encontrada.")
                 url = rv.camera_url(cam)
+                q = str(self._live_quality.currentData() or "0")
+                if "subtype=0" in url and q == "1":
+                    url = url.replace("subtype=0", "subtype=1")
+                elif "subtype=1" in url and q == "0":
+                    url = url.replace("subtype=1", "subtype=0")
                 try:
                     from core.residential_live import LiveStream
                 except Exception:

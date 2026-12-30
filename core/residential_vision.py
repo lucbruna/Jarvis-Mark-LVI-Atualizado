@@ -29,6 +29,7 @@ Uso típico:
 from __future__ import annotations
 
 import base64
+import concurrent.futures
 import ipaddress
 import json
 import os
@@ -579,6 +580,97 @@ def public_cameras() -> list[dict]:
                 if k not in ("password", "password_enc", "url", "url_enc")}
         out.append(item)
     return out
+
+
+def _onvif_serial(host: str, timeout: float = 1.2) -> str:
+    """Best-effort ONVIF GetDeviceInformation serial for a LAN camera host."""
+    body = (
+        '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">'
+        '<s:Body><tds:GetDeviceInformation xmlns:tds="http://www.onvif.org/ver10/device/wsdl"/>'
+        '</s:Body></s:Envelope>'
+    )
+    for port in (8899, 80):
+        try:
+            req = urllib.request.Request(
+                f"http://{host}:{port}/onvif/device_service",
+                data=body.encode(),
+                headers={"Content-Type": "application/soap+xml; charset=utf-8"},
+            )
+            txt = urllib.request.urlopen(req, timeout=timeout).read().decode("utf-8", "replace")
+            m = re.search(r"<(?:\w+:)?SerialNumber>([^<]+)", txt)
+            if m:
+                return m.group(1).strip()
+        except Exception:
+            continue
+    return ""
+
+
+def resolve_camera_hosts_by_serial(timeout: float = 0.35, scan_timeout: float = 1.2) -> list[dict]:
+    """Rebind camera hosts by ONVIF serial when DHCP changes IPs.
+
+    Only cameras with a stored ``serial`` are considered. The scan is LAN-only
+    and best-effort; failures never raise and never overwrite names/credentials.
+    """
+    cams = load_cameras(include_secrets=True)
+    targets = [c for c in cams if str(c.get("serial") or "").strip()]
+    if not targets:
+        return cams
+    # Quick pass: if current host already matches serial, keep it.
+    unresolved = []
+    for cam in targets:
+        serial = str(cam.get("serial") or "").strip()
+        current = str(cam.get("host") or "").strip()
+        if current and _onvif_serial(current, timeout=timeout) == serial:
+            continue
+        unresolved.append(cam)
+    if not unresolved:
+        return cams
+
+    # Scan LAN hosts that expose ONVIF/camera ports.
+    def _probe(i):
+        ip = f"192.168.1.{i}"
+        open_ports = set()
+        for p in (8899, 554, 80, 34567):
+            s = socket.socket()
+            s.settimeout(timeout)
+            try:
+                s.connect((ip, p))
+                open_ports.add(p)
+            except Exception:
+                pass
+            finally:
+                s.close()
+        if open_ports:
+            return (ip, open_ports)
+        return None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=64) as ex:
+        candidates = [r for r in ex.map(_probe, range(2, 255)) if r]
+
+    found = {}
+    for ip, ports in candidates:
+        serial = _onvif_serial(ip, timeout=scan_timeout)
+        if not serial:
+            continue
+        prev = found.get(serial)
+        # Prefer the IP that also exposes RTSP 554 (actual stream endpoint).
+        score = (1 if 554 in ports else 0, 1 if 34567 in ports else 0)
+        prev_score = prev[1] if prev else (-1, -1)
+        if prev is None or score >= prev_score:
+            found[serial] = (ip, score)
+    found = {k: v[0] for k, v in found.items()}
+
+    changed = False
+    for cam in unresolved:
+        serial = str(cam.get("serial") or "").strip()
+        ip = found.get(serial)
+        if ip and ip != cam.get("host"):
+            cam["host"] = ip
+            changed = True
+    if changed:
+        save_cameras(cams)
+        cams = load_cameras(include_secrets=True)
+    return cams
 
 
 def _as_bool(value) -> bool:
