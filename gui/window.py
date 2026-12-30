@@ -86,6 +86,8 @@ from gui.providers_panel import (
     ProvidersOverlay,
 )
 
+from gui.residential_vision_overlay import ResidentialVisionOverlay
+
 from PyQt6.QtWidgets import QGridLayout
 
 from gui.style import DISPLAY_CSS, btn_css, hud_font, px_font, scroll_css
@@ -104,6 +106,7 @@ class MainWindow(QMainWindow):
     _codejob_sig    = pyqtSignal(object)     # dev_agent job state — live coding panel
     _reconfig_sig   = pyqtSignal()           # trigger setup overlay from any thread
     _camera_sig     = pyqtSignal(bytes)      # show camera frame preview (small overlay)
+    _camera_settings_sig = pyqtSignal()     # open residential camera manager from any thread
     _cam_stream_sig = pyqtSignal(bool)       # True=start live stream, False=stop
     _cam_frame_sig  = pyqtSignal(bytes)      # live camera frame → HUD area
     _apps_sig       = pyqtSignal(list)       # Deck: the open apps, looked up off the UI thread
@@ -421,6 +424,7 @@ class MainWindow(QMainWindow):
         self._codejob_sig.connect(self._show_code_job)
         self._reconfig_sig.connect(self._show_setup)
         self._camera_sig.connect(self._show_camera_frame)
+        self._camera_settings_sig.connect(self._open_residential_vision)
         self._confirm_sig.connect(self._show_confirm_banner)
         self._confirm_hide_sig.connect(self._hide_confirm_banner)
         self._cam_stream_sig.connect(self._on_cam_stream)
@@ -469,6 +473,9 @@ class MainWindow(QMainWindow):
         self._ultra_hud = None
         sc_ultra = QShortcut(QKeySequence("Ctrl+Shift+J"), self)
         sc_ultra.activated.connect(self._toggle_ultra_hud)
+
+        sc_cameras = QShortcut(QKeySequence("Ctrl+Shift+C"), self)
+        sc_cameras.activated.connect(self._open_residential_vision)
 
         # Real-time Earth view (core/globe.py), shown by the earth_globe tool
         # through JarvisUI's thread-safe emitters.
@@ -1706,6 +1713,7 @@ class MainWindow(QMainWindow):
         _btn("🎧  AUDIO DEVICES", self._open_audio_devices)
         _btn("🧠  MEMORY", self._open_memory_panel)
         _btn("🧩  PLUGINS", self._open_plugin_manager)
+        _btn("📷  HOME SECURITY  [CTRL+SHIFT+C]", self._open_residential_vision, self._BTN_PRI)
         _btn("⚙  PLUGIN SETTINGS", self._open_plugin_settings)
         _btn("🔒  UNLOCK PIN", self._set_unlock_pin)
         # The button is built here with the rest of the drawer; the panel behind
@@ -3148,7 +3156,8 @@ class MainWindow(QMainWindow):
     # ── Pop-ups: one at a time, always inside the window ─────────────────────
     _POPUP_TYPES = ("SetupOverlay", "CustomizeOverlay", "PluginManagerOverlay",
                     "AudioDeviceOverlay", "MemoryOverlay", "PluginSettingsOverlay",
-                    "RemoteKeyOverlay", "ProvidersOverlay", "AppearanceOverlay")
+                    "RemoteKeyOverlay", "ProvidersOverlay", "AppearanceOverlay",
+                    "ResidentialVisionOverlay")
 
     def _popups(self) -> list:
         cw = self.centralWidget()
@@ -3284,6 +3293,21 @@ class MainWindow(QMainWindow):
             resolve(bool(accepted))
         except Exception as e:
             self._log.append_log(f"ERR: Confirmation failed — {e}")
+
+    def _open_residential_vision(self):
+        """Open or reuse the LAN camera manager inside the HUD popup stack."""
+        cw = self.centralWidget()
+        ov = getattr(self, "_residential_vision_overlay", None)
+        if ov is None:
+            ov = ResidentialVisionOverlay(parent=cw)
+            self._residential_vision_overlay = ov
+        else:
+            try:
+                ov.refresh()
+            except RuntimeError:
+                ov = ResidentialVisionOverlay(parent=cw)
+                self._residential_vision_overlay = ov
+        self._show_popup(ov, ov._OW, ov._OH)
 
     def _open_plugin_manager(self):
         plugins = self.get_plugins() if self.get_plugins else []

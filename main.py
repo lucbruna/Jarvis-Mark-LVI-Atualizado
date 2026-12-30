@@ -436,6 +436,18 @@ TOOL_DECLARATIONS = [
         "parameters": {"type": "OBJECT", "properties": {}, "required": []}
     },
     {
+        "name": "open_residential_vision",
+        "description": (
+            "Open JARVIS's built-in HOME SECURITY camera settings panel. "
+            "Use when the user asks to open, configure, manage, or show the "
+            "settings/list of their home Wi-Fi/IP security cameras, including "
+            "phrases like 'abrir configurações da câmera', 'gerenciar câmeras', "
+            "'mostrar câmeras de casa'. This is an internal JARVIS panel, NOT "
+            "an installed Windows application. Never use open_app for this."
+        ),
+        "parameters": {"type": "OBJECT", "properties": {}, "required": []}
+    },
+    {
         "name": "manage_monitor",
         "description": (
             "Add, remove, or list background monitoring topics. "
@@ -1821,6 +1833,10 @@ class JarvisLive:
             elif name == "close_camera":
                 self.ui.stop_camera_stream()
                 result = "Camera closed."
+
+            elif name == "open_residential_vision":
+                self.ui.open_residential_vision()
+                result = "Painel HOME SECURITY aberto. As configurações salvas das câmeras foram preservadas."
 
             elif name == "system_status":
                 r = await loop.run_in_executor(None, get_system_status)
