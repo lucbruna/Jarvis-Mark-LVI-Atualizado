@@ -3156,7 +3156,8 @@ class MainWindow(QMainWindow):
     # ── Pop-ups: one at a time, always inside the window ─────────────────────
     _POPUP_TYPES = ("SetupOverlay", "CustomizeOverlay", "PluginManagerOverlay",
                     "AudioDeviceOverlay", "MemoryOverlay", "PluginSettingsOverlay",
-                    "RemoteKeyOverlay", "ProvidersOverlay", "AppearanceOverlay")
+                    "RemoteKeyOverlay", "ProvidersOverlay", "AppearanceOverlay",
+                    "ResidentialVisionOverlay")
 
     def _popups(self) -> list:
         cw = self.centralWidget()
@@ -3294,11 +3295,19 @@ class MainWindow(QMainWindow):
             self._log.append_log(f"ERR: Confirmation failed — {e}")
 
     def _open_residential_vision(self):
-        """Open the LAN camera manager; never route this to the OS app launcher."""
+        """Open or reuse the LAN camera manager inside the HUD popup stack."""
         cw = self.centralWidget()
-        ov = ResidentialVisionOverlay(parent=cw)
+        ov = getattr(self, "_residential_vision_overlay", None)
+        if ov is None:
+            ov = ResidentialVisionOverlay(parent=cw)
+            self._residential_vision_overlay = ov
+        else:
+            try:
+                ov.refresh()
+            except RuntimeError:
+                ov = ResidentialVisionOverlay(parent=cw)
+                self._residential_vision_overlay = ov
         self._show_popup(ov, ov._OW, ov._OH)
-        self._residential_vision_overlay = ov
 
     def _open_plugin_manager(self):
         plugins = self.get_plugins() if self.get_plugins else []
