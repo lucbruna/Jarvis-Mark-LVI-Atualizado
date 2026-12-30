@@ -248,23 +248,40 @@ class ResidentialVisionOverlay(QWidget):
         actions.addWidget(self._watch_btn)
         root.addLayout(actions)
 
-        events_title = QLabel("EVENTOS RECENTES (movimento/pessoa)")
+        events_title = QLabel("EVENTOS / GRAVAÇÕES (timeline)")
         events_title.setFont(hud_font(8, QFont.Weight.Bold))
         events_title.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
         root.addWidget(events_title)
-        from PyQt6.QtWidgets import QListWidget, QFileDialog as _QFD
+        from PyQt6.QtWidgets import QListWidget
+        filt = QHBoxLayout()
+        filt.addWidget(QLabel("Câmera:"))
+        self._event_camera_filter = QComboBox()
+        self._event_camera_filter.addItem("TODAS", "")
+        self._event_camera_filter.setMinimumWidth(160)
+        self._event_camera_filter.currentIndexChanged.connect(self.refresh_events)
+        filt.addWidget(self._event_camera_filter)
+        filt.addWidget(QLabel("Tipo:"))
+        self._event_kind_filter = QComboBox()
+        self._event_kind_filter.addItem("TODOS", "")
+        for k, label in [("motion", "MOVIMENTO"), ("person", "PESSOA"), ("recording", "GRAVAÇÃO"), ("connection_lost", "OFFLINE"), ("connection_restored", "ONLINE")]:
+            self._event_kind_filter.addItem(label, k)
+        self._event_kind_filter.currentIndexChanged.connect(self.refresh_events)
+        filt.addWidget(self._event_kind_filter)
+        filt.addStretch(1)
+        root.addLayout(filt)
         self._events_list = QListWidget()
-        self._events_list.setMaximumHeight(120)
+        self._events_list.setMaximumHeight(140)
         self._events_list.setStyleSheet(
             f"QListWidget {{ color: {C.TEXT}; background: rgba(0, 12, 18, 220); border: 1px solid {C.BORDER}; }}"
         )
         root.addWidget(self._events_list)
         ev_actions = QHBoxLayout()
         self._ev_refresh_btn = self._action_button("ATUALIZAR EVENTOS", self.refresh_events)
-        self._ev_open_clip_btn = self._action_button("ABRIR CLIPE", self.open_selected_clip)
+        self._ev_open_clip_btn = self._action_button("ABRIR/PLAY", self.open_selected_clip)
         self._ev_open_snap_btn = self._action_button("ABRIR FOTO", self.open_selected_snapshot)
-        self._ev_export_btn = self._action_button("EXPORTAR CLIPE", self.export_selected_clip)
-        for b in (self._ev_refresh_btn, self._ev_open_clip_btn, self._ev_open_snap_btn, self._ev_export_btn):
+        self._ev_export_btn = self._action_button("EXPORTAR", self.export_selected_clip)
+        self._ev_play_btn = self._action_button("PLAY EMBUTIDO", self.play_selected_embedded)
+        for b in (self._ev_refresh_btn, self._ev_open_clip_btn, self._ev_open_snap_btn, self._ev_export_btn, self._ev_play_btn):
             ev_actions.addWidget(b)
         root.addLayout(ev_actions)
 
@@ -272,8 +289,8 @@ class ResidentialVisionOverlay(QWidget):
             subtitle, line, self._message, self._camera_scroll,
             self._live_camera, self._live_start_btn, self._live_stop_btn,
             self._add_btn, self._refresh_btn, self._discover_btn, self._watch_btn,
-            events_title, self._events_list, self._ev_refresh_btn,
-            self._ev_open_clip_btn, self._ev_open_snap_btn, self._ev_export_btn,
+            events_title, self._events_list, self._event_camera_filter, self._event_kind_filter,
+            self._ev_refresh_btn, self._ev_open_clip_btn, self._ev_open_snap_btn, self._ev_export_btn, self._ev_play_btn,
         ]
 
         self.refresh()
@@ -379,6 +396,17 @@ class ResidentialVisionOverlay(QWidget):
             if idx >= 0:
                 self._live_camera.setCurrentIndex(idx)
         self._live_camera.blockSignals(False)
+        if hasattr(self, '_event_camera_filter'):
+            sel = self._event_camera_filter.currentData()
+            self._event_camera_filter.blockSignals(True)
+            self._event_camera_filter.clear()
+            self._event_camera_filter.addItem("TODAS", "")
+            for camera in cameras:
+                self._event_camera_filter.addItem(camera.get('name', camera.get('id','Câmera')), camera.get('id'))
+            idx = self._event_camera_filter.findData(sel)
+            if idx >= 0:
+                self._event_camera_filter.setCurrentIndex(idx)
+            self._event_camera_filter.blockSignals(False)
         monitor = rv.ResidentialMonitor.shared()
         status = monitor.camera_status()
         self._summary.setText(
@@ -763,8 +791,17 @@ class ResidentialVisionOverlay(QWidget):
         from core import residential_vision as rv
         from PyQt6.QtWidgets import QListWidgetItem
         self._events_list.clear()
-        for ev in rv.load_events(limit=30):
+        cam_filter = str(self._event_camera_filter.currentData() or "") if hasattr(self, '_event_camera_filter') else ""
+        kind_filter = str(self._event_kind_filter.currentData() or "") if hasattr(self, '_event_kind_filter') else ""
+        for ev in rv.load_events(limit=80):
             kind = str(ev.get('kind') or '')
+            cid = str(ev.get('camera_id') or '')
+            if cam_filter and cid != cam_filter:
+                continue
+            if kind_filter and kind_filter != 'recording' and kind != kind_filter:
+                continue
+            if kind_filter == 'recording':
+                continue
             cam = str(ev.get('camera_name') or ev.get('camera_id') or 'camera')
             when = str(ev.get('time') or '')
             clip = ' [CLIP]' if ev.get('clip_path') else ''
@@ -773,6 +810,18 @@ class ResidentialVisionOverlay(QWidget):
             item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, ev)
             self._events_list.addItem(item)
+        if kind_filter in ('', 'recording'):
+            for rec in rv.list_recordings(camera_id=cam_filter, limit=60):
+                label = f"{rec.get('time','')}  {rec.get('camera_id','')}  {'SEGMENTO' if rec.get('kind')=='segment' else 'CLIPE'}  {rec.get('name','')}"
+                item = QListWidgetItem(label)
+                item.setData(Qt.ItemDataRole.UserRole, {
+                    'kind': rec.get('kind', 'recording'),
+                    'camera_id': rec.get('camera_id', ''),
+                    'camera_name': rec.get('camera_id', ''),
+                    'time': rec.get('time', ''),
+                    'clip_path': rec.get('path', ''),
+                })
+                self._events_list.addItem(item)
 
     def _selected_event(self):
         item = self._events_list.currentItem()
@@ -793,29 +842,81 @@ class ResidentialVisionOverlay(QWidget):
 
     def open_selected_clip(self):
         ev = self._selected_event() or {}
-        self._open_path(str(ev.get('clip_path') or ''))
+        path = str(ev.get('clip_path') or '') or str(ev.get('snapshot') or '')
+        self._open_path(path)
 
     def open_selected_snapshot(self):
         ev = self._selected_event() or {}
         self._open_path(str(ev.get('snapshot') or ''))
 
     def export_selected_clip(self):
-        import os, shutil
+        import os, shutil, re
         from PyQt6.QtWidgets import QFileDialog
         ev = self._selected_event() or {}
-        src = str(ev.get('clip_path') or '')
+        src = str(ev.get('clip_path') or ev.get('snapshot') or '')
         if not src or not os.path.exists(src):
-            self._message.setText('Selecione um evento que já tenha clipe gravado.')
+            self._message.setText('Selecione um evento/gravação com arquivo disponível.')
             return
-        name = os.path.basename(src)
-        dst, _ = QFileDialog.getSaveFileName(self, 'Exportar clipe', name, 'Vídeo MP4 (*.mp4);;Todos (*.*)')
+        base = os.path.basename(src)
+        cam = re.sub(r'[^a-zA-Z0-9_-]+', '_', str(ev.get('camera_name') or ev.get('camera_id') or 'camera'))[:24]
+        ts = re.sub(r'[^0-9]+', '-', str(ev.get('time') or ''))[:19].strip('-')
+        ext = os.path.splitext(base)[1] or '.mp4'
+        suggested = f"{cam}_{ts}{ext}" if ts else base
+        dst, _ = QFileDialog.getSaveFileName(self, 'Exportar arquivo', suggested, 'Vídeo/Imagem (*.mp4 *.jpg *.jpeg);;Todos (*.*)')
         if not dst:
             return
         try:
             shutil.copy2(src, dst)
-            self._message.setText(f'Clipe exportado: {dst}')
+            self._message.setText(f'Arquivo exportado: {dst}')
         except Exception as e:
             self._message.setText(f'Falha ao exportar: {e}')
+
+    def play_selected_embedded(self):
+        import os
+        ev = self._selected_event() or {}
+        path = str(ev.get('clip_path') or ev.get('snapshot') or '')
+        if not path or not os.path.exists(path):
+            self._message.setText('Selecione um evento/gravação com arquivo disponível.')
+            return
+        if path.lower().endswith(('.jpg', '.jpeg', '.png')):
+            self._open_path(path)
+            return
+        try:
+            from PyQt6.QtMultimedia import QMediaPlayer, QAudioOutput
+            from PyQt6.QtMultimediaWidgets import QVideoWidget
+            from PyQt6.QtCore import QUrl
+        except Exception:
+            self._message.setText('Playback embutido indisponível (QtMultimedia). Abrindo no player externo.')
+            self._open_path(path)
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"Playback - {os.path.basename(path)}")
+        dlg.resize(900, 560)
+        layout = QVBoxLayout(dlg)
+        video = QVideoWidget()
+        layout.addWidget(video, 1)
+        player = QMediaPlayer(dlg)
+        audio = QAudioOutput(dlg)
+        player.setAudioOutput(audio)
+        player.setVideoOutput(video)
+        btns = QHBoxLayout()
+        play = QPushButton('Play/Pause')
+        close = QPushButton('Fechar')
+        btns.addWidget(play)
+        btns.addWidget(close)
+        btns.addStretch(1)
+        layout.addLayout(btns)
+        def toggle():
+            if player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+                player.pause()
+            else:
+                player.play()
+        play.clicked.connect(toggle)
+        close.clicked.connect(dlg.close)
+        dlg.destroyed.connect(player.stop)
+        player.setSource(QUrl.fromLocalFile(path))
+        player.play()
+        dlg.exec()
 
     def hideEvent(self, event):
         self.stop_ptz()

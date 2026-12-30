@@ -52,12 +52,16 @@ CONFIG_PATH = CONFIG_DIR / "residential_cameras.json"
 KEY_PATH = CONFIG_DIR / ".residential_key"
 EVENTS_PATH = CONFIG_DIR / "residential_events.json"
 SNAPSHOT_DIR = BASE_DIR / "JarvisSecurity"
+RECORDINGS_DIR = SNAPSHOT_DIR / "recordings"
 
 KINDS = ("ip", "rtsp", "onvif")
 EVENT_KINDS = ("motion", "person", "connection_lost", "connection_restored",
                "persistence_error")
 MAX_EVENTS = 200
 _DEFAULT_COOLDOWN = 30.0
+_SEGMENT_SECONDS = 300.0
+_RETENTION_DAYS = 7
+_RETENTION_MAX_GB = 10.0
 _ONVIF_MULTICAST = "239.255.255.250"
 _ONVIF_PORT = 3702
 _IO_LOCK = threading.RLock()
@@ -1161,6 +1165,149 @@ def update_event(event_id: str, patch: dict) -> Optional[dict]:
         return found
 
 
+def _recordings_root() -> Path:
+    RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
+    return RECORDINGS_DIR
+
+
+def cleanup_recordings(max_age_days: int = _RETENTION_DAYS,
+                       max_total_gb: float = _RETENTION_MAX_GB) -> dict:
+    """Remove gravações/snapshots antigos ou acima do limite de disco (best-effort)."""
+    root = SNAPSHOT_DIR
+    if not root.exists():
+        return {"deleted": 0, "freed_bytes": 0}
+    now = time.time()
+    max_age_s = max(1, int(max_age_days)) * 86400
+    max_bytes = int(max(1.0, float(max_total_gb)) * 1024 * 1024 * 1024)
+    files = []
+    for path in root.rglob("*"):
+        try:
+            if not path.is_file():
+                continue
+            if path.suffix.lower() not in (".jpg", ".jpeg", ".mp4", ".tmp"):
+                continue
+            st = path.stat()
+            files.append({"path": path, "mtime": st.st_mtime, "size": st.st_size})
+        except Exception:
+            continue
+    deleted = 0
+    freed = 0
+    keep = []
+    for f in files:
+        age = now - float(f["mtime"])
+        if age > max_age_s:
+            try:
+                f["path"].unlink()
+                deleted += 1
+                freed += int(f["size"])
+            except Exception:
+                pass
+        else:
+            keep.append(f)
+    keep.sort(key=lambda x: x["mtime"])
+    total = sum(int(f["size"]) for f in keep)
+    while total > max_bytes and keep:
+        f = keep.pop(0)
+        try:
+            f["path"].unlink()
+            deleted += 1
+            freed += int(f["size"])
+            total -= int(f["size"])
+        except Exception:
+            continue
+    return {"deleted": deleted, "freed_bytes": freed}
+
+
+def list_recordings(camera_id: str = "", limit: int = 100) -> list[dict]:
+    """Lista segmentos/clipes recentes (mais novo primeiro)."""
+    root = SNAPSHOT_DIR
+    if not root.exists():
+        return []
+    items = []
+    safe_cam = re.sub(r"[^a-zA-Z0-9_-]", "_", str(camera_id or ""))[:24]
+    for path in root.rglob("*.mp4"):
+        try:
+            st = path.stat()
+            name = path.name
+            cid = ""
+            m = re.match(r"([a-zA-Z0-9_-]+)_\d+_[a-f0-9]+\.mp4$", name)
+            if m:
+                cid = m.group(1)
+            if safe_cam and cid != safe_cam:
+                continue
+            items.append({
+                "path": str(path),
+                "name": name,
+                "camera_id": cid,
+                "mtime": float(st.st_mtime),
+                "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime)),
+                "size": int(st.st_size),
+                "kind": "segment" if str(path.parent.name) == "recordings" else "clip",
+            })
+        except Exception:
+            continue
+    items.sort(key=lambda x: x["mtime"], reverse=True)
+    return items[:max(1, int(limit))]
+
+
+class _SegmentRecorder:
+    """Grava segmentos contínuos reutilizando frames já lidos pelo monitor."""
+
+    def __init__(self):
+        self._writers: dict[str, dict] = {}
+
+    def close(self, camera_id: str = ""):
+        ids = [camera_id] if camera_id else list(self._writers.keys())
+        for cid in ids:
+            entry = self._writers.pop(cid, None)
+            if not entry:
+                continue
+            writer = entry.get("writer")
+            try:
+                if writer is not None:
+                    writer.release()
+            except Exception:
+                pass
+
+    def close_all(self):
+        self.close("")
+
+    def write(self, cam: dict, frame, fps: float = 5.0):
+        import cv2
+        cid = str(cam.get("id") or "")
+        if not cid or frame is None:
+            return
+        now = time.monotonic()
+        entry = self._writers.get(cid)
+        if entry and (now - float(entry.get("started", 0.0))) >= _SEGMENT_SECONDS:
+            self.close(cid)
+            entry = None
+        if entry is None:
+            _recordings_root()
+            safe = re.sub(r"[^a-zA-Z0-9_-]", "_", cid)[:24]
+            unique = f"{int(time.time())}_{uuid.uuid4().hex[:6]}"
+            out = str(RECORDINGS_DIR / f"{safe}_{unique}.mp4")
+            h, w = frame.shape[:2]
+            fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+            writer = cv2.VideoWriter(out, fourcc, max(1.0, float(fps)), (w, h))
+            if not writer.isOpened():
+                try:
+                    writer.release()
+                except Exception:
+                    pass
+                return
+            entry = {"writer": writer, "path": out, "started": now, "last": 0.0}
+            self._writers[cid] = entry
+        interval = 1.0 / max(1.0, float(fps))
+        if now - float(entry.get("last", 0.0)) < interval:
+            return
+        try:
+            entry["writer"].write(frame)
+            entry["last"] = now
+        except Exception:
+            self.close(cid)
+
+
 def record_clip(cam: dict, seconds: float = 6.0, fps: float = 6.0) -> str:
     """Grava um clipe MP4 curto da câmera (best-effort, vídeo sem áudio)."""
     import cv2
@@ -1375,9 +1522,12 @@ class ResidentialMonitor:
         return saved
 
     def _loop(self) -> None:
+        recorder = _SegmentRecorder()
+        last_cleanup = 0.0
         try:
             while not self._stop.is_set():
                 if self._pause.is_set():
+                    recorder.close_all()
                     with self._captures_lock:
                         for entry in self._captures.values():
                             self._release_entry(entry)
@@ -1385,12 +1535,20 @@ class ResidentialMonitor:
                     self._paused_ack.set()
                     self._pause.wait(self.interval)
                     continue
+                now_mono = time.monotonic()
+                if now_mono - last_cleanup > 300.0:
+                    try:
+                        cleanup_recordings()
+                    except Exception:
+                        pass
+                    last_cleanup = now_mono
                 with _IO_LOCK:
                     cams = load_cameras(include_secrets=True)
                 enabled = {str(c["id"]): c for c in cams if c.get("enabled")}
                 with self._captures_lock:
                     for cid in list(self._captures):
                         if cid not in enabled:
+                            recorder.close(cid)
                             self._release_entry(self._captures.pop(cid))
                             self._online.discard(cid)
                             self._status.pop(cid, None)
@@ -1422,6 +1580,7 @@ class ResidentialMonitor:
                     except Exception:
                         ok, frame = False, None
                     if not ok or frame is None:
+                        recorder.close(cid)
                         self._release_entry(entry)
                         entry["failures"] += 1
                         backoff = min(300.0,
@@ -1447,6 +1606,12 @@ class ResidentialMonitor:
                         self._emit({"camera_id": cid,
                                     "camera_name": cam.get("name", ""),
                                     "kind": "connection_restored", "detail": ""})
+                    # gravação contínua segmentada (reusa frame do monitor, sem RTSP extra)
+                    try:
+                        rec_fps = max(1.0, min(10.0, 1.0 / max(0.3, float(self.interval))))
+                        recorder.write(cam, frame, fps=rec_fps)
+                    except Exception:
+                        pass
                     for event in self.detector.analyze(cam, frame):
                         # Snapshot rápido (best-effort) para evento.
                         try:
