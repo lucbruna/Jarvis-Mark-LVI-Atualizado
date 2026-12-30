@@ -40,6 +40,8 @@ DIRECTIONS = {
     "zoom_out": "ZoomWide",
 }
 
+_ZOOM_MIN_STEP = 12
+
 DEFAULT_DURATION = 0.22   # toque curto: movimento pequeno e controlável
 DEFAULT_STEP = 8          # velocidade baixa por padrão
 MIN_HOLD = 0.12           # mínimo de giro para um toque rápido
@@ -205,6 +207,9 @@ class PTZSession:
             raise PTZError(f"Comando PTZ desconhecido: {direction}")
         if self._sock is None:
             self.open()
+        effective_step = max(1, min(100, int(step)))
+        if key in ("zoom_in", "zoom_out"):
+            effective_step = max(effective_step, _ZOOM_MIN_STEP)
         payload = {
             "AUX": {"Number": 0, "Status": "On"},
             "Channel": int(channel),
@@ -212,7 +217,7 @@ class PTZSession:
             "POINT": {"bottom": 0, "left": 0, "right": 0, "top": 0},
             "Pattern": "Start",
             "Preset": 65535 if start else -1,
-            "Step": max(1, min(100, int(step))),
+            "Step": effective_step,
             "Tour": 0,
         }
         reply = self._send(_MSG_PTZ, {
@@ -345,7 +350,10 @@ class PTZController:
             elapsed = time.monotonic() - self._press_at
         if session is None or direction is None:
             return
-        delay = max(0.0, float(min_hold) - elapsed)
+        hold = float(min_hold)
+        if direction in ("zoom_in", "zoom_out"):
+            hold = max(hold, 0.35)
+        delay = max(0.0, hold - elapsed)
         self._cancel.clear()
 
         def finish():
