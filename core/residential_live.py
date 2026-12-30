@@ -1,0 +1,155 @@
+"""Live RTSP audio+video reader for LAN cameras (PyAV + sounddevice).
+
+OpenCV's VideoCapture decodes video only. This module demuxes both streams with
+PyAV, emits JPEG frames for the Qt HUD and plays audio through PortAudio while
+the live view is open. Credentials live only in memory and are redacted from
+status/error strings.
+"""
+from __future__ import annotations
+
+import threading
+import time
+
+from core import residential_vision as rv
+
+_AUDIO_RATE = 16000
+
+
+class LiveStream:
+    """Bounded RTSP reader delivering video JPEG bytes and PCM audio."""
+
+    def __init__(self, url: str, on_video, open_timeout_ms: int = 5000,
+                 read_timeout_ms: int = 5000, allowed_subnets=(), audio: bool = True):
+        self._url = url
+        self._on_video = on_video
+        self._open_timeout = max(1.0, min(60.0, float(open_timeout_ms) / 1000.0))
+        self._read_timeout = max(1.0, min(60.0, float(read_timeout_ms) / 1000.0))
+        self._allowed_subnets = allowed_subnets
+        self._audio_requested = bool(audio)
+        self._stop = threading.Event()
+        self._thread = None
+        self._container = None
+        self._audio_out = None
+        self._sd = None
+        self.audio_enabled = False
+        """True once the audio output stream is playing."""
+        self.audio_error = ""
+        """Redacted reason why audio was not played, if any."""
+        self.last_error = ""
+        """Redacted fatal error, empty on success."""
+        self.status = ""
+        """Human-readable status: 'AO VIVO', 'ERRO: ...' or ''."""
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._run, daemon=True, name="JarvisResidentialAVStream"
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._cleanup()
+        if self._thread and self._thread.is_alive() and self._thread is not threading.current_thread():
+            self._thread.join(timeout=2.0)
+
+    def _cleanup(self) -> None:
+        container = self._container
+        self._container = None
+        if container is not None:
+            try:
+                container.close()
+            except Exception:
+                pass
+        out = self._audio_out
+        self._audio_out = None
+        if out is not None:
+            try:
+                out.close()
+            except Exception:
+                pass
+
+    def _play_audio(self, av, frame, resampler) -> bool:
+        """Resample and write one decoded audio frame; disable audio on error."""
+        try:
+            if self._audio_out is None:
+                out = self._sd.RawOutputStream(
+                    channels=1, samplerate=_AUDIO_RATE, dtype="int16"
+                )
+                out.start()
+                self._audio_out = out
+                self.audio_enabled = True
+            resampled = resampler.resample(frame)
+            if not isinstance(resampled, (list, tuple)):
+                resampled = [resampled]
+            import numpy as np
+            for af in resampled:
+                if af is None:
+                    continue
+                pcm = np.ascontiguousarray(af.to_ndarray().reshape(-1), dtype=np.int16)
+                if pcm.size:
+                    self._audio_out.write(pcm)
+            return True
+        except Exception as exc:
+            self.audio_enabled = False
+            self.audio_error = rv.redact(str(exc))
+            out = self._audio_out
+            self._audio_out = None
+            if out is not None:
+                try:
+                    out.close()
+                except Exception:
+                    pass
+            return False
+
+    def _run(self) -> None:
+        try:
+            import av
+            import cv2
+        except Exception as exc:
+            self.last_error = rv.redact(str(exc))
+            self.status = "ERRO: " + self.last_error
+            return
+        try:
+            pinned = rv.validate_target(self._url, self._allowed_subnets)
+            url = rv._replace_host(self._url, pinned)
+            container = av.open(
+                url, options={"rtsp_transport": "tcp"}, timeout=self._read_timeout
+            )
+            self._container = container
+            resampler = None
+            if self._audio_requested and container.streams.audio:
+                try:
+                    import sounddevice as sd
+                    self._sd = sd
+                    resampler = av.AudioResampler(
+                        format="s16", layout="mono", rate=_AUDIO_RATE
+                    )
+                except Exception as exc:
+                    self.audio_error = rv.redact(str(exc))
+            last_frame = 0.0
+            for frame in container.decode(video=0, audio=0):
+                if self._stop.is_set():
+                    break
+                if isinstance(frame, av.VideoFrame):
+                    now = time.monotonic()
+                    if now - last_frame < 0.045:  # ~22 fps
+                        continue
+                    arr = frame.to_ndarray(format="bgr24")
+                    ok, encoded = cv2.imencode(
+                        ".jpg", arr, [int(cv2.IMWRITE_JPEG_QUALITY), 78]
+                    )
+                    if ok:
+                        last_frame = now
+                        self._on_video(encoded.tobytes())
+                elif isinstance(frame, av.AudioFrame) and resampler is not None:
+                    if not self._play_audio(av, frame, resampler):
+                        resampler = None
+            self.status = "AO VIVO"
+        except Exception as exc:
+            self.last_error = rv.redact(str(exc))
+            self.status = "ERRO: " + self.last_error
+        finally:
+            self._cleanup()

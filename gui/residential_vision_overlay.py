@@ -30,8 +30,8 @@ class ResidentialVisionOverlay(QWidget):
     _stream_state = pyqtSignal(str)
     _stream_finished = pyqtSignal(str)
 
-    _OW = 620
-    _OH = 520
+    _OW = 980
+    _OH = 760
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -43,10 +43,12 @@ class ResidentialVisionOverlay(QWidget):
                 border-radius: 2px;
             }}
         """)
-        self.setFixedSize(self._OW, self._OH)
+        self.setMinimumSize(720, 600)
+        self.resize(self._OW, self._OH)
         self._rows = {}
         self._stream_stop = threading.Event()
         self._stream_thread = None
+        self._live_stream = None
         self._stream_camera_id = None
         self._pending_camera_id = None
         self._test_done.connect(self._on_test_done)
@@ -100,13 +102,12 @@ class ResidentialVisionOverlay(QWidget):
 
         self._live_view = QLabel("Selecione uma câmera e pressione AO VIVO")
         self._live_view.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._live_view.setMinimumHeight(170)
-        self._live_view.setMaximumHeight(250)
+        self._live_view.setMinimumHeight(320)
         self._live_view.setStyleSheet(
             f"color: {C.TEXT_DIM}; background: rgba(0, 12, 18, 230); "
             f"border: 1px solid {C.BORDER};"
         )
-        root.addWidget(self._live_view)
+        root.addWidget(self._live_view, 3)
         live_controls = QHBoxLayout()
         self._live_camera = QComboBox()
         self._live_camera.setMinimumWidth(180)
@@ -281,6 +282,7 @@ class ResidentialVisionOverlay(QWidget):
 
         def work():
             cap = None
+            stream = None
             try:
                 cam = next(
                     (item for item in rv.load_cameras(include_secrets=True)
@@ -289,36 +291,71 @@ class ResidentialVisionOverlay(QWidget):
                 if cam is None:
                     raise RuntimeError("Câmera não encontrada.")
                 url = rv.camera_url(cam)
-                cap = rv._open_capture(
-                    url, open_timeout_ms=5000, read_timeout_ms=5000,
-                    allowed_subnets=cam.get("allowed_subnets"),
-                )
-                if not cap.isOpened():
-                    raise RuntimeError(
-                        "A câmera não aceitou a conexão de vídeo. Confira o tipo "
-                        "(RTSP na porta 554), o caminho do stream e usuário/senha."
+                try:
+                    from core.residential_live import LiveStream
+                except Exception:
+                    LiveStream = None
+                if LiveStream is not None:
+                    stream = LiveStream(
+                        url, self._stream_frame.emit,
+                        open_timeout_ms=5000, read_timeout_ms=5000,
+                        allowed_subnets=cam.get("allowed_subnets"),
                     )
-                self._stream_state.emit("AO VIVO")
-                import cv2
-                last_frame = 0.0
-                while not stop_event.is_set():
-                    ok, frame = cap.read()
+                    self._live_stream = stream
+                    stream.start()
+                    deadline = time.monotonic() + 7.0
+                    while time.monotonic() < deadline and not stop_event.is_set():
+                        if stream.last_error:
+                            raise RuntimeError(stream.last_error)
+                        if stream.status == "AO VIVO":
+                            break
+                        time.sleep(0.1)
                     if stop_event.is_set():
-                        break
-                    if not ok or frame is None:
-                        raise RuntimeError("O fluxo parou de enviar imagens.")
-                    now = time.monotonic()
-                    if now - last_frame < 0.045:
-                        continue
-                    ok, encoded = cv2.imencode(
-                        ".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 78]
+                        return
+                    if stream.status != "AO VIVO":
+                        raise RuntimeError(
+                            "A câmera não aceitou a conexão de vídeo. Confira o tipo "
+                            "(RTSP na porta 554), o caminho do stream e usuário/senha."
+                        )
+                    suffix = (" · COM ÁUDIO" if stream.audio_enabled
+                              else " · SEM ÁUDIO" if stream.audio_error else "")
+                    self._stream_state.emit("AO VIVO" + suffix)
+                    while not stop_event.is_set():
+                        time.sleep(0.1)
+                else:
+                    cap = rv._open_capture(
+                        url, open_timeout_ms=5000, read_timeout_ms=5000,
+                        allowed_subnets=cam.get("allowed_subnets"),
                     )
-                    if ok:
-                        self._stream_frame.emit(encoded.tobytes())
-                        last_frame = now
+                    if not cap.isOpened():
+                        raise RuntimeError(
+                            "A câmera não aceitou a conexão de vídeo. Confira o tipo "
+                            "(RTSP na porta 554), o caminho do stream e usuário/senha."
+                        )
+                    self._stream_state.emit("AO VIVO · SEM ÁUDIO")
+                    import cv2
+                    last_frame = 0.0
+                    while not stop_event.is_set():
+                        ok, frame = cap.read()
+                        if stop_event.is_set():
+                            break
+                        if not ok or frame is None:
+                            raise RuntimeError("O fluxo parou de enviar imagens.")
+                        now = time.monotonic()
+                        if now - last_frame < 0.045:
+                            continue
+                        ok, encoded = cv2.imencode(
+                            ".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 78]
+                        )
+                        if ok:
+                            self._stream_frame.emit(encoded.tobytes())
+                            last_frame = now
             except Exception as exc:
                 self._stream_state.emit("ERRO: " + rv.redact(str(exc)))
             finally:
+                if stream is not None:
+                    stream.stop()
+                self._live_stream = None
                 if cap is not None:
                     try:
                         cap.release()
@@ -335,6 +372,12 @@ class ResidentialVisionOverlay(QWidget):
     def stop_live(self):
         self._pending_camera_id = None
         self._stream_stop.set()
+        stream = getattr(self, "_live_stream", None)
+        if stream is not None:
+            try:
+                stream.stop()
+            except Exception:
+                pass
         self._live_stop_btn.setEnabled(False)
         self._live_status.setText("ENCERRANDO…")
         self._live_view.setText("Transmissão encerrada")
@@ -371,9 +414,16 @@ class ResidentialVisionOverlay(QWidget):
         if message.startswith("ERRO:"):
             self._message.setText(message)
             self._live_status.setText("FALHA")
-        elif message == "AO VIVO":
+        elif message.startswith("AO VIVO"):
             self._live_status.setText("AO VIVO")
-            self._message.setText("Transmissão recebida da câmera.")
+            if "COM ÁUDIO" in message:
+                self._message.setText("Transmissão recebida (imagem + áudio).")
+            elif "SEM ÁUDIO" in message:
+                self._message.setText(
+                    "Transmissão recebida (somente imagem; áudio indisponível nesta câmera)."
+                )
+            else:
+                self._message.setText("Transmissão recebida da câmera.")
         else:
             self._live_status.setText("OFFLINE")
             self._live_start_btn.setEnabled(True)
