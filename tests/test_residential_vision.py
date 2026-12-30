@@ -197,12 +197,6 @@ def test_plugin_contract_and_safe_status():
 
 
 def test_ui_exposes_opt_in_panel():
-    # Adapted in the LVI+LVIII merge (docs/MERGE-LVI-LVIII.md): the original
-    # grepped the LVI monolith ui.py for ResidentialVisionOverlay/Ctrl+Shift+C.
-    # LVIII's gui/ package has no such overlay class; the opt-in surface is
-    # the plugin's declared actions + settings, rendered through the HUD
-    # content panel like every other plugin. The camera/monitor behaviour
-    # itself is covered by the other tests in this file.
     from plugins import residential_vision as plugin
     assert plugin.PLUGIN["name"] == "residential_vision"
     actions = plugin.PLUGIN["parameters"]["properties"]["action"]["enum"]
@@ -211,3 +205,51 @@ def test_ui_exposes_opt_in_panel():
     assert plugin.PLUGIN_SETTINGS
     from core import residential_vision as rv
     assert hasattr(rv, "ResidentialMonitor")
+
+    window = (ROOT / "gui" / "window.py").read_text(encoding="utf-8")
+    overlay = (ROOT / "gui" / "residential_vision_overlay.py").read_text(
+        encoding="utf-8"
+    )
+    assert "ResidentialVisionOverlay" in window
+    assert '"ResidentialVisionOverlay"' in window
+    open_panel = window.split("def _open_residential_vision", 1)[1].split(
+        "def _open_plugin_manager", 1
+    )[0]
+    assert 'getattr(self, "_residential_vision_overlay", None)' in open_panel
+    assert "ov.refresh()" in open_panel
+    assert 'QKeySequence("Ctrl+Shift+C")' in window
+    assert 'HOME SECURITY' in window
+    assert "self._open_residential_vision" in window
+    ui = (ROOT / "ui.py").read_text(encoding="utf-8")
+    assistant = (ROOT / "main.py").read_text(encoding="utf-8")
+    assert "def open_residential_vision(self)" in ui
+    assert '"name": "open_residential_vision"' in assistant
+    assert 'elif name == "open_residential_vision"' in assistant
+    assert "Never use open_app for this" in assistant
+    assert "rv.public_cameras()" in overlay
+    assert "def _camera_dialog(self, camera=None)" in overlay
+    assert "rv.add_camera(**fields)" in overlay
+    assert 'rv.update_camera(camera["id"], **fields)' in overlay
+    assert "rv.remove_camera(camera_id)" in overlay
+    assert "def start_live(" in overlay
+    assert "rv.load_cameras(include_secrets=True)" in overlay
+    assert "rv._open_capture(" in overlay
+    assert "self._stream_frame.emit(encoded.tobytes())" in overlay
+    assert "def stop_live(" in overlay
+    assert "JarvisResidentialLiveStream" in overlay
+    assert "Deixe vazio para manter a senha atual" in overlay
+    assert "QMessageBox.StandardButton.No" in overlay
+    refresh_section = overlay.split("    def refresh(", 1)[1].split(
+        "\n    def ", 1
+    )[0]
+    assert "include_secrets=True" not in refresh_section
+    assert '"password"' not in refresh_section.lower()
+
+
+def test_camera_panel_keeps_network_work_off_the_ui_thread():
+    overlay = (ROOT / "gui" / "residential_vision_overlay.py").read_text(
+        encoding="utf-8"
+    )
+    assert 'threading.Thread(target=work' in overlay
+    assert "_test_done = pyqtSignal(str, str)" in overlay
+    assert "_discovery_done = pyqtSignal(str)" in overlay
