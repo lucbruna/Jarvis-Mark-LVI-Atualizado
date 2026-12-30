@@ -164,6 +164,10 @@ class JarvisUI:
         handlers running in executor threads, so it goes through a signal."""
         self._win._confirm_sig.emit(str(title)[:120], str(detail)[:300])
 
+    def open_residential_vision(self) -> None:
+        """Thread-safe request to show the LAN camera settings panel."""
+        self._win._camera_settings_sig.emit()
+
     def hide_confirm(self) -> None:
         """Thread-safe: take the gate down."""
         self._win._confirm_hide_sig.emit()
