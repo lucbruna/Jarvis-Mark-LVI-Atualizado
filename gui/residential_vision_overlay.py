@@ -286,6 +286,7 @@ class ResidentialVisionOverlay(QWidget):
 
         def work():
             cap = None
+            failed = False
             try:
                 cam = next(
                     (item for item in rv.load_cameras(include_secrets=True)
@@ -319,6 +320,7 @@ class ResidentialVisionOverlay(QWidget):
                         self._stream_frame.emit(encoded.tobytes())
                         last_frame = now
             except Exception as exc:
+                failed = True
                 self._stream_state.emit("ERRO: " + rv.redact(str(exc)))
             finally:
                 if cap is not None:
@@ -326,7 +328,8 @@ class ResidentialVisionOverlay(QWidget):
                         cap.release()
                     except Exception:
                         pass
-                self._stream_state.emit("OFFLINE")
+                if not failed:
+                    self._stream_state.emit("OFFLINE")
                 self._stream_finished.emit(camera_id)
 
         self._stream_thread = threading.Thread(
