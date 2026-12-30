@@ -1,8 +1,8 @@
 """Current Qt HUD panel for local residential/IP camera management.
 
 The panel deliberately consumes only public camera records for display. Camera
-credentials are read inside a short-lived worker only when a connection test
-is requested; they are never placed in widget text or signal payloads.
+credentials are read only inside short-lived connection/stream workers; they
+are never placed in widget text or signal payloads.
 """
 from __future__ import annotations
 
@@ -260,6 +260,10 @@ class ResidentialVisionOverlay(QWidget):
             if self._stream_camera_id == camera_id:
                 return
             self.stop_live()
+            self._message.setText(
+                "Aguarde o encerramento da transmissão anterior antes de trocar de câmera."
+            )
+            return
         self._stream_stop = threading.Event()
         self._stream_camera_id = camera_id
         self._live_start_btn.setEnabled(False)
