@@ -11,7 +11,9 @@ import threading
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
+    QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
+    QScrollArea, QVBoxLayout, QWidget,
 )
 
 from gui.theme import C
@@ -84,7 +86,12 @@ class ResidentialVisionOverlay(QWidget):
         self._camera_layout = QVBoxLayout(self._camera_area)
         self._camera_layout.setContentsMargins(0, 0, 0, 0)
         self._camera_layout.setSpacing(6)
-        root.addWidget(self._camera_area, 1)
+        self._camera_scroll = QScrollArea()
+        self._camera_scroll.setWidgetResizable(True)
+        self._camera_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._camera_scroll.setWidget(self._camera_area)
+        self._camera_scroll.setStyleSheet("QScrollArea { background: transparent; }")
+        root.addWidget(self._camera_scroll, 1)
 
         self._message = QLabel("")
         self._message.setWordWrap(True)
@@ -94,9 +101,11 @@ class ResidentialVisionOverlay(QWidget):
         root.addWidget(self._message)
 
         actions = QHBoxLayout()
+        self._add_btn = self._action_button("+ ADICIONAR", self.add_camera)
         self._refresh_btn = self._action_button("ATUALIZAR", self.refresh)
         self._discover_btn = self._action_button("DESCOBRIR ONVIF", self.discover)
         self._watch_btn = self._action_button("INICIAR VIGILÂNCIA", self.toggle_watch)
+        actions.addWidget(self._add_btn)
         actions.addWidget(self._refresh_btn)
         actions.addWidget(self._discover_btn)
         actions.addWidget(self._watch_btn)
@@ -170,10 +179,137 @@ class ResidentialVisionOverlay(QWidget):
             name.setStyleSheet(f"color: {C.TEXT}; background: transparent; border: none;")
             layout.addWidget(name, 1)
             test = self._action_button("TESTAR", lambda _=False, cid=cam["id"]: self.test_camera(cid))
-            layout.addWidget(test)
+            controls = QVBoxLayout()
+            edit = self._action_button("EDITAR", lambda _=False, item=dict(cam): self.edit_camera(item))
+            remove = self._action_button("REMOVER", lambda _=False, cid=cam["id"]: self.remove_camera(cid))
+            controls.addWidget(test)
+            controls.addWidget(edit)
+            controls.addWidget(remove)
+            layout.addLayout(controls)
             self._rows[cam["id"]] = test
             self._camera_layout.addWidget(row)
         self._camera_layout.addStretch(1)
+
+    def _camera_dialog(self, camera=None):
+        """Collect camera fields without pre-filling or displaying secrets."""
+        editing = camera is not None
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Editar câmera" if editing else "Adicionar câmera")
+        dialog.setMinimumWidth(420)
+        dialog.setStyleSheet(
+            f"QDialog {{ background: rgba(0, 8, 14, 250); color: {C.TEXT}; }}"
+            f"QLabel {{ color: {C.TEXT}; }}"
+            f"QLineEdit, QComboBox {{ color: {C.TEXT}; background: rgba(0, 20, 28, 220); "
+            f"border: 1px solid {C.BORDER}; padding: 6px; }}"
+            f"QCheckBox {{ color: {C.TEXT}; }}"
+        )
+        form = QFormLayout(dialog)
+        name = QLineEdit(str((camera or {}).get("name", "")))
+        host = QLineEdit(str((camera or {}).get("host", "")))
+        port = QLineEdit(str((camera or {}).get("port", 554 if (camera or {}).get("kind") != "ip" else 80)))
+        path = QLineEdit(str((camera or {}).get("path", "/stream")))
+        username = QLineEdit(str((camera or {}).get("username", "")))
+        password = QLineEdit()
+        password.setEchoMode(QLineEdit.EchoMode.Password)
+        password.setPlaceholderText(
+            "Deixe vazio para manter a senha atual" if editing
+            else "Opcional; será armazenada cifrada"
+        )
+        kind = QComboBox()
+        kind.addItem("IP / HTTP", "ip")
+        kind.addItem("RTSP", "rtsp")
+        kind.addItem("ONVIF", "onvif")
+        idx = kind.findData(str((camera or {}).get("kind", "ip")))
+        if idx >= 0:
+            kind.setCurrentIndex(idx)
+        enabled = QCheckBox("Câmera habilitada para monitoramento")
+        enabled.setChecked(bool((camera or {}).get("enabled", False)))
+        form.addRow("Nome", name)
+        form.addRow("Endereço IP / host", host)
+        form.addRow("Tipo", kind)
+        form.addRow("Porta", port)
+        form.addRow("Caminho do stream", path)
+        form.addRow("Usuário", username)
+        form.addRow("Senha", password)
+        form.addRow("", enabled)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save |
+            QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        try:
+            port_value = int(port.text().strip())
+        except ValueError:
+            QMessageBox.warning(self, "Porta inválida", "Informe uma porta numérica entre 1 e 65535.")
+            return None
+        if not 1 <= port_value <= 65535:
+            QMessageBox.warning(self, "Porta inválida", "A porta deve estar entre 1 e 65535.")
+            return None
+        fields = {
+            "name": name.text().strip(),
+            "host": host.text().strip(),
+            "kind": kind.currentData(),
+            "port": port_value,
+            "path": path.text().strip() or "/stream",
+            "username": username.text().strip(),
+            "enabled": enabled.isChecked(),
+        }
+        if password.text():
+            fields["password"] = password.text()
+        if not fields["name"] or not fields["host"]:
+            QMessageBox.warning(self, "Dados incompletos", "Informe o nome e o IP/host da câmera.")
+            return None
+        return fields
+
+    def add_camera(self):
+        from core import residential_vision as rv
+        fields = self._camera_dialog()
+        if fields is None:
+            return
+        try:
+            rv.add_camera(**fields)
+        except Exception as exc:
+            QMessageBox.warning(self, "Não foi possível cadastrar", rv.redact(str(exc)))
+            return
+        self._message.setText("Câmera cadastrada. Teste a conexão antes de ativar a vigilância.")
+        self.refresh()
+
+    def edit_camera(self, camera):
+        from core import residential_vision as rv
+        fields = self._camera_dialog(camera)
+        if fields is None:
+            return
+        try:
+            rv.update_camera(camera["id"], **fields)
+        except Exception as exc:
+            QMessageBox.warning(self, "Não foi possível salvar", rv.redact(str(exc)))
+            return
+        self._message.setText("Configurações da câmera atualizadas.")
+        self.refresh()
+
+    def remove_camera(self, camera_id: str):
+        from core import residential_vision as rv
+        camera = next((c for c in rv.public_cameras() if c.get("id") == camera_id), None)
+        if camera is None:
+            self.refresh()
+            return
+        answer = QMessageBox.question(
+            self, "Remover câmera",
+            f"Remover \"{camera.get('name', 'Câmera')}\" da configuração do Jarvis?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        if rv.remove_camera(camera_id):
+            self._message.setText("Câmera removida da configuração do Jarvis.")
+        else:
+            self._message.setText("A câmera não foi encontrada.")
+        self.refresh()
 
     def test_camera(self, camera_id: str):
         button = self._rows.get(camera_id)
