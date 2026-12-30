@@ -10,7 +10,9 @@ from dashboard import server as ds
 
 
 @pytest.fixture
-def client(monkeypatch):
+def client(monkeypatch, tmp_path):
+    # Nunca ler/gravar os pareamentos reais do usuário em memory/device_sessions.json.
+    monkeypatch.setattr(ds, "DEVICE_SESSIONS_FILE", tmp_path / "device_sessions.json")
     srv = ds.DashboardServer()
     monkeypatch.setattr(srv, "_aes_key", lambda key: b"x" * 32)
     with TestClient(srv.app) as c:
