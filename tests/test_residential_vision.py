@@ -241,6 +241,9 @@ def test_ui_exposes_opt_in_panel():
     assert "self._stream_finished.emit(camera_id)" in overlay
     assert "def _on_stream_finished(self, camera_id: str)" in overlay
     assert "self.start_live(pending)" in overlay
+    assert "self._stream_failed = False" in overlay
+    assert "self._stream_failed = True" in overlay
+    assert "if not self._stream_failed:" in overlay
     assert "def _on_live_camera_changed(self, _index)" in overlay
     assert "self._live_camera.setCurrentIndex(selected_index)" in overlay
     assert "Alternando transmissão automaticamente." in overlay
