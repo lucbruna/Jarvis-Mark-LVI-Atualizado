@@ -392,6 +392,7 @@ def test_desktop_link_https_pairing_with_pinned_fingerprint():
     import tempfile
     import threading
     from pathlib import Path
+    pytest.importorskip("cryptography")
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
