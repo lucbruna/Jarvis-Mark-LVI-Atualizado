@@ -378,6 +378,83 @@ def test_desktop_link_pins_tls_even_from_plain_http_manual_url():
                if isinstance(h, _FingerprintHTTPSHandler))
 
 
+def test_desktop_link_https_pairing_with_pinned_fingerprint():
+    """Regression: _FingerprintHTTPSHandler.https_open read a non-existent
+    self._check_hostname, so EVERY HTTPS pairing died with AttributeError
+    ("Falha inesperada ao conectar ao PC") while the browser QR login worked.
+    """
+    import datetime
+    import hashlib
+    import http.server
+    import ipaddress
+    import json
+    import ssl
+    import tempfile
+    import threading
+    from pathlib import Path
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+    from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "JARVIS")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder()
+            .subject_name(subject).issuer_name(subject)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=1))
+            .add_extension(x509.SubjectAlternativeName(
+                [x509.IPAddress(ipaddress.IPv4Address("127.0.0.1"))]),
+                critical=False)
+            .sign(key, hashes.SHA256()))
+    fp = hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            ok = self.path == "/login" and json.loads(body).get("pin") == "AB2CD3EF"
+            out = json.dumps({"ok": ok, "token": "session-token"} if ok
+                             else {"ok": False}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    with tempfile.TemporaryDirectory() as td:
+        kp, cp = Path(td) / "k.pem", Path(td) / "c.pem"
+        kp.write_bytes(key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.TraditionalOpenSSL,
+            serialization.NoEncryption()))
+        cp.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+        ctx.load_cert_chain(str(cp), str(kp))
+        server.socket = ctx.wrap_socket(server.socket, server_side=True)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            link = DesktopLink(f"https://127.0.0.1:{port}", tls_fingerprint=fp)
+            link.pair("AB2CD3EF")
+            assert link.token == "session-token"
+            with pytest.raises(DesktopLinkError, match="não corresponde"):
+                DesktopLink(f"https://127.0.0.1:{port}",
+                            tls_fingerprint="0" * 64).pair("AB2CD3EF")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+
 def test_desktop_link_pairs_and_sends_only_encrypted_commands():
     import json
     from jarvis_mobile.desktop_link import DesktopLink

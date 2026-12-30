@@ -53,13 +53,18 @@ class _FingerprintHTTPSHandler(HTTPSHandler):
 
     def https_open(self, req):
         expected = self._expected_fingerprint
+        # `urllib.request.HTTPSHandler` stores only `_context`; it has no
+        # `_check_hostname` attribute. Referencing it here raised AttributeError
+        # on every HTTPS pairing, which the Android popup reported as the
+        # opaque "Falha inesperada ao conectar ao PC" while the browser QR
+        # login worked fine. Hostname checking is already disabled on the
+        # context above, since the SHA-256 pin authenticates the certificate.
         return self.do_open(
             lambda host, **kwargs: _FingerprintHTTPSConnection(
                 host, expected_fingerprint=expected, **kwargs
             ),
             req,
             context=self._context,
-            check_hostname=self._check_hostname,
         )
 
 
