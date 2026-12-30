@@ -231,6 +231,12 @@ def test_ui_exposes_opt_in_panel():
     assert "rv.add_camera(**fields)" in overlay
     assert 'rv.update_camera(camera["id"], **fields)' in overlay
     assert "rv.remove_camera(camera_id)" in overlay
+    assert "def start_live(" in overlay
+    assert "rv.load_cameras(include_secrets=True)" in overlay
+    assert "rv._open_capture(" in overlay
+    assert "self._stream_frame.emit(encoded.tobytes())" in overlay
+    assert "def stop_live(" in overlay
+    assert "JarvisResidentialLiveStream" in overlay
     assert "Deixe vazio para manter a senha atual" in overlay
     assert "QMessageBox.StandardButton.No" in overlay
     refresh_section = overlay.split("    def refresh(", 1)[1].split(
