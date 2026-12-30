@@ -197,12 +197,6 @@ def test_plugin_contract_and_safe_status():
 
 
 def test_ui_exposes_opt_in_panel():
-    # Adapted in the LVI+LVIII merge (docs/MERGE-LVI-LVIII.md): the original
-    # grepped the LVI monolith ui.py for ResidentialVisionOverlay/Ctrl+Shift+C.
-    # LVIII's gui/ package has no such overlay class; the opt-in surface is
-    # the plugin's declared actions + settings, rendered through the HUD
-    # content panel like every other plugin. The camera/monitor behaviour
-    # itself is covered by the other tests in this file.
     from plugins import residential_vision as plugin
     assert plugin.PLUGIN["name"] == "residential_vision"
     actions = plugin.PLUGIN["parameters"]["properties"]["action"]["enum"]
@@ -211,3 +205,26 @@ def test_ui_exposes_opt_in_panel():
     assert plugin.PLUGIN_SETTINGS
     from core import residential_vision as rv
     assert hasattr(rv, "ResidentialMonitor")
+
+    window = (ROOT / "gui" / "window.py").read_text(encoding="utf-8")
+    overlay = (ROOT / "gui" / "residential_vision_overlay.py").read_text(
+        encoding="utf-8"
+    )
+    assert "ResidentialVisionOverlay" in window
+    assert 'QKeySequence("Ctrl+Shift+C")' in window
+    assert 'HOME SECURITY' in window
+    assert "self._open_residential_vision" in window
+    assert "rv.public_cameras()" in overlay
+    assert "load_cameras(include_secrets=True)" in overlay
+    assert "password" not in overlay.lower().split("def refresh", 1)[1].split(
+        "def test_camera", 1
+    )[0]
+
+
+def test_camera_panel_keeps_network_work_off_the_ui_thread():
+    overlay = (ROOT / "gui" / "residential_vision_overlay.py").read_text(
+        encoding="utf-8"
+    )
+    assert 'threading.Thread(target=work' in overlay
+    assert "_test_done = pyqtSignal(str, str)" in overlay
+    assert "_discovery_done = pyqtSignal(str)" in overlay
