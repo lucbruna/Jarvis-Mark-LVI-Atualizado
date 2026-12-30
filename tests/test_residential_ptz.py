@@ -1,6 +1,7 @@
 """Testes do controle PTZ DVRIP (sem rede real)."""
 import json
 import struct
+import time
 
 import pytest
 
@@ -156,3 +157,54 @@ def test_ptz_direction_map_covers_pan_tilt_zoom():
     assert ptz.DIRECTIONS["down"] == "DirectionDown"
     assert ptz.DIRECTIONS["zoom_in"] == "ZoomTile"
     assert ptz.DIRECTIONS["zoom_out"] == "ZoomWide"
+
+
+def test_ptz_defaults_are_gentle():
+    assert ptz.DEFAULT_STEP <= 10
+    assert ptz.DEFAULT_DURATION <= 0.3
+    assert ptz.MIN_HOLD <= 0.2
+
+
+def test_ptz_controller_press_release_short_tap(monkeypatch):
+    ok = {"Ret": 100}
+    sock = FakeSocket([
+        _reply(1000, {"Ret": 100, "SessionID": "0x00000042"}),
+        _reply(1400, ok),
+        _reply(1400, ok),
+    ])
+    monkeypatch.setattr(ptz.socket, "create_connection", lambda *a, **kw: sock)
+    controller = ptz.PTZController(_fake_camera(), step=5)
+    controller.press("up")
+    assert controller.active
+    controller.release(min_hold=0.02)
+    deadline = time.monotonic() + 2.0
+    while controller.active and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not controller.active
+    assert len(sock.sent) == 3
+    _, _, _, start = _parse_packet(sock.sent[1])
+    _, _, _, stop = _parse_packet(sock.sent[2])
+    assert start["OPPTZControl"]["Command"] == "DirectionUp"
+    assert start["OPPTZControl"]["Parameter"]["Step"] == 5
+    assert start["OPPTZControl"]["Parameter"]["Preset"] == 65535
+    assert stop["OPPTZControl"]["Parameter"]["Preset"] == -1
+    controller.close()
+
+
+def test_ptz_controller_force_stop(monkeypatch):
+    ok = {"Ret": 100}
+    sock = FakeSocket([
+        _reply(1000, {"Ret": 100, "SessionID": "0x00000042"}),
+        _reply(1400, ok),
+        _reply(1400, ok),
+    ])
+    monkeypatch.setattr(ptz.socket, "create_connection", lambda *a, **kw: sock)
+    controller = ptz.PTZController(_fake_camera(), step=8)
+    controller.press("down")
+    controller.stop()
+    assert not controller.active
+    assert len(sock.sent) == 3
+    _, _, _, stop = _parse_packet(sock.sent[2])
+    assert stop["OPPTZControl"]["Command"] == "DirectionDown"
+    assert stop["OPPTZControl"]["Parameter"]["Preset"] == -1
+    controller.close()

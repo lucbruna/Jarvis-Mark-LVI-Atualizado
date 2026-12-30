@@ -9,7 +9,7 @@ from __future__ import annotations
 import threading
 import time
 
-from PyQt6.QtCore import QRect, Qt, pyqtSignal
+from PyQt6.QtCore import QRect, QTimer, Qt, pyqtSignal
 from PyQt6.QtGui import QFont, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
@@ -57,8 +57,10 @@ class ResidentialVisionOverlay(QWidget):
         self._last_frame = None
         self._lens_mode = "both"
         self._ptz_lock = threading.RLock()
-        self._ptz_session = None
+        self._ptz_controller = None
         self._ptz_thread = None
+        self._ptz_camera_id = None
+        self._ptz_speeds = {"suave": (5, 0.10), "normal": (8, 0.14), "rapido": (22, 0.20)}
         self._test_done.connect(self._on_test_done)
         self._discovery_done.connect(self._on_discovery_done)
         self._stream_frame.connect(self._on_stream_frame)
@@ -161,14 +163,31 @@ class ResidentialVisionOverlay(QWidget):
         ptz_label.setFont(hud_font(8, QFont.Weight.Bold))
         ptz_label.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
         ptz_row.addWidget(ptz_label)
+        self._speed_combo = QComboBox()
+        self._speed_combo.addItem("SUAVE", "suave")
+        self._speed_combo.addItem("NORMAL", "normal")
+        self._speed_combo.addItem("RÁPIDO", "rapido")
+        self._speed_combo.setFixedHeight(28)
+        self._speed_combo.setStyleSheet(
+            f"QComboBox {{ color: {C.TEXT}; background: rgba(0, 20, 28, 220); "
+            f"border: 1px solid {C.BORDER}; padding: 3px; }}"
+        )
+        self._speed_combo.currentIndexChanged.connect(self._on_speed_changed)
+        ptz_row.addWidget(self._speed_combo)
+
         self._ptz_buttons = {}
         for label, direction in (
             ("◀ GIRAR", "left"), ("▶ GIRAR", "right"),
             ("▲", "up"), ("▼", "down"),
             ("⊕ ZOOM", "zoom_in"), ("⊖ ZOOM", "zoom_out"),
         ):
-            button = self._action_button(label, lambda _=False, d=direction: self.run_ptz(d))
+            button = self._action_button(label, lambda _=False: None)
+            button.clicked.disconnect()
             button.setFixedHeight(28)
+            # pressed/released permitem toque curto (passo pequeno) ou giro
+            # contínuo enquanto o botão permanecer pressionado.
+            button.pressed.connect(lambda d=direction: self._ptz_press(d))
+            button.released.connect(self._ptz_release)
             ptz_row.addWidget(button)
             self._ptz_buttons[direction] = button
         stop_btn = self._action_button("■ PARAR", self.stop_ptz)
@@ -413,6 +432,10 @@ class ResidentialVisionOverlay(QWidget):
         def work():
             cap = None
             stream = None
+            monitor = rv.ResidentialMonitor.shared()
+            # A câmera ao vivo precisa da sessão RTSP exclusiva: pausa a
+            # vigilância para não derrubar o stream nem travar o decodificador.
+            monitor.suspend()
             try:
                 cam = next(
                     (item for item in rv.load_cameras(include_secrets=True)
@@ -499,6 +522,7 @@ class ResidentialVisionOverlay(QWidget):
                         cap.release()
                     except Exception:
                         pass
+                monitor.resume()
                 self._stream_state.emit("OFFLINE")
                 self._stream_finished.emit(camera_id)
 
@@ -571,65 +595,99 @@ class ResidentialVisionOverlay(QWidget):
     def _update_ptz_buttons(self):
         selected = bool(self._live_camera.currentData())
         with self._ptz_lock:
-            busy = self._ptz_thread is not None and self._ptz_thread.is_alive()
+            busy = bool(self._ptz_controller and self._ptz_controller.active)
         for button in self._ptz_buttons.values():
-            button.setEnabled(selected and not busy)
+            button.setEnabled(selected)
         self._ptz_stop_btn.setEnabled(selected and busy)
 
-    def run_ptz(self, direction: str):
-        """Aciona um passo de giro/zoom na lente móvel sem travar a interface."""
+    def _get_ptz_controller(self):
         from core import residential_vision as rv
-        from core.residential_ptz import PTZSession
+        from core.residential_ptz import PTZController
 
         camera_id = self._stream_camera_id or self._live_camera.currentData()
         if not camera_id:
             self._message.setText("Selecione uma câmera para usar o controle PTZ.")
-            return
+            return None
         with self._ptz_lock:
-            if self._ptz_thread is not None and self._ptz_thread.is_alive():
-                self._message.setText(
-                    "Movimento PTZ em andamento; pressione ■ PARAR para interromper."
-                )
-                return
-            try:
-                session = PTZSession(camera_id)
-                session.open()
-            except Exception as exc:
-                self._message.setText("Falha no PTZ: " + rv.redact(str(exc)))
-                return
-            self._ptz_session = session
-            self._update_ptz_buttons()
-            self._message.setText("Acionando movimento PTZ…")
-
-            def work():
+            controller = self._ptz_controller
+            if controller is not None and self._ptz_camera_id != camera_id:
+                controller.close()
+                controller = None
+                self._ptz_controller = None
+            if controller is None:
+                speed = str(self._speed_combo.currentData() or "suave")
+                step, _hold = self._ptz_speeds.get(speed, self._ptz_speeds["suave"])
                 try:
-                    session.step(direction)
-                    result = "Movimento PTZ concluído (lente giratória)."
+                    controller = PTZController(
+                        camera_id, step=step,
+                        on_error=lambda err: self._ptz_done.emit("Falha no PTZ: " + err),
+                    )
                 except Exception as exc:
-                    result = "Falha no PTZ: " + rv.redact(str(exc))
-                finally:
-                    with self._ptz_lock:
-                        if self._ptz_session is session:
-                            self._ptz_session = None
-                    session.close()
-                    self._ptz_done.emit(result)
+                    self._message.setText("Falha no PTZ: " + rv.redact(str(exc)))
+                    return None
+                self._ptz_controller = controller
+                self._ptz_camera_id = camera_id
+            return controller
 
-            self._ptz_thread = threading.Thread(
-                target=work, daemon=True, name="JarvisResidentialPTZ"
-            )
-            self._ptz_thread.start()
+    def _ptz_press(self, direction: str):
+        """Inicia giro suave; manter pressionado mantém o movimento contínuo."""
+        from core import residential_vision as rv
+
+        controller = self._get_ptz_controller()
+        if controller is None:
+            return
+        try:
+            controller.press(direction)
+        except Exception as exc:
+            self._message.setText("Falha no PTZ: " + rv.redact(str(exc)))
+            with self._ptz_lock:
+                self._ptz_controller = None
+            self._update_ptz_buttons()
+            return
+        self._update_ptz_buttons()
+        self._message.setText("Girando lente… solte o botão ou pressione ■ PARAR.")
+
+    def _ptz_release(self):
+        """Envia parada após o intervalo mínimo, garantindo um passo curto."""
+        with self._ptz_lock:
+            controller = self._ptz_controller
+        if controller is None:
+            return
+        speed = str(self._speed_combo.currentData() or "suave")
+        _step, min_hold = self._ptz_speeds.get(speed, self._ptz_speeds["suave"])
+        controller.release(min_hold=min_hold)
+        self._message.setText("Movimento PTZ concluído (passo suave).")
+        QTimer.singleShot(300, self._update_ptz_buttons)
+
+    def _on_speed_changed(self, _index):
+        with self._ptz_lock:
+            controller = self._ptz_controller
+            if controller is not None and controller.active:
+                controller.stop()
+            if controller is not None:
+                controller.close()
+            self._ptz_controller = None
+            self._ptz_camera_id = None
+        self._update_ptz_buttons()
+
+    def run_ptz(self, direction: str):
+        """Compatibilidade: executa um toque curto completo (press + release)."""
+        self._ptz_press(direction)
+        self._ptz_release()
 
     def stop_ptz(self):
         """Envia parada na mesma sessão do movimento em curso."""
         with self._ptz_lock:
-            session = self._ptz_session
-        if session is None:
+            controller = self._ptz_controller
+        if controller is None:
             return
-        try:
-            session.stop()
-            self._message.setText("Parando movimento PTZ…")
-        except Exception:
-            pass
+        controller.stop()
+        with self._ptz_lock:
+            controller.close()
+            self._ptz_controller = None
+            self._ptz_camera_id = None
+        self._message.setText("Movimento PTZ interrompido.")
+        self._update_ptz_buttons()
 
     def _on_ptz_done(self, message: str):
         self._message.setText(message)

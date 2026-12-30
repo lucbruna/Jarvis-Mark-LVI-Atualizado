@@ -40,7 +40,9 @@ DIRECTIONS = {
     "zoom_out": "ZoomWide",
 }
 
-DEFAULT_DURATION = 0.85
+DEFAULT_DURATION = 0.22   # toque curto: movimento pequeno e controlável
+DEFAULT_STEP = 8          # velocidade baixa por padrão
+MIN_HOLD = 0.12           # mínimo de giro para um toque rápido
 MAX_DURATION = 3.0
 
 
@@ -237,7 +239,7 @@ class PTZSession:
                 pass
 
     def step(self, direction: str, duration: float = DEFAULT_DURATION,
-             channel: int = 0, step: int = 30) -> None:
+             channel: int = 0, step: int = DEFAULT_STEP) -> None:
         """Gira por ``duration`` segundos e envia parada na mesma sessão."""
         seconds = max(0.1, min(MAX_DURATION, float(duration)))
         self._cancel.clear()
@@ -256,7 +258,7 @@ class PTZSession:
 
 
 def ptz_step(camera_or_id, direction: str, duration: float = DEFAULT_DURATION,
-             channel: int = 0, step: int = 30) -> dict:
+             channel: int = 0, step: int = DEFAULT_STEP) -> dict:
     """API convenience: executa um passo PTZ e devolve ``{"ok": ...}``."""
     try:
         with PTZSession(camera_or_id) as session:
@@ -264,3 +266,131 @@ def ptz_step(camera_or_id, direction: str, duration: float = DEFAULT_DURATION,
         return {"ok": True}
     except Exception as exc:
         return {"ok": False, "error": redact(str(exc))}
+
+
+class PTZController:
+    """Controle de pressionar-e-soltar: toque curto dá um passo suave;
+    manter pressionado gira continuamente até soltar ou acionar ``stop()``.
+
+    O comando de parada sempre trafega na mesma sessão do movimento, e uma
+    geração incremental descarta paradas obsoletas quando o usuário pressiona
+    outro botão rapidamente.
+    """
+
+    def __init__(self, camera_or_id, step: int = DEFAULT_STEP,
+                 channel: int = 0, on_error=None):
+        self._camera = camera_or_id
+        self._step = max(1, min(100, int(step)))
+        self._channel = int(channel)
+        self._on_error = on_error
+        self._lock = threading.RLock()
+        self._session: PTZSession | None = None
+        self._active: str | None = None
+        self._generation = 0
+        self._press_at = 0.0
+        self._cancel = threading.Event()
+        self._finish_thread: threading.Thread | None = None
+
+    @property
+    def active(self) -> bool:
+        with self._lock:
+            return self._active is not None
+
+    def _report_error(self, exc: Exception) -> None:
+        if self._on_error is not None:
+            try:
+                self._on_error(redact(str(exc)))
+            except Exception:
+                pass
+
+    def _close_session(self, session: PTZSession) -> None:
+        with self._lock:
+            if self._session is session:
+                self._session = None
+                self._active = None
+        session.close()
+
+    def press(self, direction: str) -> None:
+        with self._lock:
+            self._cancel.set()
+            self._generation += 1
+            generation = self._generation
+            if self._active and self._session is not None:
+                try:
+                    self._session.command(self._active, start=False,
+                                          channel=self._channel, step=self._step)
+                except PTZError:
+                    self._close_session(self._session)
+            if self._session is None:
+                session = PTZSession(self._camera)
+                session.open()
+                self._session = session
+            session = self._session
+            try:
+                session.command(direction, start=True,
+                                channel=self._channel, step=self._step)
+            except Exception:
+                self._close_session(session)
+                raise
+            self._active = direction
+            self._press_at = time.monotonic()
+            self._cancel.clear()
+            return generation
+
+    def release(self, min_hold: float = MIN_HOLD) -> None:
+        with self._lock:
+            session = self._session
+            direction = self._active
+            generation = self._generation
+            elapsed = time.monotonic() - self._press_at
+        if session is None or direction is None:
+            return
+        delay = max(0.0, float(min_hold) - elapsed)
+        self._cancel.clear()
+
+        def finish():
+            if delay > 0:
+                self._cancel.wait(delay)
+            with self._lock:
+                stale = generation != self._generation
+            if stale:
+                return
+            try:
+                session.command(direction, start=False,
+                                channel=self._channel, step=self._step)
+            except Exception as exc:
+                self._report_error(exc)
+            finally:
+                self._close_session(session)
+
+        with self._lock:
+            self._finish_thread = threading.Thread(
+                target=finish, daemon=True, name="JarvisPTZRelease"
+            )
+            self._finish_thread.start()
+
+    def stop(self) -> None:
+        with self._lock:
+            self._cancel.set()
+            self._generation += 1
+            session = self._session
+            direction = self._active
+        if session is None or direction is None:
+            return
+        try:
+            session.command(direction, start=False,
+                            channel=self._channel, step=self._step)
+        except Exception as exc:
+            self._report_error(exc)
+        finally:
+            self._close_session(session)
+
+    def close(self) -> None:
+        with self._lock:
+            self._cancel.set()
+            self._generation += 1
+            session = self._session
+            self._session = None
+            self._active = None
+        if session is not None:
+            session.close()

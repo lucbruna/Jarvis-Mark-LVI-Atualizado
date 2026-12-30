@@ -1072,6 +1072,8 @@ class ResidentialMonitor:
         self.interval = max(0.3, float(interval))
         self.detector = EventDetector()
         self._stop = threading.Event()
+        self._pause = threading.Event()
+        self._paused_ack = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._online: set[str] = set()
         self._listeners: list[Callable[[dict], None]] = []
@@ -1106,10 +1108,38 @@ class ResidentialMonitor:
             if self.running:
                 return
             self._stop.clear()
+            self._pause.clear()
             self._thread = threading.Thread(target=self._loop,
                                             name="JarvisResidentialVision",
                                             daemon=True)
             self._thread.start()
+
+    def suspend(self) -> None:
+        """Libera as capturas de vigilância enquanto uma câmera está ao vivo.
+
+        Algumas câmeras iCSee aceitam apenas uma sessão RTSP por vez; manter a
+        vigilância conectada ao mesmo tempo que o painel ao vivo provoca 401,
+        queda de stream e até encerramento abrupto do decodificador. A liberação
+        ocorre na própria thread do loop, evitando ``release()`` concorrente
+        com ``cap.read()``.
+        """
+        self._pause.set()
+        if not self.running:
+            with self._captures_lock:
+                for entry in self._captures.values():
+                    self._release_entry(entry)
+                    entry["cap"] = None
+            self._paused_ack.set()
+            return
+        self._paused_ack.wait(timeout=6.0)
+
+    def resume(self) -> None:
+        self._paused_ack.clear()
+        self._pause.clear()
+
+    @property
+    def suspended(self) -> bool:
+        return self._pause.is_set()
 
     def stop(self) -> None:
         with self._ctrl_lock:
@@ -1169,6 +1199,14 @@ class ResidentialMonitor:
     def _loop(self) -> None:
         try:
             while not self._stop.is_set():
+                if self._pause.is_set():
+                    with self._captures_lock:
+                        for entry in self._captures.values():
+                            self._release_entry(entry)
+                            entry["cap"] = None
+                    self._paused_ack.set()
+                    self._pause.wait(self.interval)
+                    continue
                 with _IO_LOCK:
                     cams = load_cameras(include_secrets=True)
                 enabled = {str(c["id"]): c for c in cams if c.get("enabled")}
@@ -1233,7 +1271,10 @@ class ResidentialMonitor:
                                     "kind": "connection_restored", "detail": ""})
                     for event in self.detector.analyze(cam, frame):
                         self._emit(event)
-                self._stop.wait(self.interval)
+                if self._pause.is_set():
+                    self._pause.wait(self.interval)
+                else:
+                    self._stop.wait(self.interval)
         finally:
             with self._captures_lock:
                 for entry in self._captures.values():
