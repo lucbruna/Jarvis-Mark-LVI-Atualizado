@@ -237,6 +237,13 @@ def test_ui_exposes_opt_in_panel():
     assert "self._stream_frame.emit(encoded.tobytes())" in overlay
     assert "def stop_live(" in overlay
     assert "JarvisResidentialLiveStream" in overlay
+    assert "self._pending_camera_id = camera_id" in overlay
+    assert "self._stream_finished.emit(camera_id)" in overlay
+    assert "def _on_stream_finished(self, camera_id: str)" in overlay
+    assert "self.start_live(pending)" in overlay
+    assert "def _on_live_camera_changed(self, _index)" in overlay
+    assert "self._live_camera.setCurrentIndex(selected_index)" in overlay
+    assert "Alternando transmissão automaticamente." in overlay
     assert "Deixe vazio para manter a senha atual" in overlay
     assert "QMessageBox.StandardButton.No" in overlay
     refresh_section = overlay.split("    def refresh(", 1)[1].split(
