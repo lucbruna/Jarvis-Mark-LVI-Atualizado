@@ -13,8 +13,8 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QFont, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
-    QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
-    QScrollArea, QVBoxLayout, QWidget,
+    QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+    QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from gui.theme import C
@@ -30,8 +30,8 @@ class ResidentialVisionOverlay(QWidget):
     _stream_state = pyqtSignal(str)
     _stream_finished = pyqtSignal(str)
 
-    _OW = 980
-    _OH = 760
+    _OW = 1100
+    _OH = 820
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -51,6 +51,8 @@ class ResidentialVisionOverlay(QWidget):
         self._live_stream = None
         self._stream_camera_id = None
         self._pending_camera_id = None
+        self._fullscreen = False
+        self._full_window_was = False
         self._test_done.connect(self._on_test_done)
         self._discovery_done.connect(self._on_discovery_done)
         self._stream_frame.connect(self._on_stream_frame)
@@ -98,16 +100,22 @@ class ResidentialVisionOverlay(QWidget):
         self._live_status.setFont(hud_font(8, QFont.Weight.Bold))
         self._live_status.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
         live_header.addWidget(self._live_status)
+        self._full_btn = self._action_button("⛶ TELA CHEIA", self.toggle_fullscreen_view)
+        self._full_btn.setFixedHeight(28)
+        live_header.addWidget(self._full_btn)
         root.addLayout(live_header)
 
         self._live_view = QLabel("Selecione uma câmera e pressione AO VIVO")
         self._live_view.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._live_view.setMinimumHeight(320)
+        self._live_view.setMinimumHeight(420)
+        self._live_view.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+        )
         self._live_view.setStyleSheet(
             f"color: {C.TEXT_DIM}; background: rgba(0, 12, 18, 230); "
             f"border: 1px solid {C.BORDER};"
         )
-        root.addWidget(self._live_view, 3)
+        root.addWidget(self._live_view, 6)
         live_controls = QHBoxLayout()
         self._live_camera = QComboBox()
         self._live_camera.setMinimumWidth(180)
@@ -159,6 +167,12 @@ class ResidentialVisionOverlay(QWidget):
         actions.addWidget(self._watch_btn)
         root.addLayout(actions)
 
+        self._fs_hide = [
+            subtitle, line, self._message, self._camera_scroll,
+            self._live_camera, self._live_start_btn, self._live_stop_btn,
+            self._add_btn, self._refresh_btn, self._discover_btn, self._watch_btn,
+        ]
+
         self.refresh()
 
     def _action_button(self, label, callback):
@@ -174,6 +188,72 @@ class ResidentialVisionOverlay(QWidget):
         )
         button.clicked.connect(callback)
         return button
+
+    def toggle_fullscreen_view(self):
+        """Expand the live camera to fill the whole monitor; ESC or the button restores."""
+        if self._fullscreen:
+            self._exit_fullscreen_view()
+            return
+        self._fullscreen = True
+        win = self.window()
+        self._full_window_was = bool(win.isFullScreen()) if win is not None else False
+        for widget in self._fs_hide:
+            widget.hide()
+        self._live_view.setMinimumHeight(0)
+        self.layout().setContentsMargins(4, 4, 4, 4)
+        self.layout().setSpacing(4)
+        self._full_btn.setText("↙ SAIR DA TELA CHEIA")
+        if win is not None:
+            for name in ("_header", "_dock"):
+                bar = getattr(win, name, None)
+                if bar is not None:
+                    bar.hide()
+            screen = QApplication.primaryScreen()
+            area = screen.availableGeometry() if screen else None
+            self._want = (
+                (area.width(), area.height()) if area else (self._OW, self._OH)
+            )
+            if not win.isFullScreen():
+                win.showFullScreen()
+            if hasattr(win, "_fit_popup"):
+                win._fit_popup(self)
+        else:
+            self.showFullScreen()
+        self._live_view.update()
+
+    def _exit_fullscreen_view(self):
+        if not self._fullscreen:
+            return
+        self._fullscreen = False
+        for widget in self._fs_hide:
+            widget.show()
+        self._live_view.setMinimumHeight(420)
+        self.layout().setContentsMargins(20, 16, 20, 16)
+        self.layout().setSpacing(8)
+        self._full_btn.setText("⛶ TELA CHEIA")
+        win = self.window()
+        if win is not None:
+            for name in ("_header", "_dock"):
+                bar = getattr(win, name, None)
+                if bar is not None:
+                    bar.show()
+            if not self._full_window_was and win.isFullScreen():
+                win.showNormal()
+            self._want = (self._OW, self._OH)
+            if hasattr(win, "_fit_popup"):
+                win._fit_popup(self)
+        self._live_view.update()
+
+    def hideEvent(self, event):
+        self._exit_fullscreen_view()
+        super().hideEvent(event)
+
+    def keyPressEvent(self, event):
+        if self._fullscreen and event.key() == Qt.Key.Key_Escape:
+            self._exit_fullscreen_view()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def refresh(self):
         from core import residential_vision as rv
@@ -320,8 +400,16 @@ class ResidentialVisionOverlay(QWidget):
                     suffix = (" · COM ÁUDIO" if stream.audio_enabled
                               else " · SEM ÁUDIO" if stream.audio_error else "")
                     self._stream_state.emit("AO VIVO" + suffix)
+                    last_audio = bool(stream.audio_enabled)
                     while not stop_event.is_set():
-                        time.sleep(0.1)
+                        time.sleep(0.3)
+                        now_audio = bool(stream.audio_enabled)
+                        if now_audio != last_audio:
+                            last_audio = now_audio
+                            live_suffix = (
+                                " · COM ÁUDIO" if now_audio else " · RECONECTANDO ÁUDIO"
+                            )
+                            self._stream_state.emit("AO VIVO" + live_suffix)
                 else:
                     cap = rv._open_capture(
                         url, open_timeout_ms=5000, read_timeout_ms=5000,
@@ -418,6 +506,8 @@ class ResidentialVisionOverlay(QWidget):
             self._live_status.setText("AO VIVO")
             if "COM ÁUDIO" in message:
                 self._message.setText("Transmissão recebida (imagem + áudio).")
+            elif "RECONECTANDO ÁUDIO" in message:
+                self._message.setText("Imagem ao vivo; recuperando o áudio da câmera…")
             elif "SEM ÁUDIO" in message:
                 self._message.setText(
                     "Transmissão recebida (somente imagem; áudio indisponível nesta câmera)."

@@ -19,13 +19,17 @@ class LiveStream:
     """Bounded RTSP reader delivering video JPEG bytes and PCM audio."""
 
     def __init__(self, url: str, on_video, open_timeout_ms: int = 5000,
-                 read_timeout_ms: int = 5000, allowed_subnets=(), audio: bool = True):
+                 read_timeout_ms: int = 5000, allowed_subnets=(), audio: bool = True,
+                 on_audio_change=None):
         self._url = url
         self._on_video = on_video
+        self._on_audio_change = on_audio_change
         self._open_timeout = max(1.0, min(60.0, float(open_timeout_ms) / 1000.0))
         self._read_timeout = max(1.0, min(60.0, float(read_timeout_ms) / 1000.0))
         self._allowed_subnets = allowed_subnets
         self._audio_requested = bool(audio)
+        self._audio_retry_at = 0.0
+        self._audio_unavailable = False
         self._stop = threading.Event()
         self._thread = None
         self._container = None
@@ -71,16 +75,31 @@ class LiveStream:
             except Exception:
                 pass
 
+    def _notify_audio(self) -> None:
+        cb = self._on_audio_change
+        if cb is not None:
+            try:
+                cb(self.audio_enabled, self.audio_error)
+            except Exception:
+                pass
+
+    def _open_audio_output(self):
+        out = self._sd.RawOutputStream(
+            channels=1, samplerate=_AUDIO_RATE, dtype="int16", latency=0.25
+        )
+        out.start()
+        self._audio_out = out
+        self.audio_enabled = True
+        self._notify_audio()
+        return out
+
     def _play_audio(self, av, frame, resampler) -> bool:
-        """Resample and write one decoded audio frame; disable audio on error."""
+        """Resample and write one decoded audio frame; recover output on errors."""
+        if self._audio_unavailable:
+            return False
         try:
-            if self._audio_out is None:
-                out = self._sd.RawOutputStream(
-                    channels=1, samplerate=_AUDIO_RATE, dtype="int16"
-                )
-                out.start()
-                self._audio_out = out
-                self.audio_enabled = True
+            if self._audio_out is None or getattr(self._audio_out, "stopped", False):
+                self._open_audio_output()
             resampled = resampler.resample(frame)
             if not isinstance(resampled, (list, tuple)):
                 resampled = [resampled]
@@ -95,6 +114,8 @@ class LiveStream:
         except Exception as exc:
             self.audio_enabled = False
             self.audio_error = rv.redact(str(exc))
+            self._audio_retry_at = time.monotonic() + 0.8
+            self._notify_audio()
             out = self._audio_out
             self._audio_out = None
             if out is not None:
@@ -119,6 +140,7 @@ class LiveStream:
                 url, options={"rtsp_transport": "tcp"}, timeout=self._read_timeout
             )
             self._container = container
+            self.status = "AO VIVO"
             resampler = None
             if self._audio_requested and container.streams.audio:
                 try:
@@ -129,6 +151,10 @@ class LiveStream:
                     )
                 except Exception as exc:
                     self.audio_error = rv.redact(str(exc))
+                    self._audio_unavailable = True
+            else:
+                self.audio_error = ""
+                self._audio_unavailable = True  # camera has no audio stream
             last_frame = 0.0
             for frame in container.decode(video=0, audio=0):
                 if self._stop.is_set():
@@ -145,9 +171,8 @@ class LiveStream:
                         last_frame = now
                         self._on_video(encoded.tobytes())
                 elif isinstance(frame, av.AudioFrame) and resampler is not None:
-                    if not self._play_audio(av, frame, resampler):
-                        resampler = None
-            self.status = "AO VIVO"
+                    if time.monotonic() >= self._audio_retry_at:
+                        self._play_audio(av, frame, resampler)
         except Exception as exc:
             self.last_error = rv.redact(str(exc))
             self.status = "ERRO: " + self.last_error

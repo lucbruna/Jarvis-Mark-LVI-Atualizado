@@ -3199,8 +3199,12 @@ class MainWindow(QMainWindow):
     def _fit_popup(self, ov) -> None:
         cw = self.centralWidget()
         want_w, want_h = getattr(ov, "_want", (ov.width(), ov.height()))
-        top = (self._header.height() + 6) if hasattr(self, "_header") else 8
-        bottom = cw.height() - ((self._dock.height() + 4) if hasattr(self, "_dock") else 8)
+        header = getattr(self, "_header", None)
+        dock = getattr(self, "_dock", None)
+        top = (header.height() + 6) if header is not None and header.isVisible() else 4
+        bottom = cw.height() - (
+            (dock.height() + 4) if dock is not None and dock.isVisible() else 4
+        )
         if bottom - top < 320:                       # tiny window: use all of it
             top, bottom = 6, cw.height() - 6
         avail_w = max(200, cw.width() - 24)
