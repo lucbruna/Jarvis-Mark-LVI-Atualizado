@@ -211,6 +211,12 @@ def test_ui_exposes_opt_in_panel():
         encoding="utf-8"
     )
     assert "ResidentialVisionOverlay" in window
+    assert '"ResidentialVisionOverlay"' in window
+    open_panel = window.split("def _open_residential_vision", 1)[1].split(
+        "def _open_plugin_manager", 1
+    )[0]
+    assert 'getattr(self, "_residential_vision_overlay", None)' in open_panel
+    assert "ov.refresh()" in open_panel
     assert 'QKeySequence("Ctrl+Shift+C")' in window
     assert 'HOME SECURITY' in window
     assert "self._open_residential_vision" in window
