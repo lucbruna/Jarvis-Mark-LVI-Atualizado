@@ -221,6 +221,12 @@ def test_ui_exposes_opt_in_panel():
     assert 'elif name == "open_residential_vision"' in assistant
     assert "Never use open_app for this" in assistant
     assert "rv.public_cameras()" in overlay
+    assert "def _camera_dialog(self, camera=None)" in overlay
+    assert "rv.add_camera(**fields)" in overlay
+    assert 'rv.update_camera(camera["id"], **fields)' in overlay
+    assert "rv.remove_camera(camera_id)" in overlay
+    assert "Deixe vazio para manter a senha atual" in overlay
+    assert "QMessageBox.StandardButton.No" in overlay
     assert "load_cameras(include_secrets=True)" in overlay
     assert "password" not in overlay.lower().split("def refresh", 1)[1].split(
         "def test_camera", 1
