@@ -1,0 +1,257 @@
+"""Current Qt HUD panel for local residential/IP camera management.
+
+The panel deliberately consumes only public camera records for display. Camera
+credentials are read inside a short-lived worker only when a connection test
+is requested; they are never placed in widget text or signal payloads.
+"""
+from __future__ import annotations
+
+import threading
+
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QFont
+from PyQt6.QtWidgets import (
+    QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
+)
+
+from gui.theme import C
+from gui.style import hud_font
+
+
+class ResidentialVisionOverlay(QWidget):
+    """Read-safe camera dashboard with bounded background tests/discovery."""
+
+    _test_done = pyqtSignal(str, str)
+    _discovery_done = pyqtSignal(str)
+
+    _OW = 620
+    _OH = 520
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"""
+            ResidentialVisionOverlay {{
+                background: rgba(0, 6, 10, 248);
+                border: 1px solid {C.BORDER_B};
+                border-radius: 2px;
+            }}
+        """)
+        self.setFixedSize(self._OW, self._OH)
+        self._rows = {}
+        self._test_done.connect(self._on_test_done)
+        self._discovery_done.connect(self._on_discovery_done)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 16, 20, 16)
+        root.setSpacing(8)
+
+        header = QHBoxLayout()
+        title = QLabel("◈  HOME SECURITY  /  VISÃO RESIDENCIAL")
+        title.setFont(hud_font(11, QFont.Weight.Bold))
+        title.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        header.addWidget(title, 1)
+        close = QPushButton("✕")
+        close.setFixedSize(30, 28)
+        close.clicked.connect(self.hide)
+        close.setStyleSheet(
+            f"QPushButton {{ color: {C.TEXT_DIM}; background: transparent; "
+            f"border: 1px solid {C.BORDER}; }} "
+            f"QPushButton:hover {{ color: {C.PRI}; border-color: {C.PRI}; }}"
+        )
+        header.addWidget(close)
+        root.addLayout(header)
+
+        subtitle = QLabel(
+            "Câmeras IP / Wi-Fi da rede local. Credenciais não são exibidas."
+        )
+        subtitle.setFont(hud_font(8))
+        subtitle.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        root.addWidget(subtitle)
+
+        line = QFrame()
+        line.setFrameShape(QFrame.Shape.HLine)
+        line.setStyleSheet(f"color: {C.BORDER};")
+        root.addWidget(line)
+
+        self._summary = QLabel("Carregando câmeras…")
+        self._summary.setWordWrap(True)
+        self._summary.setFont(hud_font(9, QFont.Weight.Bold))
+        self._summary.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+        root.addWidget(self._summary)
+
+        self._camera_area = QWidget()
+        self._camera_layout = QVBoxLayout(self._camera_area)
+        self._camera_layout.setContentsMargins(0, 0, 0, 0)
+        self._camera_layout.setSpacing(6)
+        root.addWidget(self._camera_area, 1)
+
+        self._message = QLabel("")
+        self._message.setWordWrap(True)
+        self._message.setMinimumHeight(34)
+        self._message.setFont(hud_font(8))
+        self._message.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        root.addWidget(self._message)
+
+        actions = QHBoxLayout()
+        self._refresh_btn = self._action_button("ATUALIZAR", self.refresh)
+        self._discover_btn = self._action_button("DESCOBRIR ONVIF", self.discover)
+        self._watch_btn = self._action_button("INICIAR VIGILÂNCIA", self.toggle_watch)
+        actions.addWidget(self._refresh_btn)
+        actions.addWidget(self._discover_btn)
+        actions.addWidget(self._watch_btn)
+        root.addLayout(actions)
+
+        self.refresh()
+
+    def _action_button(self, label, callback):
+        button = QPushButton(label)
+        button.setFixedHeight(32)
+        button.setFont(hud_font(8, QFont.Weight.Bold))
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setStyleSheet(
+            f"QPushButton {{ color: {C.TEXT_DIM}; background: transparent; "
+            f"border: 1px solid {C.BORDER}; padding: 4px 8px; }}"
+            f"QPushButton:hover {{ color: {C.PRI}; border-color: {C.PRI}; }}"
+            f"QPushButton:disabled {{ color: {C.BORDER}; }}"
+        )
+        button.clicked.connect(callback)
+        return button
+
+    def refresh(self):
+        from core import residential_vision as rv
+
+        while self._camera_layout.count():
+            item = self._camera_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self._rows.clear()
+
+        cameras = rv.public_cameras()
+        monitor = rv.ResidentialMonitor.shared()
+        status = monitor.camera_status()
+        self._summary.setText(
+            f"{len(cameras)} câmera(s) cadastrada(s)  •  "
+            f"Vigilância: {'ATIVA' if monitor.running else 'DESLIGADA'}  •  "
+            f"Processamento: {rv.hardware_info().get('backend', 'indisponível')}"
+        )
+        self._watch_btn.setText(
+            "DESLIGAR VIGILÂNCIA" if monitor.running else "INICIAR VIGILÂNCIA"
+        )
+
+        if not cameras:
+            empty = QLabel(
+                "Nenhuma câmera cadastrada. A configuração existente será "
+                "mantida; use o comando de voz para cadastrar uma câmera."
+            )
+            empty.setWordWrap(True)
+            empty.setFont(hud_font(9))
+            empty.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+            self._camera_layout.addWidget(empty)
+            return
+
+        for cam in cameras:
+            row = QFrame()
+            row.setStyleSheet(
+                f"QFrame {{ background: rgba(0, 20, 28, 150); "
+                f"border: 1px solid {C.BORDER}; }}"
+            )
+            layout = QHBoxLayout(row)
+            layout.setContentsMargins(10, 7, 8, 7)
+            name = QLabel(
+                f"{cam.get('name', 'Câmera')}  •  {cam.get('host', 'IP não informado')}\n"
+                f"{str(cam.get('kind', 'ip')).upper()}  •  "
+                f"{'ATIVA' if cam.get('enabled') else 'PAUSADA'}  •  "
+                f"{status.get(cam.get('id'), {}).get('state', 'sem leitura')}"
+            )
+            name.setWordWrap(True)
+            name.setFont(hud_font(8))
+            name.setStyleSheet(f"color: {C.TEXT}; background: transparent; border: none;")
+            layout.addWidget(name, 1)
+            test = self._action_button("TESTAR", lambda _=False, cid=cam["id"]: self.test_camera(cid))
+            layout.addWidget(test)
+            self._rows[cam["id"]] = test
+            self._camera_layout.addWidget(row)
+        self._camera_layout.addStretch(1)
+
+    def test_camera(self, camera_id: str):
+        button = self._rows.get(camera_id)
+        if button is not None:
+            button.setEnabled(False)
+            button.setText("TESTANDO…")
+        self._message.setText("Testando a conexão em segundo plano…")
+
+        def work():
+            from core import residential_vision as rv
+            try:
+                cam = next(
+                    (item for item in rv.load_cameras(include_secrets=True)
+                     if item.get("id") == camera_id), None
+                )
+                if cam is None:
+                    message = "Câmera não encontrada."
+                else:
+                    result = rv.test_camera(cam, timeout=4.0)
+                    if result.get("ok"):
+                        message = (
+                            f"Conexão OK — {result.get('width')}×{result.get('height')} "
+                            f"em {result.get('latency_ms')} ms."
+                        )
+                    else:
+                        message = "Falha no teste: " + rv.redact(result.get("error", "sem detalhes"))
+            except Exception as exc:
+                message = "Falha no teste: " + rv.redact(str(exc))
+            self._test_done.emit(camera_id, message)
+
+        threading.Thread(target=work, daemon=True, name="JarvisCameraTest").start()
+
+    def _on_test_done(self, camera_id: str, message: str):
+        button = self._rows.get(camera_id)
+        if button is not None:
+            button.setEnabled(True)
+            button.setText("TESTAR")
+        self._message.setText(message)
+        self.refresh()
+
+    def discover(self):
+        self._discover_btn.setEnabled(False)
+        self._message.setText("Procurando dispositivos ONVIF na rede local…")
+
+        def work():
+            from core import residential_vision as rv
+            try:
+                found = rv.discover_onvif(timeout=3.0)
+                if found:
+                    message = "Dispositivos encontrados: " + ", ".join(
+                        item.get("host", "") for item in found[:12]
+                    )
+                else:
+                    message = "Nenhuma câmera ONVIF respondeu na rede local."
+            except Exception as exc:
+                message = "Falha na descoberta ONVIF: " + rv.redact(str(exc))
+            self._discovery_done.emit(message)
+
+        threading.Thread(target=work, daemon=True, name="JarvisONVIFDiscovery").start()
+
+    def _on_discovery_done(self, message: str):
+        self._discover_btn.setEnabled(True)
+        self._message.setText(message)
+
+    def toggle_watch(self):
+        from core import residential_vision as rv
+
+        cameras = rv.public_cameras()
+        if not cameras:
+            self._message.setText("Cadastre uma câmera antes de iniciar a vigilância.")
+            return
+        monitor = rv.ResidentialMonitor.shared()
+        if monitor.running:
+            rv.set_monitoring(enabled=False)
+            monitor.stop()
+            self._message.setText("Vigilância residencial desligada.")
+        else:
+            rv.set_monitoring(enabled=True)
+            monitor.start()
+            self._message.setText("Vigilância residencial ativada.")
+        self.refresh()
