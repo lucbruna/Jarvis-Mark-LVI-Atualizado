@@ -451,12 +451,12 @@ class ResidentialVisionOverlay(QWidget):
                 if LiveStream is not None:
                     stream = LiveStream(
                         url, self._stream_frame.emit,
-                        open_timeout_ms=5000, read_timeout_ms=5000,
+                        open_timeout_ms=10000, read_timeout_ms=8000,
                         allowed_subnets=cam.get("allowed_subnets"),
                     )
                     self._live_stream = stream
                     stream.start()
-                    deadline = time.monotonic() + 7.0
+                    deadline = time.monotonic() + 12.0
                     while time.monotonic() < deadline and not stop_event.is_set():
                         if stream.last_error:
                             raise RuntimeError(stream.last_error)
@@ -485,7 +485,7 @@ class ResidentialVisionOverlay(QWidget):
                             self._stream_state.emit("AO VIVO" + live_suffix)
                 else:
                     cap = rv._open_capture(
-                        url, open_timeout_ms=5000, read_timeout_ms=5000,
+                        url, open_timeout_ms=10000, read_timeout_ms=8000,
                         allowed_subnets=cam.get("allowed_subnets"),
                     )
                     if not cap.isOpened():
