@@ -17,15 +17,13 @@ sem exigir GPU nem modelos locais pesados.
 
 ## Como usar
 
-1. Abra o painel pelo botão **📷 HOME SECURITY** no menu de configurações ou
-   pelo atalho **Ctrl+Shift+C**.
-2. Clique em **DESCOBRIR ONVIF** (opcional) ou preencha apelido, tipo
-   (`ip`, `rtsp`, `onvif`), IP/URL, porta, usuário e senha → **ADICIONAR**.
-3. **TESTAR** verifica o fluxo e mostra resolução/latência; **PRÉVIA: ON**
-   exibe o vídeo ao vivo; **SNAPSHOT** salva uma imagem em `JarvisSecurity/`.
-4. **INICIAR VIGILÂNCIA** liga o monitoramento opt-in. Eventos aparecem no HUD,
-   no log de atividades e são anunciados por voz (configurável em
-   `Configurações de plugins → Visão e Segurança Residencial`).
+1. Abra **CÂMERAS** no menu rápido de configurações ou use **Ctrl+Shift+C**.
+2. As câmeras que a IA cadastrou aparecem na lista. Selecione uma e clique em
+   **TESTAR CÂMERA** para abrir o fluxo e capturar um quadro de verificação.
+3. **INICIAR VIGILÂNCIA** ativa o monitoramento opt-in para a câmera escolhida.
+   Eventos aparecem no HUD, no log de atividades e são anunciados por voz
+   (configurável em `Configurações de plugins → Visão e Segurança Residencial`).
+4. O cadastro e a descoberta ONVIF continuam disponíveis pelas ferramentas da IA.
 
 Também é possível comandar por voz: *"listar as câmeras de casa"*, *"testar a
 câmera do portão"*, *"descobrir câmeras ONVIF"*, *"eventos das câmeras"*,

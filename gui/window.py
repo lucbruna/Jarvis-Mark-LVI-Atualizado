@@ -79,6 +79,7 @@ from gui.overlays import (
     MemoryOverlay,
     PluginManagerOverlay,
     PluginSettingsOverlay,
+    ResidentialCameraOverlay,
     RemoteKeyOverlay,
     SetupOverlay,
 )
@@ -469,6 +470,9 @@ class MainWindow(QMainWindow):
         self._ultra_hud = None
         sc_ultra = QShortcut(QKeySequence("Ctrl+Shift+J"), self)
         sc_ultra.activated.connect(self._toggle_ultra_hud)
+
+        sc_cameras = QShortcut(QKeySequence("Ctrl+Shift+C"), self)
+        sc_cameras.activated.connect(self._open_residential_cameras)
 
         # Real-time Earth view (core/globe.py), shown by the earth_globe tool
         # through JarvisUI's thread-safe emitters.
@@ -1707,6 +1711,8 @@ class MainWindow(QMainWindow):
         _btn("🧠  MEMORY", self._open_memory_panel)
         _btn("🧩  PLUGINS", self._open_plugin_manager)
         _btn("⚙  PLUGIN SETTINGS", self._open_plugin_settings)
+        _btn("◈  CAMERAS  [CTRL+SHIFT+C]",
+             self._open_residential_cameras, self._BTN_PRI)
         _btn("🔒  UNLOCK PIN", self._set_unlock_pin)
         # The button is built here with the rest of the drawer; the panel behind
         # it — and the whole providers package — is imported on the click. The
@@ -3148,7 +3154,8 @@ class MainWindow(QMainWindow):
     # ── Pop-ups: one at a time, always inside the window ─────────────────────
     _POPUP_TYPES = ("SetupOverlay", "CustomizeOverlay", "PluginManagerOverlay",
                     "AudioDeviceOverlay", "MemoryOverlay", "PluginSettingsOverlay",
-                    "RemoteKeyOverlay", "ProvidersOverlay", "AppearanceOverlay")
+                    "ResidentialCameraOverlay", "RemoteKeyOverlay",
+                    "ProvidersOverlay", "AppearanceOverlay")
 
     def _popups(self) -> list:
         cw = self.centralWidget()
@@ -3299,6 +3306,11 @@ class MainWindow(QMainWindow):
         ov = PluginSettingsOverlay(sections, parent=cw)
         self._show_popup(ov, PluginSettingsOverlay._OW, 560)
         self._plugin_settings_overlay = ov   # keep a reference so it isn't GC'd
+
+    def _open_residential_cameras(self):
+        ov = ResidentialCameraOverlay(parent=self.centralWidget())
+        self._show_popup(ov, ResidentialCameraOverlay._OW, 300)
+        self._residential_camera_overlay = ov
 
     # ── Clipboard intelligence ───────────────────────────────────────────────────
 

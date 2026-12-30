@@ -1576,6 +1576,7 @@ class PluginSettingsOverlay(QWidget):
         w.setStyleSheet(f"color: {color}; background: transparent;")
         return w
 
+
     def _build_section(self, form: QVBoxLayout, sec: dict):
         ns     = sec.get("namespace") or sec.get("plugin") or "plugin"
         title  = sec.get("title") or ns
@@ -1729,6 +1730,160 @@ class PluginSettingsOverlay(QWidget):
         lbl.setText(msg)
         color = C.PRI if ok else "#ff6b6b"
         lbl.setStyleSheet(f"color: {color}; background: transparent;")
+
+
+class ResidentialCameraOverlay(QWidget):
+    """Desktop access to registered Wi-Fi/IP cameras and their test result."""
+
+    _test_done = pyqtSignal(str, bool, str)
+    _OW = 500
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"""
+            ResidentialCameraOverlay {{
+                background: rgba(0, 6, 10, 245);
+                border: 1px solid {C.BORDER_B};
+                border-radius: 0px;
+            }}
+        """)
+        self._test_thread = None
+        self._test_done.connect(self._show_test_result)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 16, 22, 16)
+        root.setSpacing(9)
+
+        title = QLabel("◈  HOME SECURITY  /  CÂMERAS")
+        title.setFont(hud_font(12, QFont.Weight.Bold))
+        title.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        root.addWidget(title)
+
+        desc = QLabel("Selecione uma câmera cadastrada pela IA e teste o fluxo de vídeo.")
+        desc.setWordWrap(True)
+        desc.setFont(hud_font(8))
+        desc.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
+        root.addWidget(desc)
+
+        self._camera = QComboBox()
+        self._camera.setFont(hud_font(9))
+        self._camera.setFixedHeight(32)
+        self._camera.setStyleSheet(
+            f"QComboBox {{ background: #000d12; color: {C.TEXT}; "
+            f"border: 1px solid {C.BORDER}; padding: 4px 8px; }}"
+        )
+        root.addWidget(self._camera)
+
+        self._result = QLabel("")
+        self._result.setWordWrap(True)
+        self._result.setMinimumHeight(44)
+        self._result.setFont(hud_font(8))
+        self._result.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
+        root.addWidget(self._result)
+
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self._refresh_btn = QPushButton("↻  ATUALIZAR")
+        self._test_btn = QPushButton("▶  TESTAR CÂMERA")
+        self._watch_btn = QPushButton("◉  INICIAR VIGILÂNCIA")
+        for btn in (self._refresh_btn, self._test_btn, self._watch_btn):
+            btn.setFixedHeight(34)
+            btn.setFont(hud_font(8, QFont.Weight.Bold))
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setStyleSheet(f"""
+                QPushButton {{ background: transparent; color: {C.PRI};
+                    border: 1px solid {C.PRI_DIM}; border-radius: 3px; padding: 0 8px; }}
+                QPushButton:hover {{ background: {C.PRI_GHO}; border-color: {C.PRI}; }}
+                QPushButton:disabled {{ color: {C.TEXT_DIM}; border-color: {C.BORDER}; }}
+            """)
+            row.addWidget(btn)
+        root.addLayout(row)
+
+        close = QPushButton("FECHAR")
+        close.setFixedHeight(32)
+        close.setFont(hud_font(8))
+        close.setCursor(Qt.CursorShape.PointingHandCursor)
+        close.setStyleSheet(
+            f"color: {C.TEXT_MED}; background: transparent; border: 1px solid {C.BORDER};")
+        close.clicked.connect(self.hide)
+        root.addWidget(close)
+
+        self._refresh_btn.clicked.connect(self._refresh_cameras)
+        self._test_btn.clicked.connect(self._test_camera)
+        self._watch_btn.clicked.connect(self._start_watch)
+        self._refresh_cameras()
+
+    def _selected_id(self) -> str:
+        return str(self._camera.currentData() or "")
+
+    def _refresh_cameras(self):
+        from core import residential_vision as rv
+        selected = self._selected_id()
+        self._camera.clear()
+        for cam in rv.public_cameras():
+            label = f"{cam.get('name') or 'Câmera'}  ·  {cam.get('host') or '?'}  [{cam.get('kind') or 'ip'}]"
+            self._camera.addItem(label, str(cam.get("id") or ""))
+        if selected:
+            idx = self._camera.findData(selected)
+            if idx >= 0:
+                self._camera.setCurrentIndex(idx)
+        if self._camera.count():
+            self._result.setText("Pronta para testar. O teste abre o fluxo e tenta capturar um quadro.")
+        else:
+            self._result.setText("Nenhuma câmera cadastrada. Peça à IA para cadastrá-la e clique em ATUALIZAR.")
+        self._test_btn.setEnabled(self._camera.count() > 0)
+        self._watch_btn.setEnabled(self._camera.count() > 0)
+
+    def _test_camera(self):
+        camera_id = self._selected_id()
+        if not camera_id or (self._test_thread and self._test_thread.is_alive()):
+            return
+        self._test_btn.setEnabled(False)
+        self._result.setText("Testando conexão e aguardando o primeiro quadro…")
+
+        def work():
+            from core import residential_vision as rv
+            try:
+                cam = next((c for c in rv.load_cameras(include_secrets=True)
+                            if str(c.get("id")) == camera_id), None)
+                if cam is None:
+                    message, ok = "A câmera não está mais cadastrada. Atualize a lista.", False
+                else:
+                    res = rv.test_camera(cam, timeout=8.0)
+                    if res.get("ok"):
+                        message = (f"Conectada: {res['width']}×{res['height']} "
+                                   f"em {res['latency_ms']} ms ({res['backend']}).")
+                        ok = True
+                    else:
+                        message = "Falha no teste: " + str(res.get("error") or "sem detalhes")
+                        ok = False
+            except Exception as exc:
+                message, ok = f"Falha no teste: {rv.redact(str(exc))}", False
+            self._test_done.emit(camera_id, ok, message)
+
+        self._test_thread = threading.Thread(
+            target=work, name="jarvis-camera-test", daemon=True)
+        self._test_thread.start()
+
+    def _show_test_result(self, camera_id: str, ok: bool, message: str):
+        if camera_id == self._selected_id():
+            color = C.ACC2 if ok else C.ACC
+            self._result.setStyleSheet(f"color: {color}; background: transparent;")
+            self._result.setText(message)
+        self._test_btn.setEnabled(self._camera.count() > 0)
+
+    def _start_watch(self):
+        camera_id = self._selected_id()
+        if not camera_id:
+            return
+        try:
+            from plugins.residential_vision import run
+            message = run({"action": "start_watch", "camera_id": camera_id})
+        except Exception as exc:
+            message = f"Não foi possível iniciar a vigilância: {exc}"
+        self._result.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
+        self._result.setText(str(message))
 
 
 class RemoteKeyOverlay(QWidget):
@@ -2036,5 +2191,6 @@ def _framed(cls):
 
 
 for _cls in (SetupOverlay, CustomizeOverlay, PluginManagerOverlay, ConfirmBanner,
-             AudioDeviceOverlay, MemoryOverlay, PluginSettingsOverlay, RemoteKeyOverlay):
+             AudioDeviceOverlay, MemoryOverlay, PluginSettingsOverlay,
+             ResidentialCameraOverlay, RemoteKeyOverlay):
     _framed(_cls)
