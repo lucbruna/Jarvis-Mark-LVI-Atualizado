@@ -1145,15 +1145,23 @@ class ResidentialVisionOverlay(QWidget):
             return True
 
         def stop_stream_async(stream):
-            """Never wait for RTSP teardown on the Qt/UI thread."""
+            """Stop RTSP off the UI thread and retain the slot until teardown ends."""
+            def _stop():
+                try:
+                    stream.stop()
+                except Exception:
+                    pass
+                finally:
+                    dlg._fallback_count = max(0, dlg._fallback_count - 1)
+
             try:
                 threading.Thread(
-                    target=stream.stop,
+                    target=_stop,
                     name="JarvisCameraStreamStop",
                     daemon=True,
                 ).start()
             except Exception:
-                pass
+                _stop()
 
         def stop_fallbacks():
             for st in list(dlg._streams):
@@ -1162,7 +1170,6 @@ class ResidentialVisionOverlay(QWidget):
             dlg._sigs.clear()
             dlg._live_started.clear()
             dlg._fallback_by_camera.clear()
-            dlg._fallback_count = 0
 
         def select_ptz_camera(camera_id):
             """Seleciona a câmera do painel para os controles PTZ do dashboard."""
@@ -1207,7 +1214,6 @@ class ResidentialVisionOverlay(QWidget):
                         dlg._streams.remove(old_stream)
                     except ValueError:
                         pass
-                    dlg._fallback_count = max(0, dlg._fallback_count - 1)
                 dlg._live_started.discard(old_id)
 
             camera = next(
@@ -1384,7 +1390,6 @@ class ResidentialVisionOverlay(QWidget):
                         if shared_stream is not None:
                             stop_stream_async(shared_stream)
                             dlg._live_started.discard(cid)
-                            dlg._fallback_count = max(0, dlg._fallback_count - 1)
                             try:
                                 dlg._streams.remove(shared_stream)
                             except ValueError:
