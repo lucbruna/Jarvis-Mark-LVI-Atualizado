@@ -1154,6 +1154,24 @@ class ResidentialVisionOverlay(QWidget):
             dlg._live_started.clear()
             dlg._fallback_count = 0
 
+        def select_ptz_camera(camera_id):
+            """Seleciona a câmera do painel para os controles PTZ do dashboard."""
+            if not camera_id:
+                return
+            index = self._live_camera.findData(camera_id)
+            if index < 0:
+                self._message.setText("Câmera não encontrada na lista de controle.")
+                return
+            if self._live_camera.currentIndex() == index:
+                if self._stream_camera_id != camera_id:
+                    self.start_live(camera_id)
+            else:
+                self._live_camera.setCurrentIndex(index)
+            self._message.setText(
+                "PTZ direcionado para " + str(self._live_camera.currentText()) +
+                ". Use os controles de movimento no painel principal."
+            )
+
         def rebuild_tiles():
             while grid.count():
                 item = grid.takeAt(0)
@@ -1189,6 +1207,18 @@ class ResidentialVisionOverlay(QWidget):
                 box.addWidget(name)
                 box.addWidget(status)
                 box.addWidget(view, 1)
+                if cam:
+                    ptz_button = QPushButton("USAR PTZ DESTA CÂMERA")
+                    ptz_button.setFixedHeight(26)
+                    ptz_button.setStyleSheet(
+                        f"QPushButton {{ color: {C.PRI}; background: #0a202a; "
+                        f"border: 1px solid {C.BORDER}; padding: 3px 8px; }}"
+                        f"QPushButton:hover {{ border-color: {C.PRI}; }}"
+                    )
+                    ptz_button.clicked.connect(
+                        lambda _checked=False, camera_id=cid: select_ptz_camera(camera_id)
+                    )
+                    box.addWidget(ptz_button)
                 grid.addWidget(tile, index // columns, index % columns)
                 if cam:
                     dlg._tiles.append({"camera": cam, "id": cid, "view": view, "status": status})
@@ -1267,7 +1297,10 @@ class ResidentialVisionOverlay(QWidget):
             timer.stop()
             stop_fallbacks()
         dlg.finished.connect(close_all)
-        dlg.exec()
+        dlg.setModal(False)
+        self._grid_dialog = dlg
+        dlg.finished.connect(lambda *_: setattr(self, "_grid_dialog", None))
+        dlg.show()
 
     def hideEvent(self, event):
         self.stop_ptz()
