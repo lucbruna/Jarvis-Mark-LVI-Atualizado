@@ -1275,9 +1275,18 @@ def list_recordings(camera_id: str = "", limit: int = 100) -> list[dict]:
             st = path.stat()
             name = path.name
             cid = ""
-            m = re.match(r"([a-zA-Z0-9_-]+)_\d+_[a-f0-9]+\.mp4$", name)
-            if m:
-                cid = m.group(1)
+            # FFmpeg segmenta como <id>_YYYYMMDD_HHMMSS.mp4; os clipes
+            # criados pelo monitor usam <id>_<epoch>_<6 hex>.mp4.
+            # Aceitar os dois padrões mantém filtros e vínculo de eventos.
+            patterns = (
+                r"^([a-zA-Z0-9_-]+)_\d{8}_\d{6}\.mp4$",
+                r"^([a-zA-Z0-9_-]+)_\d+_[a-f0-9]{6}\.mp4$",
+            )
+            for pattern in patterns:
+                match = re.match(pattern, name, flags=re.IGNORECASE)
+                if match:
+                    cid = match.group(1)
+                    break
             if safe_cam and cid != safe_cam:
                 continue
             items.append({
