@@ -291,7 +291,8 @@ class ResidentialVisionOverlay(QWidget):
         self._ev_open_snap_btn = self._action_button("ABRIR FOTO", self.open_selected_snapshot)
         self._ev_export_btn = self._action_button("EXPORTAR", self.export_selected_clip)
         self._ev_play_btn = self._action_button("PLAY EMBUTIDO", self.play_selected_embedded)
-        for b in (self._ev_refresh_btn, self._ev_open_clip_btn, self._ev_open_snap_btn, self._ev_export_btn, self._ev_play_btn):
+        self._ev_show_btn = self._action_button("MOSTRAR NA PASTA", self.show_selected_in_folder)
+        for b in (self._ev_refresh_btn, self._ev_open_clip_btn, self._ev_open_snap_btn, self._ev_export_btn, self._ev_play_btn, self._ev_show_btn):
             ev_actions.addWidget(b)
         root.addLayout(ev_actions)
 
@@ -1025,6 +1026,18 @@ class ResidentialVisionOverlay(QWidget):
             self._message.setText(f'Arquivo exportado: {dst}')
         except Exception as e:
             self._message.setText(f'Falha ao exportar: {e}')
+
+    def show_selected_in_folder(self):
+        import os, subprocess
+        ev = self._selected_event() or {}
+        path = str(ev.get('clip_path') or ev.get('recording_path') or ev.get('snapshot') or '')
+        if not path or not os.path.exists(path):
+            self._message.setText('Arquivo nao encontrado (ainda gravando ou ja removido).')
+            return
+        try:
+            subprocess.Popen(['explorer', '/select,', os.path.normpath(path)])
+        except Exception as e:
+            self._message.setText(f'Nao foi possivel mostrar na pasta: {e}')
 
     def play_selected_embedded(self):
         import os
