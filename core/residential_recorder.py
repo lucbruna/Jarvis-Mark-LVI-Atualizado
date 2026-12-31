@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import threading
+from collections import deque
 import time
 from pathlib import Path
 from typing import Optional
@@ -17,7 +18,7 @@ from typing import Optional
 from core.residential_vision import (
     SNAPSHOT_DIR, RECORDINGS_DIR, _SEGMENT_SECONDS, camera_url,
     load_cameras, resolve_camera, validate_target, cleanup_recordings,
-    _restrict_permissions,
+    _restrict_permissions, redact,
 )
 
 _FFMPEG = None
@@ -156,6 +157,25 @@ class RTSPRecorder:
                     creationflags=creationflags,
                     startupinfo=startupinfo,
                 )
+                # Drenar stderr continuamente: um PIPE sem consumidor pode
+                # encher e bloquear o FFmpeg enquanto o processo ainda está ativo.
+                stderr_tail = deque(maxlen=16)
+                stderr_thread = None
+                if proc.stderr is not None:
+                    def _drain_stderr():
+                        try:
+                            while True:
+                                chunk = proc.stderr.read(1024)
+                                if not chunk:
+                                    break
+                                stderr_tail.append(chunk)
+                        except Exception:
+                            pass
+                    stderr_thread = threading.Thread(
+                        target=_drain_stderr, daemon=True,
+                        name=f"jarvis-ffmpeg-log-{self.camera_id[:8]}",
+                    )
+                    stderr_thread.start()
                 with self._lock:
                     self._proc = proc
                     self._started_at = time.time()
@@ -163,12 +183,12 @@ class RTSPRecorder:
                 while not self._stop.is_set():
                     rc = proc.poll()
                     if rc is not None:
-                        err = b""
-                        try:
-                            err = (proc.stderr.read() or b"")[-400:]
-                        except Exception:
-                            pass
-                        self._last_error = err.decode("utf-8", errors="ignore").strip()
+                        if stderr_thread is not None:
+                            stderr_thread.join(timeout=1.0)
+                        err = b"".join(stderr_tail).decode("utf-8", errors="ignore").strip()
+                        safe_err = redact(err) if err else ""
+                        self._last_error = (safe_err[-400:] if safe_err else
+                                            f"FFmpeg encerrou com código {rc}.")
                         break
                     time.sleep(1.0)
                 if self._stop.is_set():
@@ -195,6 +215,13 @@ class RTSPRecorder:
                             proc.kill()
                         except Exception:
                             pass
+                if proc is not None and getattr(proc, "stderr", None) is not None:
+                    try:
+                        proc.stderr.close()
+                    except Exception:
+                        pass
+                if "stderr_thread" in locals() and stderr_thread is not None:
+                    stderr_thread.join(timeout=0.5)
                 with self._lock:
                     if self._proc is proc:
                         self._proc = None
