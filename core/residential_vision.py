@@ -716,6 +716,31 @@ def camera_url(cam: dict) -> str:
     return raw
 
 
+def split_dual_lens_frame(frame, fixed_position: str = "top",
+                           aspect_threshold: float = 1.15):
+    """Split stacked dual-lens frames into (fixed_lens, ptz_lens).
+
+    Some iCSee/XMEye firmwares encode both sensors vertically in one RTSP
+    frame. The common layout is fixed lens on top and motorized PTZ lens below.
+    Returns None for ordinary landscape/square frames, so a normal camera is
+    never cropped accidentally. Returned arrays are views into the input.
+    """
+    try:
+        height, width = frame.shape[:2]
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if width <= 0 or height <= width * max(1.0, float(aspect_threshold)):
+        return None
+    middle = height // 2
+    if middle <= 0 or height - middle <= 0:
+        return None
+    top = frame[:middle, :]
+    bottom = frame[middle:, :]
+    if str(fixed_position).lower() == "bottom":
+        return bottom, top
+    return top, bottom
+
+
 # ── Descoberta ONVIF (WS-Discovery via UDP, sem dependências extras) ─────────
 
 _PROBE_XML = """<?xml version="1.0" encoding="UTF-8"?>
