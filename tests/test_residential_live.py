@@ -1,5 +1,7 @@
 """Regression tests for the PyAV-based RTSP audio+video live reader."""
 import sys
+import threading
+import types
 
 import pytest
 
@@ -36,6 +38,9 @@ def test_livestream_emits_video_and_audio(monkeypatch):
     import av
     import numpy as np
 
+    video_done = threading.Event()
+    audio_done = threading.Event()
+
     class FakeVideoFrame:
         def to_ndarray(self, format="bgr24"):
             return np.zeros((16, 16, 3), dtype=np.uint8)
@@ -47,14 +52,18 @@ def test_livestream_emits_video_and_audio(monkeypatch):
     class FakeAudioStream:
         pass
 
+    class FakePacket:
+        def decode(self):
+            yield FakeVideoFrame()
+            yield FakeAudioFrame()
+
     class FakeContainer:
         def __init__(self):
             self.streams = type("S", (), {"audio": [FakeAudioStream()]})()
             self.closed = False
 
-        def decode(self, video=0, audio=0):
-            yield FakeVideoFrame()
-            yield FakeAudioFrame()
+        def demux(self, video=0, audio=0):
+            yield FakePacket()
 
         def close(self):
             self.closed = True
@@ -74,6 +83,7 @@ def test_livestream_emits_video_and_audio(monkeypatch):
 
         def write(self, pcm):
             writes.append(pcm)
+            audio_done.set()
 
         def close(self):
             pass
@@ -83,16 +93,28 @@ def test_livestream_emits_video_and_audio(monkeypatch):
     monkeypatch.setattr(av, "VideoFrame", FakeVideoFrame, raising=False)
     monkeypatch.setattr(av, "AudioFrame", FakeAudioFrame, raising=False)
     monkeypatch.setattr(av.audio, "AudioResampler", FakeResampler, raising=False)
-    import sounddevice as sd
-    monkeypatch.setattr(sd, "RawOutputStream", lambda **k: FakeAudioOut(), raising=False)
+    monkeypatch.setattr(av, "AudioResampler", FakeResampler, raising=False)
+
+    # Test the audio pipeline without requiring native PortAudio or a device.
+    fake_sd = types.ModuleType("sounddevice")
+    fake_sd.RawOutputStream = lambda **_kwargs: FakeAudioOut()
+    monkeypatch.setitem(sys.modules, "sounddevice", fake_sd)
 
     frames = []
+
+    def on_video(data):
+        frames.append(data)
+        video_done.set()
+
     stream = live.LiveStream(
         "rtsp://ysaa:wk5uyx@192.168.1.7:554/cam/realmonitor?channel=1&subtype=0",
-        frames.append,
+        on_video,
     )
     stream.start()
+    assert video_done.wait(3.0), "worker did not emit a video frame"
+    assert audio_done.wait(3.0), "worker did not write audio PCM"
     stream.stop()
+
     assert len(frames) == 1
     assert frames[0].startswith(b"\xff\xd8")
     assert stream.audio_enabled is True
