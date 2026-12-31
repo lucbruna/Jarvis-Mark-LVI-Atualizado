@@ -52,6 +52,10 @@ class ResidentialVisionOverlay(QWidget):
         self._live_stream = None
         self._stream_camera_id = None
         self._pending_camera_id = None
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setInterval(1500)
+        self._preview_timer.timeout.connect(self._tick_preview)
+        self._preview_camera_id = None
         self._fullscreen = False
         self._full_window_was = False
         self._last_frame = None
@@ -497,17 +501,70 @@ class ResidentialVisionOverlay(QWidget):
             self._camera_layout.addWidget(row)
         self._camera_layout.addStretch(1)
 
+    def _start_preview_mode(self, camera_id: str):
+        self._stop_preview_mode()
+        self._preview_camera_id = str(camera_id)
+        self._live_camera_id = str(camera_id)
+        self._live_start_btn.setEnabled(False)
+        self._live_stop_btn.setEnabled(True)
+        self._live_status.setText("PREVIEW")
+        self._message.setText("Preview via gravador (fonte única, sem 2a sessão RTSP).")
+        self._preview_timer.start()
+        self._tick_preview()
+
+    def _stop_preview_mode(self):
+        if hasattr(self, '_preview_timer'):
+            try:
+                self._preview_timer.stop()
+            except Exception:
+                pass
+        self._preview_camera_id = None
+
+    def _tick_preview(self):
+        from core import residential_vision as rv
+        cid = str(getattr(self, '_preview_camera_id', '') or '')
+        if not cid:
+            return
+        safe = re.sub(r'[^a-zA-Z0-9_-]', '_', cid)[:24]
+        latest = rv.RECORDINGS_DIR / f"{safe}_latest.jpg"
+        try:
+            if latest.exists():
+                data = latest.read_bytes()
+                pix = QPixmap()
+                if pix.loadFromData(data):
+                    self._live_image = pix
+                    self._render_live_image()
+                    self._live_status.setText("PREVIEW")
+                    return
+        except Exception:
+            pass
+        item = rv.get_latest_frame(cid, max_age_s=5.0)
+        if item and item.get('jpeg'):
+            pix = QPixmap()
+            if pix.loadFromData(bytes(item['jpeg'])):
+                self._live_image = pix
+                self._render_live_image()
+                self._live_status.setText("PREVIEW")
+
     def start_live(self, camera_id=None):
         """Open one registered LAN camera stream without blocking the Qt UI."""
+        from core import residential_vision as rv
+        camera_id = camera_id or self._live_camera.currentData()
+        # se gravador RTSP está ativo, usa preview por snapshot (fonte única, sem 2ª sessão RTSP)
+        try:
+            from core.residential_recorder import get_recorder_manager
+            st = get_recorder_manager().status().get(str(camera_id), {})
+            if st.get('running'):
+                self._start_preview_mode(str(camera_id))
+                return
+        except Exception:
+            pass
         # pausa gravador RTSP da câmera para evitar disputa de sessão RTSP
         try:
             from core.residential_recorder import get_recorder_manager
-            get_recorder_manager().stop_camera(str(camera_id or self._live_camera.currentData() or ''))
+            get_recorder_manager().stop_camera(str(camera_id or ''))
         except Exception:
             pass
-        from core import residential_vision as rv
-
-        camera_id = camera_id or self._live_camera.currentData()
         if not camera_id:
             self._message.setText("Cadastre ou selecione uma câmera primeiro.")
             return
@@ -647,6 +704,14 @@ class ResidentialVisionOverlay(QWidget):
         self._stream_thread.start()
 
     def stop_live(self):
+        self._stop_preview_mode()
+        try:
+            from core.residential_recorder import get_recorder_manager
+            mgr = get_recorder_manager()
+            if getattr(self, '_rec_btn', None) and 'PARAR' in self._rec_btn.text():
+                mgr.start_all()
+        except Exception:
+            pass
         self._pending_camera_id = None
         self._stream_stop.set()
         stream = getattr(self, "_live_stream", None)
@@ -1037,7 +1102,7 @@ class ResidentialVisionOverlay(QWidget):
             box = QVBoxLayout()
             name = QLabel(str(cam.get('name') or cam.get('host') or 'Câmera'))
             name.setFont(hud_font(8, QFont.Weight.Bold))
-            name.setStyleSheet(f"color: {C.CYAN}; background: transparent;")
+            name.setStyleSheet(f"color: {C.ACC}; background: transparent;")
             lbl = QLabel("Conectando...")
             lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lbl.setMinimumSize(320, 240)
