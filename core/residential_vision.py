@@ -621,6 +621,7 @@ def _normalize(cam: dict) -> dict:
         "username": username,
         "password": password,
         "enabled": _as_bool(cam.get("enabled", False)),
+        "split_dual_lens": _as_bool(cam.get("split_dual_lens", False)),
         "detect_motion": _as_bool(cam.get("detect_motion", True)),
         "detect_person": _as_bool(cam.get("detect_person", True)),
         "cooldown_s": float(cam.get("cooldown_s") or _DEFAULT_COOLDOWN),
@@ -714,6 +715,31 @@ def camera_url(cam: dict) -> str:
         head, tail = raw.split("://", 1)
         raw = f"{head}://{auth}@{tail}"
     return raw
+
+
+def split_dual_lens_frame(frame, fixed_position: str = "top",
+                           aspect_threshold: float = 1.15):
+    """Split stacked dual-lens frames into (fixed_lens, ptz_lens).
+
+    Some iCSee/XMEye firmwares encode both sensors vertically in one RTSP
+    frame. The common layout is fixed lens on top and motorized PTZ lens below.
+    Returns None for ordinary landscape/square frames, so a normal camera is
+    never cropped accidentally. Returned arrays are views into the input.
+    """
+    try:
+        height, width = frame.shape[:2]
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if width <= 0 or height <= width * max(1.0, float(aspect_threshold)):
+        return None
+    middle = height // 2
+    if middle <= 0 or height - middle <= 0:
+        return None
+    top = frame[:middle, :]
+    bottom = frame[middle:, :]
+    if str(fixed_position).lower() == "bottom":
+        return bottom, top
+    return top, bottom
 
 
 # ── Descoberta ONVIF (WS-Discovery via UDP, sem dependências extras) ─────────

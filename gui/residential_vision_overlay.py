@@ -27,6 +27,7 @@ class ResidentialVisionOverlay(QWidget):
     _test_done = pyqtSignal(str, str)
     _discovery_done = pyqtSignal(str)
     _stream_frame = pyqtSignal(bytes)
+    _stream_dual_frame = pyqtSignal(bytes, bytes)
     _stream_state = pyqtSignal(str)
     _stream_finished = pyqtSignal(str)
 
@@ -53,6 +54,7 @@ class ResidentialVisionOverlay(QWidget):
         self._test_done.connect(self._on_test_done)
         self._discovery_done.connect(self._on_discovery_done)
         self._stream_frame.connect(self._on_stream_frame)
+        self._stream_dual_frame.connect(self._on_stream_dual_frame)
         self._stream_state.connect(self._on_stream_state)
         self._stream_finished.connect(self._on_stream_finished)
 
@@ -99,15 +101,20 @@ class ResidentialVisionOverlay(QWidget):
         live_header.addWidget(self._live_status)
         root.addLayout(live_header)
 
-        self._live_view = QLabel("Selecione uma câmera e pressione AO VIVO")
-        self._live_view.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._live_view.setMinimumHeight(170)
-        self._live_view.setMaximumHeight(250)
-        self._live_view.setStyleSheet(
+        live_views = QHBoxLayout()
+        live_view_style = (
             f"color: {C.TEXT_DIM}; background: rgba(0, 12, 18, 230); "
             f"border: 1px solid {C.BORDER};"
         )
-        root.addWidget(self._live_view)
+        self._live_fixed_view = QLabel("LENTE FIXA\\nAguardando transmissão")
+        self._live_ptz_view = QLabel("LENTE PTZ\\nAguardando transmissão")
+        for view in (self._live_fixed_view, self._live_ptz_view):
+            view.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            view.setMinimumHeight(170)
+            view.setMaximumHeight(250)
+            view.setStyleSheet(live_view_style)
+            live_views.addWidget(view, 1)
+        root.addLayout(live_views)
         live_controls = QHBoxLayout()
         self._live_camera = QComboBox()
         self._live_camera.setMinimumWidth(180)
@@ -274,7 +281,7 @@ class ResidentialVisionOverlay(QWidget):
             self._live_start_btn.setEnabled(False)
             self._live_stop_btn.setEnabled(False)
             self._live_status.setText("TROCANDO CÂMERA…")
-            self._live_view.setText("Encerrando a câmera anterior e conectando à próxima…")
+            self._set_live_message("Encerrando a câmera anterior e conectando à próxima…")
             self._message.setText("Alternando transmissão automaticamente.")
             return
         self._stream_stop = threading.Event()
@@ -283,7 +290,7 @@ class ResidentialVisionOverlay(QWidget):
         self._live_start_btn.setEnabled(False)
         self._live_stop_btn.setEnabled(True)
         self._live_status.setText("CONECTANDO…")
-        self._live_view.setText("Conectando à câmera da rede local…")
+        self._set_live_message("Conectando à câmera da rede local…")
         stop_event = self._stream_stop
 
         def work():
@@ -315,12 +322,30 @@ class ResidentialVisionOverlay(QWidget):
                     now = time.monotonic()
                     if now - last_frame < 0.045:
                         continue
-                    ok, encoded = cv2.imencode(
-                        ".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 78]
+                    dual_frames = (
+                        rv.split_dual_lens_frame(frame)
+                        if cam.get("split_dual_lens", False) else None
                     )
-                    if ok:
-                        self._stream_frame.emit(encoded.tobytes())
-                        last_frame = now
+                    if dual_frames is not None:
+                        fixed_frame, ptz_frame = dual_frames
+                        fixed_ok, fixed_encoded = cv2.imencode(
+                            ".jpg", fixed_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 78]
+                        )
+                        ptz_ok, ptz_encoded = cv2.imencode(
+                            ".jpg", ptz_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 78]
+                        )
+                        if fixed_ok and ptz_ok:
+                            self._stream_dual_frame.emit(
+                                fixed_encoded.tobytes(), ptz_encoded.tobytes()
+                            )
+                            last_frame = now
+                    else:
+                        ok, encoded = cv2.imencode(
+                            ".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 78]
+                        )
+                        if ok:
+                            self._stream_frame.emit(encoded.tobytes())
+                            last_frame = now
             except Exception as exc:
                 failed = True
                 self._stream_state.emit("ERRO: " + rv.redact(str(exc)))
@@ -344,7 +369,7 @@ class ResidentialVisionOverlay(QWidget):
         self._stream_stop.set()
         self._live_stop_btn.setEnabled(False)
         self._live_status.setText("ENCERRANDO…")
-        self._live_view.setText("Transmissão encerrada")
+        self._set_live_message("Transmissão encerrada")
 
     def _on_live_camera_changed(self, _index):
         camera_id = self._live_camera.currentData()
@@ -366,12 +391,38 @@ class ResidentialVisionOverlay(QWidget):
             if not self._stream_failed:
                 self._live_status.setText("OFFLINE")
 
-    def _on_stream_frame(self, data: bytes):
+    def _set_live_message(self, message: str):
+        for view in (self._live_fixed_view, self._live_ptz_view):
+            view.clear()
+            view.setText(message)
+
+    @staticmethod
+    def _load_frame_pixmap(data: bytes):
         pixmap = QPixmap()
-        if not pixmap.loadFromData(data):
+        return pixmap if pixmap.loadFromData(data) else None
+
+    def _on_stream_frame(self, data: bytes):
+        pixmap = self._load_frame_pixmap(data)
+        if pixmap is None:
             return
-        self._live_view.setPixmap(pixmap.scaled(
-            self._live_view.size(), Qt.AspectRatioMode.KeepAspectRatio,
+        self._live_fixed_view.clear()
+        self._live_fixed_view.setText("LENTE FIXA\\nNão separada neste fluxo")
+        self._live_ptz_view.setPixmap(pixmap.scaled(
+            self._live_ptz_view.size(), Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        ))
+
+    def _on_stream_dual_frame(self, fixed_data: bytes, ptz_data: bytes):
+        fixed = self._load_frame_pixmap(fixed_data)
+        ptz = self._load_frame_pixmap(ptz_data)
+        if fixed is None or ptz is None:
+            return
+        self._live_fixed_view.setPixmap(fixed.scaled(
+            self._live_fixed_view.size(), Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        ))
+        self._live_ptz_view.setPixmap(ptz.scaled(
+            self._live_ptz_view.size(), Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         ))
 
@@ -426,6 +477,10 @@ class ResidentialVisionOverlay(QWidget):
             kind.setCurrentIndex(idx)
         enabled = QCheckBox("Câmera habilitada para monitoramento")
         enabled.setChecked(bool((camera or {}).get("enabled", False)))
+        split_lenses = QCheckBox(
+            "Separar duas lentes (somente se o fluxo vier empilhado verticalmente)"
+        )
+        split_lenses.setChecked(bool((camera or {}).get("split_dual_lens", False)))
         form.addRow("Nome", name)
         form.addRow("Endereço IP / host", host)
         form.addRow("Tipo", kind)
@@ -434,6 +489,7 @@ class ResidentialVisionOverlay(QWidget):
         form.addRow("Usuário", username)
         form.addRow("Senha", password)
         form.addRow("", enabled)
+        form.addRow("", split_lenses)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save |
             QDialogButtonBox.StandardButton.Cancel
@@ -459,6 +515,7 @@ class ResidentialVisionOverlay(QWidget):
             "path": path.text().strip() or "/stream",
             "username": username.text().strip(),
             "enabled": enabled.isChecked(),
+            "split_dual_lens": split_lenses.isChecked(),
         }
         if password.text():
             fields["password"] = password.text()

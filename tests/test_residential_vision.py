@@ -115,9 +115,39 @@ def test_onvif_probe_matches_parsing():
     assert rv.parse_probe_matches("<not-xml") == []
 
 
+def test_split_dual_lens_frame_returns_fixed_and_ptz_halves():
+    import numpy as np
+
+    frame = np.zeros((120, 80, 3), dtype=np.uint8)
+    frame[:60, :, :] = 10
+    frame[60:, :, :] = 20
+    fixed, ptz = rv.split_dual_lens_frame(frame)
+    assert fixed.shape == (60, 80, 3)
+    assert ptz.shape == (60, 80, 3)
+    assert int(fixed[0, 0, 0]) == 10
+    assert int(ptz[0, 0, 0]) == 20
+
+    fixed_bottom, ptz_top = rv.split_dual_lens_frame(
+        frame, fixed_position="bottom"
+    )
+    assert int(fixed_bottom[0, 0, 0]) == 20
+    assert int(ptz_top[0, 0, 0]) == 10
+
+
+def test_split_dual_lens_frame_leaves_normal_stream_untouched():
+    import numpy as np
+
+    landscape = np.zeros((80, 120, 3), dtype=np.uint8)
+    square = np.zeros((100, 100, 3), dtype=np.uint8)
+    assert rv.split_dual_lens_frame(landscape) is None
+    assert rv.split_dual_lens_frame(square) is None
+    assert rv.split_dual_lens_frame(None) is None
+
+
 def test_encrypted_config_roundtrip_and_public_view():
     added = rv.add_camera(name="Portão", kind="ip", host="192.168.1.50",
-                          username="admin", password="MinhaSenha@123")
+                          username="admin", password="MinhaSenha@123",
+                          split_dual_lens=True)
     cid = added["id"]
     assert "password" not in added
 
@@ -127,6 +157,7 @@ def test_encrypted_config_roundtrip_and_public_view():
 
     loaded = rv.load_cameras(include_secrets=True)
     assert loaded[0]["password"] == "MinhaSenha@123"
+    assert loaded[0]["split_dual_lens"] is True
     public = rv.public_cameras()
     assert "password" not in public[0]
     assert "password_enc" not in public[0]
@@ -235,6 +266,13 @@ def test_ui_exposes_opt_in_panel():
     assert "rv.load_cameras(include_secrets=True)" in overlay
     assert "rv._open_capture(" in overlay
     assert "self._stream_frame.emit(encoded.tobytes())" in overlay
+    assert "rv.split_dual_lens_frame(frame)" in overlay
+    assert 'if cam.get("split_dual_lens", False) else None' in overlay
+    assert "split_lenses = QCheckBox(" in overlay
+    assert '"split_dual_lens": split_lenses.isChecked()' in overlay
+    assert "self._stream_dual_frame.emit(" in overlay
+    assert "def _on_stream_dual_frame(" in overlay
+    assert "LENTE FIXA" in overlay and "LENTE PTZ" in overlay
     assert "def stop_live(" in overlay
     assert "JarvisResidentialLiveStream" in overlay
     assert "self._pending_camera_id = camera_id" in overlay
