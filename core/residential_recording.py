@@ -36,3 +36,17 @@ def open_mp4_writer(cv2_module, path, frame, fps: float = 20.0):
         writer.release()
         raise RuntimeError("O codec MP4 não pôde iniciar a gravação.")
     return writer
+
+
+def list_recordings(base_dir, limit: int = 100) -> list[Path]:
+    """Return newest local MP4 recordings, bounded to a reasonable history size."""
+    folder = Path(base_dir) / "Recordings"
+    if not folder.is_dir():
+        return []
+    try:
+        maximum = max(1, min(500, int(limit)))
+    except (TypeError, ValueError):
+        maximum = 100
+    files = (path for path in folder.iterdir()
+             if path.is_file() and path.suffix.lower() == ".mp4")
+    return sorted(files, key=lambda path: path.stat().st_mtime, reverse=True)[:maximum]
