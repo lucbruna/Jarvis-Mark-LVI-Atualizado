@@ -64,6 +64,9 @@ class ResidentialVisionOverlay(QWidget):
         self._ptz_controller = None
         self._ptz_thread = None
         self._ptz_camera_id = None
+        # PTZ segue a câmera explicitamente selecionada, não o stream antigo
+        # enquanto a troca assíncrona de transmissão ainda está terminando.
+        self._ptz_target_camera_id = None
         self._ptz_speeds = {"suave": (5, 0.10), "normal": (8, 0.14), "rapido": (22, 0.20)}
         self._test_done.connect(self._on_test_done)
         self._discovery_done.connect(self._on_discovery_done)
@@ -551,6 +554,8 @@ class ResidentialVisionOverlay(QWidget):
         """Open one registered LAN camera stream without blocking the Qt UI."""
         from core import residential_vision as rv
         camera_id = camera_id or self._live_camera.currentData()
+        if camera_id:
+            self._ptz_target_camera_id = str(camera_id)
         # se gravador RTSP está ativo, usa preview por snapshot (fonte única, sem 2ª sessão RTSP)
         try:
             from core.residential_recorder import get_recorder_manager
@@ -734,6 +739,8 @@ class ResidentialVisionOverlay(QWidget):
 
     def _on_live_camera_changed(self, _index):
         camera_id = self._live_camera.currentData()
+        if camera_id:
+            self._ptz_target_camera_id = str(camera_id)
         if camera_id and self._stream_camera_id and camera_id != self._stream_camera_id:
             self.start_live(camera_id)
 
@@ -792,7 +799,11 @@ class ResidentialVisionOverlay(QWidget):
         from core import residential_vision as rv
         from core.residential_ptz import PTZController
 
-        camera_id = self._stream_camera_id or self._live_camera.currentData()
+        camera_id = (
+            self._ptz_target_camera_id
+            or self._stream_camera_id
+            or self._live_camera.currentData()
+        )
         if not camera_id:
             self._message.setText("Selecione uma câmera para usar o controle PTZ.")
             return None
@@ -1177,6 +1188,7 @@ class ResidentialVisionOverlay(QWidget):
                 return
             # Interrompe qualquer movimento anterior antes de trocar o alvo PTZ.
             self.stop_ptz()
+            self._ptz_target_camera_id = str(camera_id)
             index = self._live_camera.findData(camera_id)
             if index < 0:
                 self._message.setText("Câmera não encontrada na lista de controle.")
