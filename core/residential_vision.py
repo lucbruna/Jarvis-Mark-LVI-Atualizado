@@ -1214,6 +1214,13 @@ def cleanup_recordings(max_age_days: int = _RETENTION_DAYS,
             if path.suffix.lower() not in (".jpg", ".jpeg", ".mp4", ".tmp"):
                 continue
             st = path.stat()
+            # O FFmpeg mantém o segmento atual aberto durante a captura.
+            # Não o inclua na limpeza por idade/limite de disco enquanto
+            # seu mtime ainda está recente; isso evita remover um arquivo
+            # ativo em sistemas que permitem unlink de arquivos abertos.
+            active_grace = max(120.0, float(_SEGMENT_SECONDS) * 2.0)
+            if path.parent.name.lower() == "recordings" and now - st.st_mtime < active_grace:
+                continue
             files.append({"path": path, "mtime": st.st_mtime, "size": st.st_size})
         except Exception:
             continue
