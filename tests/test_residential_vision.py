@@ -146,7 +146,8 @@ def test_split_dual_lens_frame_leaves_normal_stream_untouched():
 
 def test_encrypted_config_roundtrip_and_public_view():
     added = rv.add_camera(name="Portão", kind="ip", host="192.168.1.50",
-                          username="admin", password="MinhaSenha@123")
+                          username="admin", password="MinhaSenha@123",
+                          split_dual_lens=True)
     cid = added["id"]
     assert "password" not in added
 
@@ -156,6 +157,7 @@ def test_encrypted_config_roundtrip_and_public_view():
 
     loaded = rv.load_cameras(include_secrets=True)
     assert loaded[0]["password"] == "MinhaSenha@123"
+    assert loaded[0]["split_dual_lens"] is True
     public = rv.public_cameras()
     assert "password" not in public[0]
     assert "password_enc" not in public[0]
@@ -265,6 +267,9 @@ def test_ui_exposes_opt_in_panel():
     assert "rv._open_capture(" in overlay
     assert "self._stream_frame.emit(encoded.tobytes())" in overlay
     assert "rv.split_dual_lens_frame(frame)" in overlay
+    assert 'if cam.get("split_dual_lens", False) else None' in overlay
+    assert "split_lenses = QCheckBox(" in overlay
+    assert '"split_dual_lens": split_lenses.isChecked()' in overlay
     assert "self._stream_dual_frame.emit(" in overlay
     assert "def _on_stream_dual_frame(" in overlay
     assert "LENTE FIXA" in overlay and "LENTE PTZ" in overlay
