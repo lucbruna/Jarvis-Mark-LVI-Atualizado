@@ -83,7 +83,10 @@ def test_livestream_emits_video_and_audio(monkeypatch):
     monkeypatch.setattr(av, "VideoFrame", FakeVideoFrame, raising=False)
     monkeypatch.setattr(av, "AudioFrame", FakeAudioFrame, raising=False)
     monkeypatch.setattr(av.audio, "AudioResampler", FakeResampler, raising=False)
-    import sounddevice as sd
+    try:
+        import sounddevice as sd
+    except Exception as e:
+        pytest.skip(f"sounddevice/PortAudio unavailable: {e}")
     monkeypatch.setattr(sd, "RawOutputStream", lambda **k: FakeAudioOut(), raising=False)
 
     frames = []
