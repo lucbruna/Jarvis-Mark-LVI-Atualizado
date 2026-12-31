@@ -246,10 +246,11 @@ class ResidentialVisionOverlay(QWidget):
         self._refresh_btn = self._action_button("ATUALIZAR", self.refresh)
         self._discover_btn = self._action_button("DESCOBRIR ONVIF", self.discover)
         self._watch_btn = self._action_button("INICIAR VIGILÂNCIA", self.toggle_watch)
+        self._rec_btn = self._action_button("INICIAR GRAVADOR RTSP", self.toggle_recorder)
         self._grid_btn = self._action_button("GRADE 2x2", self.open_grid_view)
         self._cleanup_btn = self._action_button("LIMPAR GRAVAÇÕES", self.cleanup_recordings_now)
         self._open_folder_btn = self._action_button("ABRIR PASTA", self.open_recordings_folder)
-        for b in (self._add_btn, self._refresh_btn, self._discover_btn, self._watch_btn, self._grid_btn, self._cleanup_btn, self._open_folder_btn):
+        for b in (self._add_btn, self._refresh_btn, self._discover_btn, self._watch_btn, self._rec_btn, self._grid_btn, self._cleanup_btn, self._open_folder_btn):
             actions.addWidget(b)
         root.addLayout(actions)
 
@@ -428,6 +429,14 @@ class ResidentialVisionOverlay(QWidget):
         self._watch_btn.setText(
             "DESLIGAR VIGILÂNCIA" if monitor.running else "INICIAR VIGILÂNCIA"
         )
+        try:
+            from core.residential_recorder import get_recorder_manager
+            rst = get_recorder_manager().status()
+            rec_running = any(v.get('running') for v in rst.values()) if rst else False
+            if hasattr(self, '_rec_btn'):
+                self._rec_btn.setText('PARAR GRAVADOR RTSP' if rec_running else 'INICIAR GRAVADOR RTSP')
+        except Exception:
+            pass
         self._update_ptz_buttons()
 
         if not cameras:
@@ -475,6 +484,12 @@ class ResidentialVisionOverlay(QWidget):
 
     def start_live(self, camera_id=None):
         """Open one registered LAN camera stream without blocking the Qt UI."""
+        # pausa gravador RTSP da câmera para evitar disputa de sessão RTSP
+        try:
+            from core.residential_recorder import get_recorder_manager
+            get_recorder_manager().stop_camera(str(camera_id or self._live_camera.currentData() or ''))
+        except Exception:
+            pass
         from core import residential_vision as rv
 
         camera_id = camera_id or self._live_camera.currentData()
@@ -1186,6 +1201,22 @@ class ResidentialVisionOverlay(QWidget):
             button.setEnabled(True)
             button.setText("TESTAR")
         self._message.setText(message)
+        self.refresh()
+
+    def toggle_recorder(self):
+        try:
+            from core.residential_recorder import get_recorder_manager
+            mgr = get_recorder_manager()
+            st = mgr.status()
+            running = any(v.get('running') for v in st.values()) if st else False
+            if running:
+                mgr.stop_all()
+                self._message.setText('Gravador RTSP 24/7 parado.')
+            else:
+                mgr.start_all()
+                self._message.setText('Gravador RTSP 24/7 iniciado (segmentos com audio/FPS real quando suportado).')
+        except Exception as e:
+            self._message.setText(f'Falha no gravador RTSP: {e}')
         self.refresh()
 
     def discover(self):
