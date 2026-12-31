@@ -236,16 +236,21 @@ class ResidentialVisionOverlay(QWidget):
         self._message.setFont(hud_font(8))
         self._message.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
         root.addWidget(self._message)
+        self._storage_label = QLabel("")
+        self._storage_label.setFont(hud_font(7))
+        self._storage_label.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        root.addWidget(self._storage_label)
 
         actions = QHBoxLayout()
         self._add_btn = self._action_button("+ ADICIONAR", self.add_camera)
         self._refresh_btn = self._action_button("ATUALIZAR", self.refresh)
         self._discover_btn = self._action_button("DESCOBRIR ONVIF", self.discover)
         self._watch_btn = self._action_button("INICIAR VIGILÂNCIA", self.toggle_watch)
-        actions.addWidget(self._add_btn)
-        actions.addWidget(self._refresh_btn)
-        actions.addWidget(self._discover_btn)
-        actions.addWidget(self._watch_btn)
+        self._grid_btn = self._action_button("GRADE 2x2", self.open_grid_view)
+        self._cleanup_btn = self._action_button("LIMPAR GRAVAÇÕES", self.cleanup_recordings_now)
+        self._open_folder_btn = self._action_button("ABRIR PASTA", self.open_recordings_folder)
+        for b in (self._add_btn, self._refresh_btn, self._discover_btn, self._watch_btn, self._grid_btn, self._cleanup_btn, self._open_folder_btn):
+            actions.addWidget(b)
         root.addLayout(actions)
 
         events_title = QLabel("EVENTOS / GRAVAÇÕES (timeline)")
@@ -289,10 +294,16 @@ class ResidentialVisionOverlay(QWidget):
             subtitle, line, self._message, self._camera_scroll,
             self._live_camera, self._live_start_btn, self._live_stop_btn,
             self._add_btn, self._refresh_btn, self._discover_btn, self._watch_btn,
+            self._grid_btn, self._cleanup_btn, self._open_folder_btn,
+            self._storage_label,
             events_title, self._events_list, self._event_camera_filter, self._event_kind_filter,
             self._ev_refresh_btn, self._ev_open_clip_btn, self._ev_open_snap_btn, self._ev_export_btn, self._ev_play_btn,
         ]
 
+        self._events_timer = QTimer(self)
+        self._events_timer.setInterval(10000)
+        self._events_timer.timeout.connect(self._tick_events)
+        self._events_timer.start()
         self.refresh()
         self.refresh_events()
 
@@ -787,6 +798,45 @@ class ResidentialVisionOverlay(QWidget):
             self._live_start_btn.setEnabled(True)
             self._live_stop_btn.setEnabled(False)
 
+    def _tick_events(self):
+        try:
+            if self.isVisible():
+                self.refresh_events()
+        except Exception:
+            pass
+
+    def _update_storage_label(self):
+        try:
+            from core import residential_vision as rv
+            root = rv.SNAPSHOT_DIR
+            total = 0
+            count = 0
+            if root.exists():
+                for p in root.rglob('*'):
+                    if p.is_file() and p.suffix.lower() in ('.jpg','.jpeg','.mp4'):
+                        try:
+                            total += p.stat().st_size
+                            count += 1
+                        except Exception:
+                            pass
+            gb = total / (1024**3)
+            self._storage_label.setText(f"Armazenamento: {count} arquivo(s) | {gb:.2f} GB | {root}")
+        except Exception:
+            pass
+
+    def open_recordings_folder(self):
+        import os, subprocess
+        from core import residential_vision as rv
+        path = str(rv.SNAPSHOT_DIR)
+        try:
+            os.makedirs(path, exist_ok=True)
+            os.startfile(path)
+        except Exception:
+            try:
+                subprocess.Popen(['explorer', path])
+            except Exception as e:
+                self._message.setText(f'Nao foi possivel abrir a pasta: {e}')
+
     def refresh_events(self):
         from core import residential_vision as rv
         from PyQt6.QtWidgets import QListWidgetItem
@@ -822,6 +872,8 @@ class ResidentialVisionOverlay(QWidget):
                     'clip_path': rec.get('path', ''),
                 })
                 self._events_list.addItem(item)
+
+        self._update_storage_label()
 
     def _selected_event(self):
         item = self._events_list.currentItem()
