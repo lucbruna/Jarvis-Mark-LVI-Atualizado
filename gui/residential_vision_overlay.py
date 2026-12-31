@@ -1158,6 +1158,8 @@ class ResidentialVisionOverlay(QWidget):
             """Seleciona a câmera do painel para os controles PTZ do dashboard."""
             if not camera_id:
                 return
+            # Interrompe qualquer movimento anterior antes de trocar o alvo PTZ.
+            self.stop_ptz()
             index = self._live_camera.findData(camera_id)
             if index < 0:
                 self._message.setText("Câmera não encontrada na lista de controle.")
