@@ -1219,6 +1219,24 @@ def cleanup_recordings(max_age_days: int = _RETENTION_DAYS,
     return {"deleted": deleted, "freed_bytes": freed}
 
 
+def find_recording_for_event(camera_id: str, ts: float, window_s: float = 600.0) -> str:
+    """Best-effort: encontra segmento MP4 da câmera próximo ao timestamp do evento."""
+    cid = str(camera_id or "")
+    if not cid:
+        return ""
+    best = ""
+    best_dist = None
+    for rec in list_recordings(camera_id=cid, limit=200):
+        mtime = float(rec.get("mtime") or 0.0)
+        dist = abs(mtime - float(ts))
+        if dist > window_s:
+            continue
+        if best_dist is None or dist < best_dist:
+            best = str(rec.get("path") or "")
+            best_dist = dist
+    return best
+
+
 def list_recordings(camera_id: str = "", limit: int = 100) -> list[dict]:
     """Lista segmentos/clipes recentes (mais novo primeiro)."""
     root = SNAPSHOT_DIR
@@ -1541,6 +1559,13 @@ class ResidentialMonitor:
         err = ""
         saved = event
         try:
+            if event.get("kind") in ("motion", "person") and not event.get("recording_path"):
+                try:
+                    rp = find_recording_for_event(str(event.get("camera_id") or ""), float(event.get("ts") or time.time()))
+                    if rp:
+                        event["recording_path"] = rp
+                except Exception:
+                    pass
             saved = record_event(event)
             event.update(saved)
         except Exception as e:

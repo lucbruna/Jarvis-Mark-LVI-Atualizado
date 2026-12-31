@@ -870,8 +870,9 @@ class ResidentialVisionOverlay(QWidget):
             cam = str(ev.get('camera_name') or ev.get('camera_id') or 'camera')
             when = str(ev.get('time') or '')
             clip = ' [CLIP]' if ev.get('clip_path') else ''
+            rec = ' [REC]' if ev.get('recording_path') else ''
             snap = ' [FOTO]' if ev.get('snapshot') else ''
-            label = f"{when}  {cam}  {kind}{snap}{clip}"
+            label = f"{when}  {cam}  {kind}{snap}{clip}{rec}"
             item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, ev)
             self._events_list.addItem(item)
@@ -909,7 +910,7 @@ class ResidentialVisionOverlay(QWidget):
 
     def open_selected_clip(self):
         ev = self._selected_event() or {}
-        path = str(ev.get('clip_path') or '') or str(ev.get('snapshot') or '')
+        path = str(ev.get('clip_path') or ev.get('recording_path') or ev.get('snapshot') or '')
         self._open_path(path)
 
     def open_selected_snapshot(self):
