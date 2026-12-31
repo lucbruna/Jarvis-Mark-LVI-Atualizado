@@ -1317,8 +1317,13 @@ class ResidentialVisionOverlay(QWidget):
                 return
             # Evita nove sessões RTSP simultâneas: fallback direto fica limitado a duas.
             if dlg._fallback_count >= 2:
-                entry["status"].setText("SEM FRAME — ative o monitor/gravador")
-                entry["view"].setText("Aguardando frame compartilhado para poupar CPU e conexões.")
+                # Evita tentar iniciar o mesmo fallback a cada ciclo de 1,5 s.
+                # A tile volta a tentar quando o atraso expirar e uma vaga liberar.
+                entry["retry_at"] = time.monotonic() + 5.0
+                entry["status"].setText("AGUARDANDO VAGA RTSP")
+                entry["view"].setText(
+                    "Limite de duas conexões extras atingido. Nova tentativa em 5 segundos."
+                )
                 return
             dlg._live_started.add(cid)
             dlg._fallback_count += 1
