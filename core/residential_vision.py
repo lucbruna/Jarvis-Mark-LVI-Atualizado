@@ -1680,15 +1680,32 @@ class ResidentialMonitor:
                             self._release_entry(entry)
                         ok, frame = True, hub.get("bgr")
                     elif rec.get("running"):
-                        # gravador já está lendo o RTSP; não abrir captura paralela
+                        # gravador já está lendo o RTSP; não abrir captura paralela.
+                        # Tenta usar snapshot gerado pelo ffmpeg para detecção (sem 2ª conexão).
                         if entry.get("cap") is not None:
                             self._release_entry(entry)
+                        frame = None
+                        ok = False
+                        try:
+                            safe = re.sub(r'[^a-zA-Z0-9_-]', '_', str(cid))[:24]
+                            latest = RECORDINGS_DIR / f"{safe}_latest.jpg"
+                            if latest.exists() and (time.time() - latest.stat().st_mtime) < 10:
+                                import cv2 as _cv2
+                                data = latest.read_bytes()
+                                if data:
+                                    import numpy as _np
+                                    arr = _np.frombuffer(data, dtype=_np.uint8)
+                                    frame = _cv2.imdecode(arr, _cv2.IMREAD_COLOR)
+                                    ok = frame is not None
+                        except Exception:
+                            ok, frame = False, None
                         self._status[cid] = {
                             "name": cam.get("name", ""), "state": "recording",
                             "retry_in": 0.0,
                         }
                         self._online.add(cid)
-                        continue
+                        if not ok or frame is None:
+                            continue
                     else:
                         if now < entry["next_try"]:
                             self._status[cid] = {

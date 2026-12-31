@@ -105,13 +105,13 @@ class RTSPRecorder:
         # ffmpeg segment pattern
         pattern = str(RECORDINGS_DIR / f"{safe}_%Y%m%d_%H%M%S.mp4")
         ff = _ffmpeg_bin()
+        latest = str(RECORDINGS_DIR / f"{safe}_latest.jpg")
         cmd = [
             ff, "-hide_banner", "-loglevel", "warning",
             "-rtsp_transport", "tcp",
             "-stimeout", "5000000",
             "-i", url,
-            "-map", "0",
-            "-c", "copy",
+            "-map", "0", "-c", "copy",
             "-movflags", "+faststart",
             "-f", "segment",
             "-segment_time", str(self.segment_seconds),
@@ -119,6 +119,11 @@ class RTSPRecorder:
             "-strftime", "1",
             "-reset_timestamps", "1",
             pattern,
+            "-map", "0:v:0", "-an",
+            "-vf", "fps=1/2,scale=640:-2",
+            "-q:v", "4",
+            "-update", "1",
+            latest,
         ]
         return cmd
 
