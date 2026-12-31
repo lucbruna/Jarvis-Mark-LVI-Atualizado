@@ -1184,6 +1184,50 @@ class ResidentialVisionOverlay(QWidget):
                 ". Use os controles de movimento no painel principal."
             )
 
+        def assign_camera(entry, camera_id):
+            """Reatribui uma câmera a um quadrante sem duplicar streams."""
+            camera_id = str(camera_id or "")
+            if camera_id and any(
+                other is not entry and other.get("id") == camera_id
+                for other in dlg._tiles
+            ):
+                selector = entry["selector"]
+                selector.blockSignals(True)
+                selector.setCurrentIndex(selector.findData(entry["id"]))
+                selector.blockSignals(False)
+                self._message.setText("Essa câmera já está em outro quadrante.")
+                return
+
+            old_id = entry.get("id", "")
+            if old_id and old_id != camera_id:
+                old_stream = dlg._fallback_by_camera.pop(old_id, None)
+                if old_stream is not None:
+                    stop_stream_async(old_stream)
+                    try:
+                        dlg._streams.remove(old_stream)
+                    except ValueError:
+                        pass
+                    dlg._fallback_count = max(0, dlg._fallback_count - 1)
+                dlg._live_started.discard(old_id)
+
+            camera = next(
+                (item for item in cams if str(item.get("id") or "") == camera_id),
+                None,
+            )
+            entry["camera"] = camera
+            entry["id"] = camera_id
+            entry["name"].setText(
+                str(camera.get("name") or camera.get("host") or "Câmera")
+                if camera else "Slot disponível — selecione uma câmera"
+            )
+            entry["status"].setText("AGUARDANDO SINAL" if camera else "SEM CÂMERA")
+            entry["view"].setPixmap(QPixmap())
+            entry["view"].setText(
+                "Conectando..." if camera else "Selecione uma câmera neste quadrante."
+            )
+            entry["retry_at"] = 0.0
+            entry["ptz_button"].setEnabled(bool(camera))
+
         def rebuild_tiles():
             while grid.count():
                 item = grid.takeAt(0)
@@ -1192,17 +1236,16 @@ class ResidentialVisionOverlay(QWidget):
                     widget.deleteLater()
             dlg._tiles.clear()
             count = int(layout_choice.currentData() or 4)
-            visible = cams[:count]
             columns = 1 if count == 1 else (2 if count in (2, 4) else 3)
+            initial = cams[:count]
+            stop_fallbacks()
             for index in range(count):
-                if index < len(visible):
-                    cam = visible[index]
-                    title_text = str(cam.get("name") or cam.get("host") or "Câmera")
-                    cid = str(cam.get("id") or "")
-                else:
-                    cam = None
-                    cid = ""
-                    title_text = "Slot disponível — cadastre outra câmera"
+                cam = initial[index] if index < len(initial) else None
+                cid = str(cam.get("id") or "") if cam else ""
+                title_text = (
+                    str(cam.get("name") or cam.get("host") or "Câmera")
+                    if cam else "Slot disponível — selecione uma câmera"
+                )
                 tile = QFrame()
                 tile.setStyleSheet("QFrame { background: #06131a; border: 1px solid #183845; }")
                 box = QVBoxLayout(tile)
@@ -1210,34 +1253,54 @@ class ResidentialVisionOverlay(QWidget):
                 name = QLabel(title_text)
                 name.setFont(hud_font(8, QFont.Weight.Bold))
                 name.setStyleSheet(f"color: {C.ACC}; background: transparent; border: none;")
+                selector = QComboBox()
+                selector.addItem("— Selecionar câmera —", "")
+                for available in cams:
+                    available_id = str(available.get("id") or "")
+                    if available_id:
+                        selector.addItem(
+                            str(available.get("name") or available.get("host") or "Câmera"),
+                            available_id,
+                        )
+                selector.setCurrentIndex(selector.findData(cid))
                 status = QLabel("AGUARDANDO SINAL" if cam else "SEM CÂMERA")
                 status.setStyleSheet("color: #7fb3c9; background: transparent; border: none;")
-                view = QLabel("Conectando..." if cam else "Cadastre uma câmera para preencher este painel.")
+                view = QLabel(
+                    "Conectando..." if cam else "Selecione uma câmera neste quadrante."
+                )
                 view.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 view.setMinimumSize(220, 150)
-                view.setStyleSheet("background: #03090d; color: #7fb3c9; border: 1px solid #183845;")
+                view.setStyleSheet(
+                    "background: #03090d; color: #7fb3c9; border: 1px solid #183845;"
+                )
                 box.addWidget(name)
+                box.addWidget(selector)
                 box.addWidget(status)
                 box.addWidget(view, 1)
-                if cam:
-                    ptz_button = QPushButton("USAR PTZ DESTA CÂMERA")
-                    ptz_button.setFixedHeight(26)
-                    ptz_button.setStyleSheet(
-                        f"QPushButton {{ color: {C.PRI}; background: #0a202a; "
-                        f"border: 1px solid {C.BORDER}; padding: 3px 8px; }}"
-                        f"QPushButton:hover {{ border-color: {C.PRI}; }}"
+                entry = {
+                    "camera": cam, "id": cid, "name": name, "selector": selector,
+                    "view": view, "status": status, "retry_at": 0.0,
+                }
+                dlg._tiles.append(entry)
+                selector.currentIndexChanged.connect(
+                    lambda _index, target=entry: assign_camera(
+                        target, target["selector"].currentData()
                     )
-                    ptz_button.clicked.connect(
-                        lambda _checked=False, camera_id=cid: select_ptz_camera(camera_id)
-                    )
-                    box.addWidget(ptz_button)
+                )
+                ptz_button = QPushButton("USAR PTZ DESTA CÂMERA")
+                ptz_button.setFixedHeight(26)
+                ptz_button.setEnabled(bool(cam))
+                ptz_button.setStyleSheet(
+                    f"QPushButton {{ color: {C.PRI}; background: #0a202a; "
+                    f"border: 1px solid {C.BORDER}; padding: 3px 8px; }}"
+                    f"QPushButton:hover {{ border-color: {C.PRI}; }}"
+                )
+                ptz_button.clicked.connect(
+                    lambda _checked=False, target=entry: select_ptz_camera(target["id"])
+                )
+                entry["ptz_button"] = ptz_button
+                box.addWidget(ptz_button)
                 grid.addWidget(tile, index // columns, index % columns)
-                if cam:
-                    dlg._tiles.append({
-                        "camera": cam, "id": cid, "view": view, "status": status,
-                        "retry_at": 0.0,
-                    })
-            stop_fallbacks()
 
         def start_fallback(entry):
             cam = entry["camera"]
@@ -1285,6 +1348,8 @@ class ResidentialVisionOverlay(QWidget):
                     pass
                 for entry in dlg._tiles:
                     cam, cid, lbl = entry["camera"], entry["id"], entry["view"]
+                    if cam is None or not cid:
+                        continue
                     stream = dlg._fallback_by_camera.get(cid)
                     if stream is not None and not stream.running:
                         dlg._fallback_by_camera.pop(cid, None)
