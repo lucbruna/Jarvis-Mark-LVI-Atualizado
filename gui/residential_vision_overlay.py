@@ -309,6 +309,8 @@ class ResidentialVisionOverlay(QWidget):
 
         def work():
             cap = None
+            writer = None
+            saved_path = None
             failed = False
             try:
                 cam = next(
@@ -336,6 +338,22 @@ class ResidentialVisionOverlay(QWidget):
                     now = time.monotonic()
                     if now - last_frame < 0.045:
                         continue
+                    if self._record_start.is_set() and writer is None:
+                        self._record_start.clear()
+                        from core import residential_recording as recording
+                        saved_path = recording.recording_path(rv.SNAPSHOT_DIR, camera_id)
+                        fps = cap.get(cv2.CAP_PROP_FPS)
+                        writer = recording.open_mp4_writer(
+                            cv2, saved_path, frame, fps=fps
+                        )
+                        self._record_state.emit("GRAVANDO")
+                    if self._record_stop.is_set() and writer is not None:
+                        self._record_stop.clear()
+                        writer.release()
+                        writer = None
+                        self._record_state.emit("SALVO:" + str(saved_path))
+                    if writer is not None:
+                        writer.write(frame)
                     dual_frames = (
                         rv.split_dual_lens_frame(frame)
                         if cam.get("split_dual_lens", False) else None
@@ -364,6 +382,13 @@ class ResidentialVisionOverlay(QWidget):
                 failed = True
                 self._stream_state.emit("ERRO: " + rv.redact(str(exc)))
             finally:
+                if writer is not None:
+                    try:
+                        writer.release()
+                    except Exception:
+                        pass
+                    if saved_path is not None:
+                        self._record_state.emit("SALVO:" + str(saved_path))
                 if cap is not None:
                     try:
                         cap.release()
