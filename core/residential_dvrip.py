@@ -59,7 +59,7 @@ def encode_packet(message_id: int, payload, session: int = 0,
         raise DVRIPError("Pacote DVRIP excede o limite permitido.")
     header = bytearray(HEADER_SIZE)
     header[0] = 0xFF
-    header[1] = 0x00
+    header[1] = 0x01
     header[4:8] = int(session).to_bytes(4, "little", signed=False)
     header[8:12] = int(sequence).to_bytes(4, "little", signed=False)
     header[14:16] = int(message_id).to_bytes(2, "little", signed=False)
@@ -68,7 +68,7 @@ def encode_packet(message_id: int, payload, session: int = 0,
 
 
 def decode_packet(header: bytes, payload: bytes) -> dict:
-    if len(header) != HEADER_SIZE or header[0] != 0xFF:
+    if len(header) != HEADER_SIZE or header[0] != 0xFF or header[1] != 0x01:
         raise DVRIPError("Resposta DVRIP inválida.")
     length = int.from_bytes(header[16:20], "little")
     if length != len(payload) or length > MAX_PAYLOAD:
@@ -118,7 +118,7 @@ class DVRIPPTZClient:
         if length > MAX_PAYLOAD:
             raise DVRIPError("Resposta DVRIP excedeu o limite permitido.")
         packet = decode_packet(header, self._recv_exact(length))
-        if packet["message_id"] not in (message_id + 1, message_id):
+        if packet["message_id"] != message_id + 1:
             raise DVRIPError("A câmera respondeu com um comando DVRIP inesperado.")
         try:
             body = json.loads(packet["payload"].rstrip(b"\0\r\n").decode("utf-8")) if packet["payload"] else {}
