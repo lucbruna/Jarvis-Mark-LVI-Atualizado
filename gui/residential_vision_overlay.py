@@ -338,6 +338,10 @@ class ResidentialVisionOverlay(QWidget):
                     now = time.monotonic()
                     if now - last_frame < 0.045:
                         continue
+                    if self._record_stop.is_set() and writer is None:
+                        self._record_start.clear()
+                        self._record_stop.clear()
+                        self._record_state.emit("CANCELADA")
                     if self._record_start.is_set() and writer is None:
                         self._record_start.clear()
                         from core import residential_recording as recording
@@ -380,6 +384,7 @@ class ResidentialVisionOverlay(QWidget):
                             last_frame = now
             except Exception as exc:
                 failed = True
+                self._record_state.emit("ERRO:" + rv.redact(str(exc)))
                 self._stream_state.emit("ERRO: " + rv.redact(str(exc)))
             finally:
                 if writer is not None:
@@ -427,6 +432,13 @@ class ResidentialVisionOverlay(QWidget):
             self._recording_requested = False
             self._record_btn.setText("● GRAVAR")
             self._message.setText("Vídeo salvo em: " + state[6:])
+        elif state == "CANCELADA" or state.startswith("ERRO:"):
+            self._recording_requested = False
+            self._record_btn.setText("● GRAVAR")
+            self._message.setText(
+                "Gravação cancelada." if state == "CANCELADA"
+                else "Falha na gravação: " + state[5:]
+            )
 
     def stop_live(self):
         self._pending_camera_id = None
