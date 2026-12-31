@@ -621,6 +621,7 @@ def _normalize(cam: dict) -> dict:
         "username": username,
         "password": password,
         "enabled": _as_bool(cam.get("enabled", False)),
+        "split_dual_lens": _as_bool(cam.get("split_dual_lens", False)),
         "detect_motion": _as_bool(cam.get("detect_motion", True)),
         "detect_person": _as_bool(cam.get("detect_person", True)),
         "cooldown_s": float(cam.get("cooldown_s") or _DEFAULT_COOLDOWN),
