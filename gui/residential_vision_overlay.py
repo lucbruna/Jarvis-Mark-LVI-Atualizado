@@ -30,6 +30,7 @@ class ResidentialVisionOverlay(QWidget):
     _stream_dual_frame = pyqtSignal(bytes, bytes)
     _stream_state = pyqtSignal(str)
     _stream_finished = pyqtSignal(str)
+    _record_state = pyqtSignal(str)
 
     _OW = 620
     _OH = 520
@@ -51,12 +52,16 @@ class ResidentialVisionOverlay(QWidget):
         self._stream_camera_id = None
         self._pending_camera_id = None
         self._stream_failed = False
+        self._record_start = threading.Event()
+        self._record_stop = threading.Event()
+        self._recording_requested = False
         self._test_done.connect(self._on_test_done)
         self._discovery_done.connect(self._on_discovery_done)
         self._stream_frame.connect(self._on_stream_frame)
         self._stream_dual_frame.connect(self._on_stream_dual_frame)
         self._stream_state.connect(self._on_stream_state)
         self._stream_finished.connect(self._on_stream_finished)
+        self._record_state.connect(self._on_record_state)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
@@ -125,10 +130,12 @@ class ResidentialVisionOverlay(QWidget):
         self._live_camera.currentIndexChanged.connect(self._on_live_camera_changed)
         self._live_start_btn = self._action_button("▶ AO VIVO", self.start_live)
         self._live_stop_btn = self._action_button("■ PARAR", self.stop_live)
+        self._record_btn = self._action_button("● GRAVAR", self.toggle_recording)
         self._live_stop_btn.setEnabled(False)
         live_controls.addWidget(self._live_camera, 1)
         live_controls.addWidget(self._live_start_btn)
         live_controls.addWidget(self._live_stop_btn)
+        live_controls.addWidget(self._record_btn)
         root.addLayout(live_controls)
 
         self._summary = QLabel("Carregando câmeras…")
@@ -277,6 +284,9 @@ class ResidentialVisionOverlay(QWidget):
             if self._stream_camera_id == camera_id:
                 return
             self._pending_camera_id = camera_id
+            self._record_stop.set()
+            self._recording_requested = False
+            self._record_btn.setText("● GRAVAR")
             self._stream_stop.set()
             self._live_start_btn.setEnabled(False)
             self._live_stop_btn.setEnabled(False)
@@ -285,6 +295,10 @@ class ResidentialVisionOverlay(QWidget):
             self._message.setText("Alternando transmissão automaticamente.")
             return
         self._stream_stop = threading.Event()
+        self._record_start.clear()
+        self._record_stop.clear()
+        self._recording_requested = False
+        self._record_btn.setText("● GRAVAR")
         self._stream_camera_id = camera_id
         self._stream_failed = False
         self._live_start_btn.setEnabled(False)
