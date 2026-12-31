@@ -93,6 +93,7 @@ def test_livestream_emits_video_and_audio(monkeypatch):
     monkeypatch.setattr(av, "VideoFrame", FakeVideoFrame, raising=False)
     monkeypatch.setattr(av, "AudioFrame", FakeAudioFrame, raising=False)
     monkeypatch.setattr(av.audio, "AudioResampler", FakeResampler, raising=False)
+    monkeypatch.setattr(av, "AudioResampler", FakeResampler, raising=False)
 
     # Test the audio pipeline without requiring native PortAudio or a device.
     fake_sd = types.ModuleType("sounddevice")
