@@ -1130,6 +1130,7 @@ class ResidentialVisionOverlay(QWidget):
         dlg._sigs = []
         dlg._tiles = []
         dlg._live_started = set()
+        dlg._fallback_by_camera = {}
         dlg._fallback_count = 0
 
         class _Sig(QObject):
@@ -1152,6 +1153,7 @@ class ResidentialVisionOverlay(QWidget):
             dlg._streams.clear()
             dlg._sigs.clear()
             dlg._live_started.clear()
+            dlg._fallback_by_camera.clear()
             dlg._fallback_count = 0
 
         def select_ptz_camera(camera_id):
@@ -1223,13 +1225,18 @@ class ResidentialVisionOverlay(QWidget):
                     box.addWidget(ptz_button)
                 grid.addWidget(tile, index // columns, index % columns)
                 if cam:
-                    dlg._tiles.append({"camera": cam, "id": cid, "view": view, "status": status})
+                    dlg._tiles.append({
+                        "camera": cam, "id": cid, "view": view, "status": status,
+                        "retry_at": 0.0,
+                    })
             stop_fallbacks()
 
         def start_fallback(entry):
             cam = entry["camera"]
             cid = entry["id"]
             if cid in dlg._live_started:
+                return
+            if time.monotonic() < float(entry.get("retry_at") or 0.0):
                 return
             # Evita nove sessões RTSP simultâneas: fallback direto fica limitado a duas.
             if dlg._fallback_count >= 2:
@@ -1249,10 +1256,15 @@ class ResidentialVisionOverlay(QWidget):
                     camera_id=cid, audio=False, fps=2.0, max_width=480,
                 )
                 dlg._streams.append(stream)
+                dlg._fallback_by_camera[cid] = stream
                 stream.start()
                 entry["status"].setText("RTSP DIRETO — fallback")
             except Exception as exc:
-                entry["status"].setText("FALHA DE CONEXÃO")
+                dlg._live_started.discard(cid)
+                dlg._fallback_count = max(0, dlg._fallback_count - 1)
+                dlg._fallback_by_camera.pop(cid, None)
+                entry["retry_at"] = time.monotonic() + 8.0
+                entry["status"].setText("FALHA DE CONEXÃO — nova tentativa em 8 s")
                 entry["view"].setText(rv.redact(str(exc)))
 
         def tick():
@@ -1265,6 +1277,21 @@ class ResidentialVisionOverlay(QWidget):
                     pass
                 for entry in dlg._tiles:
                     cam, cid, lbl = entry["camera"], entry["id"], entry["view"]
+                    stream = dlg._fallback_by_camera.get(cid)
+                    if stream is not None and not stream.running:
+                        dlg._fallback_by_camera.pop(cid, None)
+                        dlg._live_started.discard(cid)
+                        dlg._fallback_count = max(0, dlg._fallback_count - 1)
+                        try:
+                            dlg._streams.remove(stream)
+                        except ValueError:
+                            pass
+                        error = str(getattr(stream, "status", "") or "")
+                        entry["status"].setText(
+                            "SINAL PERDIDO — reconectando" if not error else rv.redact(error)
+                        )
+                        lbl.setText("Conexão encerrada. Nova tentativa em 5 segundos...")
+                        entry["retry_at"] = time.monotonic() + 5.0
                     safe = re.sub(r"[^a-zA-Z0-9_-]", "_", cid)[:24]
                     jpeg = None
                     try:
