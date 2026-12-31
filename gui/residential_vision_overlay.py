@@ -562,8 +562,12 @@ class ResidentialVisionOverlay(QWidget):
         # pausa gravador RTSP da câmera para evitar disputa de sessão RTSP
         try:
             from core.residential_recorder import get_recorder_manager
-            get_recorder_manager().stop_camera(str(camera_id or ''))
+            mgr = get_recorder_manager()
+            st = mgr.status().get(str(camera_id or ''), {})
+            self._rec_paused_for_live = str(camera_id or '') if st.get('running') else None
+            mgr.stop_camera(str(camera_id or ''))
         except Exception:
+            self._rec_paused_for_live = None
             pass
         if not camera_id:
             self._message.setText("Cadastre ou selecione uma câmera primeiro.")
@@ -708,8 +712,10 @@ class ResidentialVisionOverlay(QWidget):
         try:
             from core.residential_recorder import get_recorder_manager
             mgr = get_recorder_manager()
-            if getattr(self, '_rec_btn', None) and 'PARAR' in self._rec_btn.text():
-                mgr.start_all()
+            paused = getattr(self, '_rec_paused_for_live', None)
+            if paused:
+                mgr.start_camera(str(paused))
+            self._rec_paused_for_live = None
         except Exception:
             pass
         self._pending_camera_id = None
