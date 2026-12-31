@@ -1626,6 +1626,14 @@ class ResidentialMonitor:
                             self._release_entry(self._captures.pop(cid))
                             self._online.discard(cid)
                             self._status.pop(cid, None)
+                # Se gravador RTSP estiver ativo, evita abrir 2ª conexão RTSP (iCSee 1-sessão).
+                recorder_status = {}
+                try:
+                    from core.residential_recorder import get_recorder_manager
+                    recorder_status = get_recorder_manager().status()
+                except Exception:
+                    recorder_status = {}
+
                 for cid, cam in enabled.items():
                     if self._stop.is_set() or self._pause.is_set():
                         break
@@ -1638,6 +1646,17 @@ class ResidentialMonitor:
                         entry = {"cap": None, "url": url, "next_try": 0.0,
                                  "failures": 0}
                         self._captures[cid] = entry
+                    rec = recorder_status.get(cid) or {}
+                    if rec.get("running"):
+                        # gravador já está lendo o RTSP; não abrir captura paralela
+                        if entry.get("cap") is not None:
+                            self._release_entry(entry)
+                        self._status[cid] = {
+                            "name": cam.get("name", ""), "state": "recording",
+                            "retry_in": 0.0,
+                        }
+                        self._online.add(cid)
+                        continue
                     if now < entry["next_try"]:
                         self._status[cid] = {
                             "name": cam.get("name", ""), "state": "offline",
