@@ -91,6 +91,7 @@ class RTSPRecorder:
             except Exception:
                 try:
                     proc.kill()
+                    proc.wait(timeout=max(1.0, timeout))
                 except Exception:
                     pass
         th = self._thread
@@ -141,7 +142,8 @@ class RTSPRecorder:
             try:
                 cam = resolve_camera(self.camera_id)
                 if not cam or not cam.get("enabled", True):
-                    time.sleep(5.0)
+                    if self._stop.wait(5.0):
+                        break
                     continue
                 cmd = self._build_cmd(cam)
                 creationflags = 0
@@ -202,11 +204,13 @@ class RTSPRecorder:
                     cleanup_recordings()
                 except Exception:
                     pass
-                time.sleep(backoff)
+                if self._stop.wait(backoff):
+                    break
                 backoff = min(30.0, backoff * 1.7)
             except Exception as e:
                 self._last_error = redact(str(e))[:300]
-                time.sleep(backoff)
+                if self._stop.wait(backoff):
+                    break
                 backoff = min(30.0, backoff * 1.7)
             finally:
                 if proc is not None and proc.poll() is None:
@@ -216,6 +220,7 @@ class RTSPRecorder:
                     except Exception:
                         try:
                             proc.kill()
+                            proc.wait(timeout=3)
                         except Exception:
                             pass
                 if proc is not None and getattr(proc, "stderr", None) is not None:
