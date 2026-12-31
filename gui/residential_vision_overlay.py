@@ -1144,12 +1144,20 @@ class ResidentialVisionOverlay(QWidget):
                                      Qt.TransformationMode.FastTransformation))
             return True
 
+        def stop_stream_async(stream):
+            """Never wait for RTSP teardown on the Qt/UI thread."""
+            try:
+                threading.Thread(
+                    target=stream.stop,
+                    name="JarvisCameraStreamStop",
+                    daemon=True,
+                ).start()
+            except Exception:
+                pass
+
         def stop_fallbacks():
             for st in list(dlg._streams):
-                try:
-                    st.stop()
-                except Exception:
-                    pass
+                stop_stream_async(st)
             dlg._streams.clear()
             dlg._sigs.clear()
             dlg._live_started.clear()
@@ -1309,10 +1317,7 @@ class ResidentialVisionOverlay(QWidget):
                         # fallback RTSP desta câmera para não manter conexão duplicada.
                         shared_stream = dlg._fallback_by_camera.pop(cid, None)
                         if shared_stream is not None:
-                            try:
-                                shared_stream.stop()
-                            except Exception:
-                                pass
+                            stop_stream_async(shared_stream)
                             dlg._live_started.discard(cid)
                             dlg._fallback_count = max(0, dlg._fallback_count - 1)
                             try:
