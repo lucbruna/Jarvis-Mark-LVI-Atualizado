@@ -9,12 +9,12 @@ from __future__ import annotations
 import threading
 import time
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QFont, QPixmap
+from PyQt6.QtCore import Qt, QUrl, pyqtSignal
+from PyQt6.QtGui import QDesktopServices, QFont, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
     QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
-    QScrollArea, QVBoxLayout, QWidget,
+    QListWidget, QListWidgetItem, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from gui.theme import C
@@ -30,6 +30,7 @@ class ResidentialVisionOverlay(QWidget):
     _stream_dual_frame = pyqtSignal(bytes, bytes)
     _stream_state = pyqtSignal(str)
     _stream_finished = pyqtSignal(str)
+    _record_state = pyqtSignal(str)
 
     _OW = 620
     _OH = 520
@@ -51,12 +52,16 @@ class ResidentialVisionOverlay(QWidget):
         self._stream_camera_id = None
         self._pending_camera_id = None
         self._stream_failed = False
+        self._record_start = threading.Event()
+        self._record_stop = threading.Event()
+        self._recording_requested = False
         self._test_done.connect(self._on_test_done)
         self._discovery_done.connect(self._on_discovery_done)
         self._stream_frame.connect(self._on_stream_frame)
         self._stream_dual_frame.connect(self._on_stream_dual_frame)
         self._stream_state.connect(self._on_stream_state)
         self._stream_finished.connect(self._on_stream_finished)
+        self._record_state.connect(self._on_record_state)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
@@ -125,10 +130,12 @@ class ResidentialVisionOverlay(QWidget):
         self._live_camera.currentIndexChanged.connect(self._on_live_camera_changed)
         self._live_start_btn = self._action_button("▶ AO VIVO", self.start_live)
         self._live_stop_btn = self._action_button("■ PARAR", self.stop_live)
+        self._record_btn = self._action_button("● GRAVAR", self.toggle_recording)
         self._live_stop_btn.setEnabled(False)
         live_controls.addWidget(self._live_camera, 1)
         live_controls.addWidget(self._live_start_btn)
         live_controls.addWidget(self._live_stop_btn)
+        live_controls.addWidget(self._record_btn)
         root.addLayout(live_controls)
 
         self._summary = QLabel("Carregando câmeras…")
@@ -160,9 +167,11 @@ class ResidentialVisionOverlay(QWidget):
         self._refresh_btn = self._action_button("ATUALIZAR", self.refresh)
         self._discover_btn = self._action_button("DESCOBRIR ONVIF", self.discover)
         self._watch_btn = self._action_button("INICIAR VIGILÂNCIA", self.toggle_watch)
+        self._record_history_btn = self._action_button("GRAVAÇÕES", self.show_recording_history)
         actions.addWidget(self._add_btn)
         actions.addWidget(self._refresh_btn)
         actions.addWidget(self._discover_btn)
+        actions.addWidget(self._record_history_btn)
         actions.addWidget(self._watch_btn)
         root.addLayout(actions)
 
@@ -277,6 +286,9 @@ class ResidentialVisionOverlay(QWidget):
             if self._stream_camera_id == camera_id:
                 return
             self._pending_camera_id = camera_id
+            self._record_stop.set()
+            self._recording_requested = False
+            self._record_btn.setText("● GRAVAR")
             self._stream_stop.set()
             self._live_start_btn.setEnabled(False)
             self._live_stop_btn.setEnabled(False)
@@ -285,6 +297,10 @@ class ResidentialVisionOverlay(QWidget):
             self._message.setText("Alternando transmissão automaticamente.")
             return
         self._stream_stop = threading.Event()
+        self._record_start.clear()
+        self._record_stop.clear()
+        self._recording_requested = False
+        self._record_btn.setText("● GRAVAR")
         self._stream_camera_id = camera_id
         self._stream_failed = False
         self._live_start_btn.setEnabled(False)
@@ -295,6 +311,8 @@ class ResidentialVisionOverlay(QWidget):
 
         def work():
             cap = None
+            writer = None
+            saved_path = None
             failed = False
             try:
                 cam = next(
@@ -322,6 +340,26 @@ class ResidentialVisionOverlay(QWidget):
                     now = time.monotonic()
                     if now - last_frame < 0.045:
                         continue
+                    if self._record_stop.is_set() and writer is None:
+                        self._record_start.clear()
+                        self._record_stop.clear()
+                        self._record_state.emit("CANCELADA")
+                    if self._record_start.is_set() and writer is None:
+                        self._record_start.clear()
+                        from core import residential_recording as recording
+                        saved_path = recording.recording_path(rv.SNAPSHOT_DIR, camera_id)
+                        fps = cap.get(cv2.CAP_PROP_FPS)
+                        writer = recording.open_mp4_writer(
+                            cv2, saved_path, frame, fps=fps
+                        )
+                        self._record_state.emit("GRAVANDO")
+                    if self._record_stop.is_set() and writer is not None:
+                        self._record_stop.clear()
+                        writer.release()
+                        writer = None
+                        self._record_state.emit("SALVO:" + str(saved_path))
+                    if writer is not None:
+                        writer.write(frame)
                     dual_frames = (
                         rv.split_dual_lens_frame(frame)
                         if cam.get("split_dual_lens", False) else None
@@ -348,8 +386,16 @@ class ResidentialVisionOverlay(QWidget):
                             last_frame = now
             except Exception as exc:
                 failed = True
+                self._record_state.emit("ERRO:" + rv.redact(str(exc)))
                 self._stream_state.emit("ERRO: " + rv.redact(str(exc)))
             finally:
+                if writer is not None:
+                    try:
+                        writer.release()
+                    except Exception:
+                        pass
+                    if saved_path is not None:
+                        self._record_state.emit("SALVO:" + str(saved_path))
                 if cap is not None:
                     try:
                         cap.release()
@@ -364,8 +410,43 @@ class ResidentialVisionOverlay(QWidget):
         )
         self._stream_thread.start()
 
+    def toggle_recording(self):
+        if not self._stream_thread or not self._stream_thread.is_alive():
+            self._message.setText("Inicie uma transmissão ao vivo antes de gravar.")
+            return
+        if self._recording_requested:
+            self._recording_requested = False
+            self._record_stop.set()
+            self._record_btn.setText("● GRAVAR")
+            self._message.setText("Finalizando e salvando a gravação…")
+        else:
+            self._recording_requested = True
+            self._record_stop.clear()
+            self._record_start.set()
+            self._record_btn.setText("■ PARAR REC")
+            self._message.setText("Preparando gravação MP4 local…")
+
+    def _on_record_state(self, state: str):
+        if state == "GRAVANDO":
+            self._record_btn.setText("■ PARAR REC")
+            self._message.setText("Gravação local em andamento.")
+        elif state.startswith("SALVO:"):
+            self._recording_requested = False
+            self._record_btn.setText("● GRAVAR")
+            self._message.setText("Vídeo salvo em: " + state[6:])
+        elif state == "CANCELADA" or state.startswith("ERRO:"):
+            self._recording_requested = False
+            self._record_btn.setText("● GRAVAR")
+            self._message.setText(
+                "Gravação cancelada." if state == "CANCELADA"
+                else "Falha na gravação: " + state[5:]
+            )
+
     def stop_live(self):
         self._pending_camera_id = None
+        self._record_stop.set()
+        self._recording_requested = False
+        self._record_btn.setText("● GRAVAR")
         self._stream_stop.set()
         self._live_stop_btn.setEnabled(False)
         self._live_status.setText("ENCERRANDO…")
@@ -632,6 +713,35 @@ class ResidentialVisionOverlay(QWidget):
     def _on_discovery_done(self, message: str):
         self._discover_btn.setEnabled(True)
         self._message.setText(message)
+
+    def show_recording_history(self):
+        from core import residential_recording as recording
+        from core import residential_vision as rv
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("HISTÓRICO DE GRAVAÇÕES")
+        dialog.setMinimumSize(460, 320)
+        layout = QVBoxLayout(dialog)
+        hint = QLabel("Vídeos MP4 salvos localmente. Dê dois cliques para abrir no reprodutor padrão.")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        listing = QListWidget(dialog)
+        files = recording.list_recordings(rv.SNAPSHOT_DIR)
+        for path in files:
+            item = QListWidgetItem(path.name)
+            item.setData(Qt.ItemDataRole.UserRole, str(path))
+            listing.addItem(item)
+        if not files:
+            listing.addItem("Nenhuma gravação encontrada.")
+        listing.itemDoubleClicked.connect(
+            lambda item: QDesktopServices.openUrl(
+                QUrl.fromLocalFile(item.data(Qt.ItemDataRole.UserRole))
+            ) if item.data(Qt.ItemDataRole.UserRole) else None
+        )
+        layout.addWidget(listing)
+        close = self._action_button("FECHAR", dialog.accept)
+        layout.addWidget(close)
+        dialog.exec()
 
     def toggle_watch(self):
         from core import residential_vision as rv
