@@ -240,7 +240,86 @@ def test_plugin_points_to_this_fork_and_reports_status(source_repo, monkeypatch)
     assert "status=failed" in updater_plugin.run({"action": "check"})  # offline
 
 
+
+def test_release_asset_selection_ignores_installer_exe():
+    assets = [
+        {"name": "MarkLVI-Setup-1.0.1.exe", "browser_download_url": "installer"},
+        {"name": "update-manifest.json", "browser_download_url": "manifest"},
+        {"name": "Mark-LVI.exe", "browser_download_url": "app"},
+    ]
+    selected = updater._find_exe_asset(assets, {"exe_name": "Mark-LVI.exe"})
+    assert selected == assets[2]
+
+
+def test_release_asset_selection_uses_manifest_name_case_insensitively():
+    assets = [
+        {"name": "MarkLVI-Setup-1.0.1.exe"},
+        {"name": "mark-lvi.exe"},
+    ]
+    assert updater._find_exe_asset(assets, {"exe_name": "Mark-LVI.exe"}) == assets[1]
+
+
+def test_release_asset_selection_fails_closed_when_app_exe_missing():
+    assets = [{"name": "MarkLVI-Setup-1.0.1.exe"}]
+    assert updater._find_exe_asset(assets, {"exe_name": "Mark-LVI.exe"}) is None
+
+
+def test_windows_replace_script_waits_for_exit_and_keeps_rollback(tmp_path):
+    exe = tmp_path / "Mark-LVI.exe"
+    staged = tmp_path / "Mark-LVI.exe.new"
+    script = updater._windows_replace_script(exe, staged, 12345)
+
+    assert 'tasklist /FI "PID eq %TARGET_PID%"' in script
+    assert "goto wait_for_exit" in script
+    assert 'Mark-LVI.exe.bak' in script
+    assert "if errorlevel 1" in script
+    assert 'start ""' in script
+
+
+def test_request_ui_restart_uses_ui_event_loop():
+    calls = []
+
+    class Root:
+        def after(self, delay, callback):
+            calls.append(("after", delay))
+            callback()
+
+        def destroy(self):
+            calls.append(("destroy",))
+
+    ui = type("UI", (), {"root": Root()})()
+    assert updater._request_ui_restart(ui) is True
+    assert calls == [("after", 0), ("destroy",)]
+
+
+def test_request_ui_restart_prefers_explicit_callback():
+    calls = []
+    ui = type("UI", (), {"root": None})()
+    assert updater._request_ui_restart(ui, lambda: calls.append("restart")) is True
+    assert calls == ["restart"]
+
 def test_schedule_replace_rejects_unsafe_path(tmp_path):
     bad = tmp_path / 'bad"name.exe'
     with pytest.raises(ValueError):
         updater._schedule_replace(bad, b"data")
+
+
+
+def test_safe_message_removes_sensitive_lines_and_keeps_diagnostic_context():
+    message = (
+        "Falha ao baixar atualização.\n"
+        "Authorization: Bearer abc123\n"
+        "token=secret-value\n"
+        "password=hunter2\n"
+        "api_key=private-key\n"
+        "Erro de conexão"
+    )
+    safe = updater._safe_message(message)
+    assert "Falha ao baixar atualização." in safe
+    assert "Erro de conexão" in safe
+    for secret in ("abc123", "secret-value", "hunter2", "private-key"):
+        assert secret not in safe
+
+
+def test_safe_message_truncates_long_diagnostics():
+    assert len(updater._safe_message("x" * 500)) == 300
