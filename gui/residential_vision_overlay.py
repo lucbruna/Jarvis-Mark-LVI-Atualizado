@@ -9,12 +9,12 @@ from __future__ import annotations
 import threading
 import time
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QFont, QPixmap
+from PyQt6.QtCore import Qt, QUrl, pyqtSignal
+from PyQt6.QtGui import QDesktopServices, QFont, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
     QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
-    QScrollArea, QVBoxLayout, QWidget,
+    QListWidget, QListWidgetItem, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from gui.theme import C
@@ -167,9 +167,11 @@ class ResidentialVisionOverlay(QWidget):
         self._refresh_btn = self._action_button("ATUALIZAR", self.refresh)
         self._discover_btn = self._action_button("DESCOBRIR ONVIF", self.discover)
         self._watch_btn = self._action_button("INICIAR VIGILÂNCIA", self.toggle_watch)
+        self._record_history_btn = self._action_button("GRAVAÇÕES", self.show_recording_history)
         actions.addWidget(self._add_btn)
         actions.addWidget(self._refresh_btn)
         actions.addWidget(self._discover_btn)
+        actions.addWidget(self._record_history_btn)
         actions.addWidget(self._watch_btn)
         root.addLayout(actions)
 
@@ -711,6 +713,35 @@ class ResidentialVisionOverlay(QWidget):
     def _on_discovery_done(self, message: str):
         self._discover_btn.setEnabled(True)
         self._message.setText(message)
+
+    def show_recording_history(self):
+        from core import residential_recording as recording
+        from core import residential_vision as rv
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("HISTÓRICO DE GRAVAÇÕES")
+        dialog.setMinimumSize(460, 320)
+        layout = QVBoxLayout(dialog)
+        hint = QLabel("Vídeos MP4 salvos localmente. Dê dois cliques para abrir no reprodutor padrão.")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        listing = QListWidget(dialog)
+        files = recording.list_recordings(rv.SNAPSHOT_DIR)
+        for path in files:
+            item = QListWidgetItem(path.name)
+            item.setData(Qt.ItemDataRole.UserRole, str(path))
+            listing.addItem(item)
+        if not files:
+            listing.addItem("Nenhuma gravação encontrada.")
+        listing.itemDoubleClicked.connect(
+            lambda item: QDesktopServices.openUrl(
+                QUrl.fromLocalFile(item.data(Qt.ItemDataRole.UserRole))
+            ) if item.data(Qt.ItemDataRole.UserRole) else None
+        )
+        layout.addWidget(listing)
+        close = self._action_button("FECHAR", dialog.accept)
+        layout.addWidget(close)
+        dialog.exec()
 
     def toggle_watch(self):
         from core import residential_vision as rv
