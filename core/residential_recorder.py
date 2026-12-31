@@ -165,7 +165,10 @@ class RTSPRecorder:
                     def _drain_stderr():
                         try:
                             while True:
-                                chunk = proc.stderr.read(1024)
+                                # read1 retorna o que já está disponível no pipe;
+                                # BufferedReader.read(1024) pode esperar 1024 bytes.
+                                reader = getattr(proc.stderr, "read1", proc.stderr.read)
+                                chunk = reader(1024)
                                 if not chunk:
                                     break
                                 stderr_tail.append(chunk)
