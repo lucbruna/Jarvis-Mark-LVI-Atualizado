@@ -12,6 +12,7 @@ def response(message_id, body, session=1):
     payload = json.dumps(body, separators=(",", ":")).encode() + b"\n\0"
     header = bytearray(dvrip.HEADER_SIZE)
     header[0] = 0xFF
+    header[1] = 0x01
     header[4:8] = session.to_bytes(4, "little")
     header[14:16] = message_id.to_bytes(2, "little")
     header[16:20] = len(payload).to_bytes(4, "little")
@@ -61,6 +62,7 @@ def test_packet_has_dvrip_header_and_json_terminator():
     packet = dvrip.encode_packet(1400, {"Name": "OPPTZControl"}, session=7, sequence=9)
     assert len(packet) > dvrip.HEADER_SIZE
     assert packet[0] == 0xFF
+    assert packet[1] == 0x01
     assert int.from_bytes(packet[4:8], "little") == 7
     assert int.from_bytes(packet[8:12], "little") == 9
     assert int.from_bytes(packet[14:16], "little") == 1400
@@ -118,3 +120,19 @@ def test_unknown_direction_is_rejected_without_connecting():
     client = dvrip.DVRIPPTZClient("192.168.1.7")
     with pytest.raises(dvrip.DVRIPError, match="Direção"):
         client.move_for("spin")
+
+
+def test_decode_rejects_wrong_dvrip_version():
+    header = bytearray(dvrip.HEADER_SIZE)
+    header[0] = 0xFF
+    header[1] = 0x00
+    with pytest.raises(dvrip.DVRIPError, match="inválida"):
+        dvrip.decode_packet(bytes(header), b"")
+
+
+def test_request_rejects_same_message_id_as_response():
+    fake = FakeSocket(response(1400, {"Ret": 100}))
+    client = dvrip.DVRIPPTZClient("192.168.1.7", socket_factory=lambda *_args: fake)
+    client.sock = fake
+    with pytest.raises(dvrip.DVRIPError, match="inesperado"):
+        client._request(1400, {"Name": "OPPTZControl"})
