@@ -53,7 +53,7 @@ class ResidentialVisionOverlay(QWidget):
         self._stream_camera_id = None
         self._pending_camera_id = None
         self._preview_timer = QTimer(self)
-        self._preview_timer.setInterval(1500)
+        self._preview_timer.setInterval(2000)
         self._preview_timer.timeout.connect(self._tick_preview)
         self._preview_camera_id = None
         self._fullscreen = False
@@ -630,6 +630,7 @@ class ResidentialVisionOverlay(QWidget):
                         open_timeout_ms=10000, read_timeout_ms=8000,
                         allowed_subnets=cam.get("allowed_subnets"),
                         camera_id=str(cam.get("id") or ""),
+                        fps=8.0, max_width=800,
                     )
                     self._live_stream = stream
                     stream.start()
@@ -1093,6 +1094,8 @@ class ResidentialVisionOverlay(QWidget):
         self.refresh_events()
 
     def open_grid_view(self):
+        """Grade 2x2 leve: reaproveita snapshots do gravador / hub (sem 4 decodificações RTSP)."""
+        import re
         from core import residential_vision as rv
         from core.residential_live import LiveStream
         cams = rv.load_cameras(include_secrets=True)[:4]
@@ -1106,16 +1109,19 @@ class ResidentialVisionOverlay(QWidget):
         row1 = QHBoxLayout(); row2 = QHBoxLayout()
         grid.addLayout(row1, 1); grid.addLayout(row2, 1)
         dlg._streams = []
+        dlg._sigs = []
+        dlg._tiles = []
+        dlg._live_started = set()
 
         class _Sig(QObject):
             frame = pyqtSignal(bytes)
-        dlg._sig = _Sig()
 
         def on_frame(lbl, data):
             pix = QPixmap()
             if not pix.loadFromData(bytes(data)):
                 return
-            lbl.setPixmap(pix.scaled(lbl.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+            lbl.setPixmap(pix.scaled(lbl.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                                     Qt.TransformationMode.FastTransformation))
 
         for i, cam in enumerate(cams):
             box = QVBoxLayout()
@@ -1130,22 +1136,68 @@ class ResidentialVisionOverlay(QWidget):
             box.addWidget(lbl, 1)
             wrap = QWidget(); wrap.setLayout(box)
             (row1 if i < 2 else row2).addWidget(wrap, 1)
+            dlg._tiles.append((cam, lbl))
+
+        def start_fallback(cam, lbl):
+            cid = str(cam.get('id') or '')
+            if cid in dlg._live_started:
+                return
+            dlg._live_started.add(cid)
             try:
                 url = rv.camera_url(cam)
                 sig = _Sig()
-                # keep ref
-                if not hasattr(dlg, '_sigs'):
-                    dlg._sigs = []
                 dlg._sigs.append(sig)
                 sig.frame.connect(lambda data, l=lbl: on_frame(l, data))
-                s = LiveStream(url, sig.frame.emit, open_timeout_ms=10000, read_timeout_ms=8000,
-                               allowed_subnets=cam.get('allowed_subnets'),
-                               camera_id=str(cam.get('id') or ''))
-                dlg._streams.append(s)
-                s.start()
+                st = LiveStream(url, sig.frame.emit, open_timeout_ms=8000,
+                                read_timeout_ms=8000,
+                                allowed_subnets=cam.get('allowed_subnets'),
+                                camera_id=cid, audio=False, fps=3.0, max_width=480)
+                dlg._streams.append(st)
+                st.start()
             except Exception as e:
                 lbl.setText(f"Erro: {e}")
+
+        def tick():
+            try:
+                rec_st = {}
+                try:
+                    from core.residential_recorder import get_recorder_manager
+                    rec_st = get_recorder_manager().status()
+                except Exception:
+                    pass
+                for cam, lbl in dlg._tiles:
+                    cid = str(cam.get('id') or '')
+                    safe = re.sub(r'[^a-zA-Z0-9_-]', '_', cid)[:24]
+                    jpeg = None
+                    try:
+                        latest = rv.RECORDINGS_DIR / f"{safe}_latest.jpg"
+                        if latest.exists() and (time.time() - latest.stat().st_mtime) < 15:
+                            jpeg = latest.read_bytes()
+                    except Exception:
+                        pass
+                    if not jpeg:
+                        item = rv.get_latest_frame(cid, max_age_s=6.0)
+                        if item and item.get('jpeg'):
+                            jpeg = bytes(item['jpeg'])
+                    if jpeg:
+                        on_frame(lbl, jpeg)
+                    elif not (rec_st.get(cid) or {}).get('running'):
+                        start_fallback(cam, lbl)
+            except Exception:
+                pass
+
+        timer = QTimer(dlg)
+        timer.setInterval(2000)
+        timer.timeout.connect(tick)
+        dlg._grid_timer = timer
+        timer.start()
+        tick()
+
         def close_all(*_):
+            try:
+                timer.stop()
+            except Exception:
+                pass
             for st in getattr(dlg, '_streams', []):
                 try:
                     st.stop()

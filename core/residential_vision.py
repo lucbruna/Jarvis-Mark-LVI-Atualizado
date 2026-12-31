@@ -1107,14 +1107,14 @@ class EventDetector:
             if st.warmup > 3 and ratio > 0.035 and self._allowed(cam, "motion"):
                 events.append(self._make_event(cam, "motion", round(ratio, 3)))
 
-        if cam.get("detect_person", True) and now - st.last_person_check >= 2.0:
+        if cam.get("detect_person", True) and now - st.last_person_check >= 4.0:
             st.last_person_check = now
             if st.hog is None:
                 st.hog = cv2.HOGDescriptor()
                 st.hog.setSVMDetector(cv2.HOGDescriptor_getDefaultPeopleDetector())
             try:
                 rects, _ = st.hog.detectMultiScale(
-                    small, winStride=(8, 8), padding=(4, 4), scale=1.05)
+                    small, winStride=(16, 16), padding=(4, 4), scale=1.1)
                 if len(rects) and self._allowed(cam, "person"):
                     events.append(self._make_event(cam, "person", len(rects)))
             except Exception:
@@ -1695,7 +1695,10 @@ class ResidentialMonitor:
                                 if data:
                                     import numpy as _np
                                     arr = _np.frombuffer(data, dtype=_np.uint8)
-                                    frame = _cv2.imdecode(arr, _cv2.IMREAD_COLOR)
+                                    frame = _cv2.imdecode(arr, _cv2.IMREAD_REDUCED_COLOR_2)
+                                    if frame is not None and frame.shape[1] > 640:
+                                        frame = _cv2.resize(frame, (480, int(frame.shape[0] * 480 / frame.shape[1])),
+                                                            interpolation=_cv2.INTER_AREA)
                                     ok = frame is not None
                         except Exception:
                             ok, frame = False, None

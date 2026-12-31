@@ -20,7 +20,8 @@ class LiveStream:
 
     def __init__(self, url: str, on_video, open_timeout_ms: int = 5000,
                  read_timeout_ms: int = 5000, allowed_subnets=(), audio: bool = True,
-                 on_audio_change=None, camera_id: str = ""):
+                 on_audio_change=None, camera_id: str = "",
+                 fps: float = 10.0, max_width: int = 960):
         self._url = url
         self._on_video = on_video
         self._on_audio_change = on_audio_change
@@ -28,6 +29,8 @@ class LiveStream:
         self._open_timeout = max(1.0, min(60.0, float(open_timeout_ms) / 1000.0))
         self._read_timeout = max(1.0, min(60.0, float(read_timeout_ms) / 1000.0))
         self._allowed_subnets = allowed_subnets
+        self._fps = max(1.0, min(30.0, float(fps)))
+        self._max_width = max(160, int(max_width))
         self._audio_requested = bool(audio)
         self._audio_retry_at = 0.0
         self._audio_unavailable = False
@@ -164,6 +167,7 @@ class LiveStream:
                 self.audio_error = ""
                 self._audio_unavailable = True  # camera has no audio stream
             last_frame = 0.0
+            min_interval = 1.0 / self._fps
             for packet in container.demux(video=0, audio=0):
                 if self._stop.is_set():
                     break
@@ -176,12 +180,29 @@ class LiveStream:
                         break
                     if isinstance(frame, av.VideoFrame):
                         now = time.monotonic()
-                        if now - last_frame < 0.045:  # ~22 fps
+                        if now - last_frame < min_interval:
                             continue
                         try:
-                            arr = frame.to_ndarray(format="bgr24")
+                            # Reduz antes de converter para numpy: decodificar 4K
+                            # inteiro e fazer JPEG a cada frame sobrecarrega a CPU
+                            # e causa engasgos na voz do JARVIS.
+                            src_w = int(getattr(frame, "width", 0) or 0)
+                            if src_w > self._max_width:
+                                scale = self._max_width / float(src_w)
+                                dst_w = self._max_width
+                                dst_h = max(2, int(round(int(frame.height) * scale / 2.0) * 2))
+                                reformat = getattr(frame, "reformat", None)
+                                if callable(reformat):
+                                    frame = reformat(width=dst_w, height=dst_h, format="bgr24")
+                                    arr = frame.to_ndarray(format="bgr24")
+                                else:
+                                    arr = frame.to_ndarray(format="bgr24")
+                                    arr = cv2.resize(arr, (dst_w, dst_h),
+                                                     interpolation=cv2.INTER_AREA)
+                            else:
+                                arr = frame.to_ndarray(format="bgr24")
                             ok, encoded = cv2.imencode(
-                                ".jpg", arr, [int(cv2.IMWRITE_JPEG_QUALITY), 78]
+                                ".jpg", arr, [int(cv2.IMWRITE_JPEG_QUALITY), 72]
                             )
                         except Exception:
                             continue

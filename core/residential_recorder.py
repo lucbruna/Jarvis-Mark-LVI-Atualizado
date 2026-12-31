@@ -108,10 +108,14 @@ class RTSPRecorder:
         latest = str(RECORDINGS_DIR / f"{safe}_latest.jpg")
         cmd = [
             ff, "-hide_banner", "-loglevel", "warning",
+            "-threads", "1",
             "-rtsp_transport", "tcp",
             "-stimeout", "5000000",
+            "-analyzeduration", "2000000",
+            "-probesize", "1000000",
             "-i", url,
-            "-map", "0", "-c", "copy",
+            "-map", "0:v?", "-map", "0:a?",
+            "-c", "copy",
             "-movflags", "+faststart",
             "-f", "segment",
             "-segment_time", str(self.segment_seconds),
@@ -120,8 +124,9 @@ class RTSPRecorder:
             "-reset_timestamps", "1",
             pattern,
             "-map", "0:v:0", "-an",
-            "-vf", "fps=1/2,scale=640:-2",
-            "-q:v", "4",
+            "-vf", "fps=1/10,scale=480:-2",
+            "-q:v", "5",
+            "-threads", "1",
             "-update", "1",
             latest,
         ]
@@ -141,6 +146,7 @@ class RTSPRecorder:
                 startupinfo = None
                 if os.name == "nt":
                     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                    creationflags |= getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0x00004000)
                     startupinfo = subprocess.STARTUPINFO()
                     startupinfo.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 0)
                 proc = subprocess.Popen(
