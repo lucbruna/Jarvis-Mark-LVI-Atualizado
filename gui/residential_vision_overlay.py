@@ -322,7 +322,10 @@ class ResidentialVisionOverlay(QWidget):
                     now = time.monotonic()
                     if now - last_frame < 0.045:
                         continue
-                    dual_frames = rv.split_dual_lens_frame(frame)
+                    dual_frames = (
+                        rv.split_dual_lens_frame(frame)
+                        if cam.get("split_dual_lens", False) else None
+                    )
                     if dual_frames is not None:
                         fixed_frame, ptz_frame = dual_frames
                         fixed_ok, fixed_encoded = cv2.imencode(
@@ -474,6 +477,10 @@ class ResidentialVisionOverlay(QWidget):
             kind.setCurrentIndex(idx)
         enabled = QCheckBox("Câmera habilitada para monitoramento")
         enabled.setChecked(bool((camera or {}).get("enabled", False)))
+        split_lenses = QCheckBox(
+            "Separar duas lentes (somente se o fluxo vier empilhado verticalmente)"
+        )
+        split_lenses.setChecked(bool((camera or {}).get("split_dual_lens", False)))
         form.addRow("Nome", name)
         form.addRow("Endereço IP / host", host)
         form.addRow("Tipo", kind)
@@ -482,6 +489,7 @@ class ResidentialVisionOverlay(QWidget):
         form.addRow("Usuário", username)
         form.addRow("Senha", password)
         form.addRow("", enabled)
+        form.addRow("", split_lenses)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save |
             QDialogButtonBox.StandardButton.Cancel
@@ -507,6 +515,7 @@ class ResidentialVisionOverlay(QWidget):
             "path": path.text().strip() or "/stream",
             "username": username.text().strip(),
             "enabled": enabled.isChecked(),
+            "split_dual_lens": split_lenses.isChecked(),
         }
         if password.text():
             fields["password"] = password.text()
