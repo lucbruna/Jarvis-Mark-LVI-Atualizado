@@ -264,3 +264,18 @@ def test_camera_panel_keeps_network_work_off_the_ui_thread():
     assert 'threading.Thread(target=work' in overlay
     assert "_test_done = pyqtSignal(str, str)" in overlay
     assert "_discovery_done = pyqtSignal(str)" in overlay
+
+
+def test_surveillance_grid_offers_1_2_4_9_layouts_and_bounds_fallback_streams():
+    overlay = (ROOT / "gui" / "residential_vision_overlay.py").read_text(
+        encoding="utf-8"
+    )
+    grid = overlay.split("    def open_grid_view(", 1)[1].split(
+        "    def hideEvent(", 1
+    )[0]
+    assert '((1, "1 CÂMERA"), (2, "2 CÂMERAS")' in grid
+    assert '(4, "4 CÂMERAS"), (9, "9 CÂMERAS")' in grid
+    assert "len(dlg._live_started) >= 4" in grid
+    assert "fps=2.0, max_width=400" in grid
+    assert "AGUARDANDO FRAME" in grid
+    assert "Mosaico usa frames compartilhados" in grid

@@ -13,7 +13,7 @@ from PyQt6.QtCore import QObject, QRect, QTimer, Qt, pyqtSignal
 from PyQt6.QtGui import QFont, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
-    QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+    QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
     QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
@@ -1094,24 +1094,54 @@ class ResidentialVisionOverlay(QWidget):
         self.refresh_events()
 
     def open_grid_view(self):
-        """Grade 2x2 leve: reaproveita snapshots do gravador / hub (sem 4 decodificações RTSP)."""
+        """Central multicanal com layouts 1/2/4/9 e limite de decodificação de fallback."""
         import re
         from core import residential_vision as rv
-        from core.residential_live import LiveStream
-        cams = rv.load_cameras(include_secrets=True)[:4]
+        from PyQt6.QtWidgets import QGridLayout
+
+        cams = rv.load_cameras(include_secrets=True)
         if not cams:
             self._message.setText("Cadastre ao menos uma câmera para usar a grade.")
             return
+
         dlg = QDialog(self)
-        dlg.setWindowTitle("Grade de câmeras (2x2)")
-        dlg.resize(1200, 800)
-        grid = QVBoxLayout(dlg)
-        row1 = QHBoxLayout(); row2 = QHBoxLayout()
-        grid.addLayout(row1, 1); grid.addLayout(row2, 1)
+        dlg.setWindowTitle("Central de vigilância — mosaico ao vivo")
+        dlg.resize(1440, 900)
+        dlg.setMinimumSize(760, 520)
+        outer = QVBoxLayout(dlg)
+        top = QHBoxLayout()
+        heading = QLabel("◈ CENTRAL MULTICÂMERAS")
+        heading.setFont(hud_font(10, QFont.Weight.Bold))
+        heading.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        top.addWidget(heading, 1)
+        top.addWidget(QLabel("LAYOUT:"))
+        layout_box = QComboBox()
+        for count, label in ((1, "1 CÂMERA"), (2, "2 CÂMERAS"),
+                             (4, "4 CÂMERAS"), (9, "9 CÂMERAS")):
+            layout_box.addItem(label, count)
+        layout_box.setCurrentIndex(2 if len(cams) >= 4 else
+                                   1 if len(cams) >= 2 else 0)
+        layout_box.setStyleSheet(
+            f"QComboBox {{ color: {C.TEXT}; background: rgba(0,20,28,220); "
+            f"border: 1px solid {C.BORDER}; padding: 5px; }}"
+        )
+        top.addWidget(layout_box)
+        outer.addLayout(top)
+        status = QLabel("")
+        status.setWordWrap(True)
+        status.setFont(hud_font(8))
+        status.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        outer.addWidget(status)
+        canvas = QWidget()
+        grid = QGridLayout(canvas)
+        grid.setContentsMargins(2, 2, 2, 2)
+        grid.setSpacing(7)
+        outer.addWidget(canvas, 1)
         dlg._streams = []
         dlg._sigs = []
         dlg._tiles = []
         dlg._live_started = set()
+        dlg._layout_count = 0
 
         class _Sig(QObject):
             frame = pyqtSignal(bytes)
@@ -1120,42 +1150,96 @@ class ResidentialVisionOverlay(QWidget):
             pix = QPixmap()
             if not pix.loadFromData(bytes(data)):
                 return
-            lbl.setPixmap(pix.scaled(lbl.size(), Qt.AspectRatioMode.KeepAspectRatio,
-                                     Qt.TransformationMode.FastTransformation))
+            lbl.setPixmap(pix.scaled(
+                lbl.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.FastTransformation
+            ))
+            lbl.setText("")
 
-        for i, cam in enumerate(cams):
-            box = QVBoxLayout()
-            name = QLabel(str(cam.get('name') or cam.get('host') or 'Câmera'))
-            name.setFont(hud_font(8, QFont.Weight.Bold))
-            name.setStyleSheet(f"color: {C.ACC}; background: transparent;")
-            lbl = QLabel("Conectando...")
-            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            lbl.setMinimumSize(320, 240)
-            lbl.setStyleSheet("background: #050f14; color: #7fb3c9; border: 1px solid #183845;")
-            box.addWidget(name)
-            box.addWidget(lbl, 1)
-            wrap = QWidget(); wrap.setLayout(box)
-            (row1 if i < 2 else row2).addWidget(wrap, 1)
-            dlg._tiles.append((cam, lbl))
+        def stop_fallbacks():
+            for stream in list(dlg._streams):
+                try:
+                    stream.stop()
+                except Exception:
+                    pass
+            dlg._streams.clear()
+            dlg._sigs.clear()
+            dlg._live_started.clear()
 
         def start_fallback(cam, lbl):
-            cid = str(cam.get('id') or '')
+            cid = str(cam.get("id") or "")
             if cid in dlg._live_started:
+                return
+            # Evita abrir nove decodificadores RTSP simultâneos em PCs modestos.
+            if len(dlg._live_started) >= 4:
+                lbl.setText("AGUARDANDO FRAME\nAtive a gravação RTSP desta câmera\npara incluí-la no mosaico 9x.")
                 return
             dlg._live_started.add(cid)
             try:
+                from core.residential_live import LiveStream
                 url = rv.camera_url(cam)
                 sig = _Sig()
                 dlg._sigs.append(sig)
-                sig.frame.connect(lambda data, l=lbl: on_frame(l, data))
-                st = LiveStream(url, sig.frame.emit, open_timeout_ms=8000,
-                                read_timeout_ms=8000,
-                                allowed_subnets=cam.get('allowed_subnets'),
-                                camera_id=cid, audio=False, fps=3.0, max_width=480)
-                dlg._streams.append(st)
-                st.start()
-            except Exception as e:
-                lbl.setText(f"Erro: {e}")
+                sig.frame.connect(lambda data, target=lbl: on_frame(target, data))
+                stream = LiveStream(
+                    url, sig.frame.emit, open_timeout_ms=8000,
+                    read_timeout_ms=8000,
+                    allowed_subnets=cam.get("allowed_subnets"),
+                    camera_id=cid, audio=False, fps=2.0, max_width=400,
+                )
+                dlg._streams.append(stream)
+                stream.start()
+            except Exception as exc:
+                lbl.setText("FALHA DE CONEXÃO\n" + rv.redact(str(exc)))
+
+        def rebuild():
+            stop_fallbacks()
+            while grid.count():
+                item = grid.takeAt(0)
+                widget = item.widget()
+                if widget is not None:
+                    widget.deleteLater()
+            count = int(layout_box.currentData() or 4)
+            dlg._layout_count = count
+            selected = cams[:count]
+            cols = 1 if count == 1 else 2 if count in (2, 4) else 3
+            for i, cam in enumerate(selected):
+                card = QFrame()
+                card.setStyleSheet(
+                    f"QFrame {{ background: rgba(0,16,24,220); "
+                    f"border: 1px solid {C.BORDER}; }}"
+                )
+                box = QVBoxLayout(card)
+                box.setContentsMargins(5, 5, 5, 5)
+                name = QLabel(
+                    f"●  {cam.get('name') or cam.get('host') or 'Câmera'}"
+                    f"   |   {cam.get('host') or 'IP não informado'}"
+                )
+                name.setFont(hud_font(8, QFont.Weight.Bold))
+                name.setStyleSheet(f"color: {C.ACC}; background: transparent;")
+                lbl = QLabel("AGUARDANDO IMAGEM…")
+                lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                lbl.setMinimumSize(180, 130)
+                lbl.setSizePolicy(QSizePolicy.Policy.Expanding,
+                                  QSizePolicy.Policy.Expanding)
+                lbl.setStyleSheet(
+                    "background: #050f14; color: #7fb3c9; "
+                    "border: 1px solid #183845;"
+                )
+                box.addWidget(name)
+                box.addWidget(lbl, 1)
+                grid.addWidget(card, i // cols, i % cols)
+                dlg._tiles.append((cam, lbl))
+            for col in range(cols):
+                grid.setColumnStretch(col, 1)
+            for row in range((len(selected) + cols - 1) // cols):
+                grid.setRowStretch(row, 1)
+            status.setText(
+                f"Exibindo {len(selected)} de {len(cams)} câmera(s). "
+                "Mosaico usa frames compartilhados; até 4 streams leves de fallback "
+                "são abertos para reduzir carga de CPU."
+            )
+            tick()
 
         def tick():
             try:
@@ -1166,44 +1250,40 @@ class ResidentialVisionOverlay(QWidget):
                 except Exception:
                     pass
                 for cam, lbl in dlg._tiles:
-                    cid = str(cam.get('id') or '')
-                    safe = re.sub(r'[^a-zA-Z0-9_-]', '_', cid)[:24]
+                    cid = str(cam.get("id") or "")
+                    safe = re.sub(r"[^a-zA-Z0-9_-]", "_", cid)[:24]
                     jpeg = None
                     try:
                         latest = rv.RECORDINGS_DIR / f"{safe}_latest.jpg"
-                        if latest.exists() and (time.time() - latest.stat().st_mtime) < 15:
+                        if latest.exists() and time.time() - latest.stat().st_mtime < 15:
                             jpeg = latest.read_bytes()
                     except Exception:
                         pass
                     if not jpeg:
                         item = rv.get_latest_frame(cid, max_age_s=6.0)
-                        if item and item.get('jpeg'):
-                            jpeg = bytes(item['jpeg'])
+                        if item and item.get("jpeg"):
+                            jpeg = bytes(item["jpeg"])
                     if jpeg:
                         on_frame(lbl, jpeg)
-                    elif not (rec_st.get(cid) or {}).get('running'):
-                        start_fallback(cam, lbl)
+                    elif cid not in dlg._live_started:
+                        if len(dlg._live_started) < 4:
+                            start_fallback(cam, lbl)
+                        else:
+                            lbl.setText(
+                                "SEM FRAME COMPARTILHADO\n"
+                                "Ative o gravador RTSP desta câmera"
+                            )
             except Exception:
                 pass
 
         timer = QTimer(dlg)
-        timer.setInterval(2000)
+        timer.setInterval(1800)
         timer.timeout.connect(tick)
         dlg._grid_timer = timer
+        layout_box.currentIndexChanged.connect(rebuild)
+        dlg.finished.connect(lambda *_: (timer.stop(), stop_fallbacks()))
+        rebuild()
         timer.start()
-        tick()
-
-        def close_all(*_):
-            try:
-                timer.stop()
-            except Exception:
-                pass
-            for st in getattr(dlg, '_streams', []):
-                try:
-                    st.stop()
-                except Exception:
-                    pass
-        dlg.finished.connect(close_all)
         dlg.exec()
 
     def hideEvent(self, event):
