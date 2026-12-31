@@ -248,6 +248,10 @@ def test_ui_exposes_opt_in_panel():
     assert "self._stream_frame.emit(encoded.tobytes())" in overlay
     assert "def stop_live(" in overlay
     assert "JarvisResidentialLiveStream" in overlay
+    assert "self._ptz_target_camera_id = str(camera_id)" in overlay
+    assert "self._ptz_target_camera_id" in overlay.split(
+        "def _get_ptz_controller", 1
+    )[1].split("def _ptz_press", 1)[0]
     assert "Deixe vazio para manter a senha atual" in overlay
     assert "QMessageBox.StandardButton.No" in overlay
     refresh_section = overlay.split("    def refresh(", 1)[1].split(
