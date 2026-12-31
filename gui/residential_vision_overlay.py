@@ -1296,7 +1296,7 @@ class ResidentialVisionOverlay(QWidget):
                     jpeg = None
                     try:
                         latest = rv.RECORDINGS_DIR / f"{safe}_latest.jpg"
-                        if latest.exists() and time.time() - latest.stat().st_mtime < 15:
+                        if latest.exists() and time.time() - latest.stat().st_mtime < 6:
                             jpeg = latest.read_bytes()
                     except Exception:
                         pass
@@ -1305,6 +1305,20 @@ class ResidentialVisionOverlay(QWidget):
                         if frame and frame.get("jpeg"):
                             jpeg = bytes(frame["jpeg"])
                     if jpeg and render_frame(lbl, jpeg):
+                        # O monitor/gravador voltou a fornecer frames: encerra o
+                        # fallback RTSP desta câmera para não manter conexão duplicada.
+                        shared_stream = dlg._fallback_by_camera.pop(cid, None)
+                        if shared_stream is not None:
+                            try:
+                                shared_stream.stop()
+                            except Exception:
+                                pass
+                            dlg._live_started.discard(cid)
+                            dlg._fallback_count = max(0, dlg._fallback_count - 1)
+                            try:
+                                dlg._streams.remove(shared_stream)
+                            except ValueError:
+                                pass
                         entry["status"].setText("AO VIVO • FRAME COMPARTILHADO")
                     elif not (rec_status.get(cid) or {}).get("running"):
                         start_fallback(entry)
