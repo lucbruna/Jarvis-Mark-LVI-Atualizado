@@ -70,3 +70,23 @@ def test_open_mp4_writer_rejects_invalid_frame(tmp_path):
     with pytest.raises(ValueError, match="Frame"):
         recording.open_mp4_writer(cv2, tmp_path / "camera.mp4", None)
     assert cv2.calls == []
+
+
+def test_list_recordings_returns_newest_mp4_and_ignores_other_files(tmp_path):
+    folder = tmp_path / "Recordings"
+    folder.mkdir()
+    older = folder / "older.mp4"
+    newer = folder / "newer.mp4"
+    ignored = folder / "notes.txt"
+    older.write_bytes(b"old")
+    newer.write_bytes(b"new")
+    ignored.write_text("not a video", encoding="utf-8")
+    import os
+    os.utime(older, (100, 100))
+    os.utime(newer, (200, 200))
+    assert recording.list_recordings(tmp_path) == [newer, older]
+    assert recording.list_recordings(tmp_path, limit=1) == [newer]
+
+
+def test_list_recordings_empty_when_folder_missing(tmp_path):
+    assert recording.list_recordings(tmp_path) == []
