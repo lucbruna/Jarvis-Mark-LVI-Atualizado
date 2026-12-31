@@ -275,6 +275,9 @@ def test_ui_exposes_opt_in_panel():
     assert "LENTE FIXA" in overlay and "LENTE PTZ" in overlay
     assert "def stop_live(" in overlay
     assert "def toggle_recording(" in overlay
+    assert "def show_recording_history(" in overlay
+    assert "recording.list_recordings(rv.SNAPSHOT_DIR)" in overlay
+    assert "QDesktopServices.openUrl(" in overlay
     assert "recording.open_mp4_writer(" in overlay
     assert "self._record_state.emit(\"SALVO:\" + str(saved_path))" in overlay
     assert "self._record_btn = self._action_button(\"● GRAVAR\", self.toggle_recording)" in overlay
