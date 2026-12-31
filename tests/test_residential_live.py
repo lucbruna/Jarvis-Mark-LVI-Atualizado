@@ -116,7 +116,7 @@ def test_livestream_emits_video_and_audio(monkeypatch):
     stream.stop()
 
     assert len(frames) == 1
-    assert frames[0].startswith(b"\\xff\\xd8")
+    assert frames[0].startswith(b"\xff\xd8")
     assert stream.audio_enabled is True
     assert len(writes) == 1
     assert fake_container.closed is True
