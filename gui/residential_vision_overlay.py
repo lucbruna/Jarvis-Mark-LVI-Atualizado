@@ -403,8 +403,36 @@ class ResidentialVisionOverlay(QWidget):
         )
         self._stream_thread.start()
 
+    def toggle_recording(self):
+        if not self._stream_thread or not self._stream_thread.is_alive():
+            self._message.setText("Inicie uma transmissão ao vivo antes de gravar.")
+            return
+        if self._recording_requested:
+            self._recording_requested = False
+            self._record_stop.set()
+            self._record_btn.setText("● GRAVAR")
+            self._message.setText("Finalizando e salvando a gravação…")
+        else:
+            self._recording_requested = True
+            self._record_stop.clear()
+            self._record_start.set()
+            self._record_btn.setText("■ PARAR REC")
+            self._message.setText("Preparando gravação MP4 local…")
+
+    def _on_record_state(self, state: str):
+        if state == "GRAVANDO":
+            self._record_btn.setText("■ PARAR REC")
+            self._message.setText("Gravação local em andamento.")
+        elif state.startswith("SALVO:"):
+            self._recording_requested = False
+            self._record_btn.setText("● GRAVAR")
+            self._message.setText("Vídeo salvo em: " + state[6:])
+
     def stop_live(self):
         self._pending_camera_id = None
+        self._record_stop.set()
+        self._recording_requested = False
+        self._record_btn.setText("● GRAVAR")
         self._stream_stop.set()
         self._live_stop_btn.setEnabled(False)
         self._live_status.setText("ENCERRANDO…")
