@@ -421,10 +421,17 @@ class ResidentialVisionOverlay(QWidget):
             self._event_camera_filter.blockSignals(False)
         monitor = rv.ResidentialMonitor.shared()
         status = monitor.camera_status()
+        rec_status = {}
+        try:
+            from core.residential_recorder import get_recorder_manager
+            rec_status = get_recorder_manager().status()
+        except Exception:
+            rec_status = {}
+        rec_running = sum(1 for v in rec_status.values() if v.get('running'))
         self._summary.setText(
             f"{len(cameras)} câmera(s) cadastrada(s)  •  "
             f"Vigilância: {'ATIVA' if monitor.running else 'DESLIGADA'}  •  "
-            "Motor de câmeras: disponível sob demanda"
+            f"Gravador RTSP: {rec_running}/{len(cameras)} ativo(s)"
         )
         self._watch_btn.setText(
             "DESLIGAR VIGILÂNCIA" if monitor.running else "INICIAR VIGILÂNCIA"
@@ -458,11 +465,17 @@ class ResidentialVisionOverlay(QWidget):
             )
             layout = QHBoxLayout(row)
             layout.setContentsMargins(10, 7, 8, 7)
+            cid = cam.get('id')
+            st = status.get(cid, {}).get('state', 'sem leitura')
+            rs = rec_status.get(cid, {})
+            rec_txt = 'gravando' if rs.get('running') else 'gravador off'
+            if rs.get('error'):
+                rec_txt += ' (!)'
             name = QLabel(
                 f"{cam.get('name', 'Câmera')}  •  {cam.get('host', 'IP não informado')}\n"
                 f"{str(cam.get('kind', 'ip')).upper()}  •  "
                 f"{'ATIVA' if cam.get('enabled') else 'PAUSADA'}  •  "
-                f"{status.get(cam.get('id'), {}).get('state', 'sem leitura')}"
+                f"{st}  •  {rec_txt}"
             )
             name.setWordWrap(True)
             name.setFont(hud_font(8))
@@ -471,10 +484,12 @@ class ResidentialVisionOverlay(QWidget):
             test = self._action_button("TESTAR", lambda _=False, cid=cam["id"]: self.test_camera(cid))
             controls = QVBoxLayout()
             live = self._action_button("AO VIVO", lambda _=False, cid=cam["id"]: self.start_live(cid))
+            rec = self._action_button("REC ON/OFF", lambda _=False, cid=cam["id"]: self.toggle_camera_recorder(cid))
             edit = self._action_button("EDITAR", lambda _=False, item=dict(cam): self.edit_camera(item))
             remove = self._action_button("REMOVER", lambda _=False, cid=cam["id"]: self.remove_camera(cid))
             controls.addWidget(live)
             controls.addWidget(test)
+            controls.addWidget(rec)
             controls.addWidget(edit)
             controls.addWidget(remove)
             layout.addLayout(controls)
@@ -1202,6 +1217,21 @@ class ResidentialVisionOverlay(QWidget):
             button.setEnabled(True)
             button.setText("TESTAR")
         self._message.setText(message)
+        self.refresh()
+
+    def toggle_camera_recorder(self, camera_id: str):
+        try:
+            from core.residential_recorder import get_recorder_manager
+            mgr = get_recorder_manager()
+            st = mgr.status().get(str(camera_id), {})
+            if st.get('running'):
+                mgr.stop_camera(str(camera_id))
+                self._message.setText('Gravador RTSP da câmera parado.')
+            else:
+                mgr.start_camera(str(camera_id))
+                self._message.setText('Gravador RTSP da câmera iniciado.')
+        except Exception as e:
+            self._message.setText(f'Falha no gravador da câmera: {e}')
         self.refresh()
 
     def toggle_recorder(self):
