@@ -137,6 +137,7 @@ class RTSPRecorder:
         backoff = 3.0
         while not self._stop.is_set():
             proc = None
+            stderr_thread = None
             try:
                 cam = resolve_camera(self.camera_id)
                 if not cam or not cam.get("enabled", True):
@@ -160,7 +161,6 @@ class RTSPRecorder:
                 # Drenar stderr continuamente: um PIPE sem consumidor pode
                 # encher e bloquear o FFmpeg enquanto o processo ainda está ativo.
                 stderr_tail = deque(maxlen=16)
-                stderr_thread = None
                 if proc.stderr is not None:
                     def _drain_stderr():
                         try:
@@ -202,7 +202,7 @@ class RTSPRecorder:
                 time.sleep(backoff)
                 backoff = min(30.0, backoff * 1.7)
             except Exception as e:
-                self._last_error = str(e)[:300]
+                self._last_error = redact(str(e))[:300]
                 time.sleep(backoff)
                 backoff = min(30.0, backoff * 1.7)
             finally:
