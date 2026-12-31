@@ -305,3 +305,26 @@ def test_list_recordings_does_not_assign_camera_from_unrecognized_filename(tmp_p
     assert len(items) == 1
     assert items[0]["camera_id"] == ""
     assert rv.list_recordings(camera_id="gatecam", limit=10) == []
+
+
+def test_cleanup_preserves_recent_ffmpeg_segment_even_when_over_disk_limit(tmp_path, monkeypatch):
+    import time
+    from core import residential_vision as rv
+
+    root = tmp_path / "JarvisSecurity"
+    recordings = root / "recordings"
+    recordings.mkdir(parents=True)
+    active = recordings / "gatecam_20261230_141500.mp4"
+    # Sparse file: exceeds the 1 GiB minimum cleanup cap without allocating
+    # the full amount of storage in the test environment.
+    with active.open("wb") as stream:
+        stream.truncate(1024 * 1024 * 1024 + 1)
+    monkeypatch.setattr(rv, "SNAPSHOT_DIR", root)
+    monkeypatch.setattr(rv, "_SEGMENT_SECONDS", 300.0)
+    now = time.time()
+    monkeypatch.setattr(rv.time, "time", lambda: now)
+    active.touch()
+
+    result = rv.cleanup_recordings(max_age_days=7, max_total_gb=1.0)
+    assert result["deleted"] == 0
+    assert active.exists()
