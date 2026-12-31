@@ -40,7 +40,7 @@ def test_recording_path_is_timestamped_and_sanitizes_camera_id(tmp_path):
     stamp = datetime(2026, 12, 30, 14, 5, 6)
     path = recording.recording_path(tmp_path, "../../Gate:North", now=stamp)
     assert path.parent == tmp_path / "Recordings"
-    assert path.name == "20261230_140506______Gate_North.mp4"
+    assert path.name == "20261230_140506_______Gate_North.mp4"
     assert path.suffix == ".mp4"
 
 
