@@ -20,10 +20,11 @@ class LiveStream:
 
     def __init__(self, url: str, on_video, open_timeout_ms: int = 5000,
                  read_timeout_ms: int = 5000, allowed_subnets=(), audio: bool = True,
-                 on_audio_change=None):
+                 on_audio_change=None, camera_id: str = ""):
         self._url = url
         self._on_video = on_video
         self._on_audio_change = on_audio_change
+        self._camera_id = str(camera_id or "")
         self._open_timeout = max(1.0, min(60.0, float(open_timeout_ms) / 1000.0))
         self._read_timeout = max(1.0, min(60.0, float(read_timeout_ms) / 1000.0))
         self._allowed_subnets = allowed_subnets
@@ -186,7 +187,13 @@ class LiveStream:
                             continue
                         if ok:
                             last_frame = now
-                            self._on_video(encoded.tobytes())
+                            jpeg = encoded.tobytes()
+                            try:
+                                if self._camera_id:
+                                    rv.publish_frame(self._camera_id, jpeg=jpeg, bgr=arr)
+                            except Exception:
+                                pass
+                            self._on_video(jpeg)
                     elif isinstance(frame, av.AudioFrame) and resampler is not None:
                         if time.monotonic() >= self._audio_retry_at:
                             try:

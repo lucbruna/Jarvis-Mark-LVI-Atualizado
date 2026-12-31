@@ -67,6 +67,32 @@ _ONVIF_MULTICAST = "239.255.255.250"
 _ONVIF_PORT = 3702
 _IO_LOCK = threading.RLock()
 
+# Hub de frames recentes por câmera (fonte única parcial: live -> monitor)
+_FRAME_HUB: dict[str, dict] = {}
+_FRAME_HUB_LOCK = threading.Lock()
+
+
+def publish_frame(camera_id: str, jpeg: bytes = b"", bgr=None) -> None:
+    if not camera_id:
+        return
+    with _FRAME_HUB_LOCK:
+        _FRAME_HUB[str(camera_id)] = {
+            "jpeg": bytes(jpeg) if jpeg else b"",
+            "bgr": bgr,
+            "ts": time.monotonic(),
+        }
+
+
+def get_latest_frame(camera_id: str, max_age_s: float = 2.0):
+    with _FRAME_HUB_LOCK:
+        item = dict(_FRAME_HUB.get(str(camera_id)) or {})
+    if not item:
+        return None
+    if time.monotonic() - float(item.get("ts") or 0.0) > max_age_s:
+        return None
+    return item
+
+
 # Sub-redes reservadas que nunca devem ser alvo de câmera, mesmo quando o
 # usuário libera uma CIDR customizada (metadados de cloud, link-local,
 # broadcast, multicast, NAT64 e intervalos não alocáveis).
@@ -1647,7 +1673,13 @@ class ResidentialMonitor:
                                  "failures": 0}
                         self._captures[cid] = entry
                     rec = recorder_status.get(cid) or {}
-                    if rec.get("running"):
+                    hub = get_latest_frame(cid, max_age_s=2.5)
+                    if hub is not None and hub.get("bgr") is not None:
+                        # fonte única parcial: reaproveita frame do live (sem 2ª conexão)
+                        if entry.get("cap") is not None:
+                            self._release_entry(entry)
+                        ok, frame = True, hub.get("bgr")
+                    elif rec.get("running"):
                         # gravador já está lendo o RTSP; não abrir captura paralela
                         if entry.get("cap") is not None:
                             self._release_entry(entry)
@@ -1657,21 +1689,22 @@ class ResidentialMonitor:
                         }
                         self._online.add(cid)
                         continue
-                    if now < entry["next_try"]:
-                        self._status[cid] = {
-                            "name": cam.get("name", ""), "state": "offline",
-                            "retry_in": round(entry["next_try"] - now, 1),
-                        }
-                        continue
-                    ok, frame = False, None
-                    try:
-                        if entry["cap"] is None or not entry["cap"].isOpened():
-                            entry["cap"] = _open_capture(
-                                url, 4000, 4000, cam.get("allowed_subnets"))
-                        if entry["cap"] is not None and entry["cap"].isOpened():
-                            ok, frame = entry["cap"].read()
-                    except Exception:
+                    else:
+                        if now < entry["next_try"]:
+                            self._status[cid] = {
+                                "name": cam.get("name", ""), "state": "offline",
+                                "retry_in": round(entry["next_try"] - now, 1),
+                            }
+                            continue
                         ok, frame = False, None
+                        try:
+                            if entry["cap"] is None or not entry["cap"].isOpened():
+                                entry["cap"] = _open_capture(
+                                    url, 4000, 4000, cam.get("allowed_subnets"))
+                            if entry["cap"] is not None and entry["cap"].isOpened():
+                                ok, frame = entry["cap"].read()
+                        except Exception:
+                            ok, frame = False, None
                     if not ok or frame is None:
                         recorder.close(cid)
                         self._release_entry(entry)

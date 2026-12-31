@@ -9,7 +9,7 @@ from __future__ import annotations
 import threading
 import time
 
-from PyQt6.QtCore import QRect, QTimer, Qt, pyqtSignal
+from PyQt6.QtCore import QObject, QRect, QTimer, Qt, pyqtSignal
 from PyQt6.QtGui import QFont, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
@@ -567,6 +567,7 @@ class ResidentialVisionOverlay(QWidget):
                         url, self._stream_frame.emit,
                         open_timeout_ms=10000, read_timeout_ms=8000,
                         allowed_subnets=cam.get("allowed_subnets"),
+                        camera_id=str(cam.get("id") or ""),
                     )
                     self._live_stream = stream
                     stream.start()
@@ -1009,7 +1010,8 @@ class ResidentialVisionOverlay(QWidget):
 
     def open_grid_view(self):
         from core import residential_vision as rv
-        cams = rv.public_cameras()[:4]
+        from core.residential_live import LiveStream
+        cams = rv.load_cameras(include_secrets=True)[:4]
         if not cams:
             self._message.setText("Cadastre ao menos uma câmera para usar a grade.")
             return
@@ -1020,11 +1022,17 @@ class ResidentialVisionOverlay(QWidget):
         row1 = QHBoxLayout(); row2 = QHBoxLayout()
         grid.addLayout(row1, 1); grid.addLayout(row2, 1)
         dlg._streams = []
+
+        class _Sig(QObject):
+            frame = pyqtSignal(bytes)
+        dlg._sig = _Sig()
+
         def on_frame(lbl, data):
             pix = QPixmap()
             if not pix.loadFromData(bytes(data)):
                 return
             lbl.setPixmap(pix.scaled(lbl.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+
         for i, cam in enumerate(cams):
             box = QVBoxLayout()
             name = QLabel(str(cam.get('name') or cam.get('host') or 'Câmera'))
@@ -1038,12 +1046,21 @@ class ResidentialVisionOverlay(QWidget):
             box.addWidget(lbl, 1)
             wrap = QWidget(); wrap.setLayout(box)
             (row1 if i < 2 else row2).addWidget(wrap, 1)
-            s = rv.LiveStream.start(str(cam.get('id')))
-            dlg._streams.append(s)
-            def mk(lbl=lbl):
-                return lambda data: on_frame(lbl, data)
-            s.frame_ready.connect(mk())
-            s.state_changed.connect(lambda msg, n=name: n.setToolTip(msg))
+            try:
+                url = rv.camera_url(cam)
+                sig = _Sig()
+                # keep ref
+                if not hasattr(dlg, '_sigs'):
+                    dlg._sigs = []
+                dlg._sigs.append(sig)
+                sig.frame.connect(lambda data, l=lbl: on_frame(l, data))
+                s = LiveStream(url, sig.frame.emit, open_timeout_ms=10000, read_timeout_ms=8000,
+                               allowed_subnets=cam.get('allowed_subnets'),
+                               camera_id=str(cam.get('id') or ''))
+                dlg._streams.append(s)
+                s.start()
+            except Exception as e:
+                lbl.setText(f"Erro: {e}")
         def close_all(*_):
             for st in getattr(dlg, '_streams', []):
                 try:
