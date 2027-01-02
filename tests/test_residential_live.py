@@ -1,5 +1,6 @@
 """Regression tests for the PyAV-based RTSP audio+video live reader."""
 import sys
+import threading
 
 import pytest
 
@@ -29,6 +30,26 @@ def test_livestream_survives_missing_av(monkeypatch):
     stream.stop()
     assert stream.status.startswith("ERRO:")
     assert "pw" not in stream.last_error
+
+
+def test_livestream_running_tracks_worker_lifecycle(monkeypatch):
+    entered = threading.Event()
+
+    def fake_run(stream):
+        entered.set()
+        stream._stop.wait(timeout=2.0)
+
+    monkeypatch.setattr(live.LiveStream, "_run", fake_run)
+    stream = live.LiveStream(
+        "rtsp://admin:pw@192.168.1.7:554/stream", lambda _b: None
+    )
+    assert stream.running is False
+    stream.start()
+    assert entered.wait(timeout=1.0)
+    assert stream.running is True
+    stream.stop()
+    assert stream.running is False
+
 
 
 def test_livestream_emits_video_and_audio(monkeypatch):

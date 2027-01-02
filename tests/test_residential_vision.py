@@ -248,6 +248,37 @@ def test_ui_exposes_opt_in_panel():
     assert "self._stream_frame.emit(encoded.tobytes())" in overlay
     assert "def stop_live(" in overlay
     assert "JarvisResidentialLiveStream" in overlay
+    assert "self._ptz_target_camera_id = str(camera_id)" in overlay
+    assert "self._ptz_target_camera_id" in overlay.split(
+        "def _get_ptz_controller", 1
+    )[1].split("def _ptz_press", 1)[0]
+    ptz_buttons = overlay.split("def _update_ptz_buttons", 1)[1].split(
+        "def _get_ptz_controller", 1
+    )[0]
+    assert "self._ptz_target_camera_id" in ptz_buttons
+    refresh_target = overlay.split("    def refresh(", 1)[1].split(
+        "    def _start_preview_mode", 1
+    )[0]
+    assert "valid_camera_ids" in refresh_target
+    assert "self._ptz_target_camera_id = None" in refresh_target
+    camera_changed = overlay.split(
+        "    def _on_live_camera_changed", 1
+    )[1].split("    def _on_stream_finished", 1)[0]
+    assert "if not camera_id:" in camera_changed
+    assert "self._update_ptz_buttons()" in camera_changed
+    assert "def release_fallback_slot(stream):" in overlay
+    assert "dlg._fallback_released_streams" in overlay
+    assert "weakref.WeakSet()" in overlay
+    assert "slot_available = dlg._fallback_count < 2" in overlay
+    assert "dlg._fallback_released_streams.add(stream)" in overlay
+    assert "dlg._streams.remove(stream)" in overlay
+    assert "release_fallback_slot(stream)" in overlay
+    grid_ptz = overlay.split("def select_ptz_camera", 1)[1].split(
+        "def assign_camera", 1
+    )[0]
+    assert grid_ptz.index("findData(camera_id)") < grid_ptz.index(
+        "self._ptz_target_camera_id = str(camera_id)"
+    )
     assert "Deixe vazio para manter a senha atual" in overlay
     assert "QMessageBox.StandardButton.No" in overlay
     refresh_section = overlay.split("    def refresh(", 1)[1].split(

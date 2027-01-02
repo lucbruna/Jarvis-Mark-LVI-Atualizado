@@ -13,7 +13,7 @@ from PyQt6.QtCore import QObject, QRect, QTimer, Qt, pyqtSignal
 from PyQt6.QtGui import QFont, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
-    QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+    QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
     QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
@@ -64,6 +64,9 @@ class ResidentialVisionOverlay(QWidget):
         self._ptz_controller = None
         self._ptz_thread = None
         self._ptz_camera_id = None
+        # PTZ segue a câmera explicitamente selecionada, não o stream antigo
+        # enquanto a troca assíncrona de transmissão ainda está terminando.
+        self._ptz_target_camera_id = None
         self._ptz_speeds = {"suave": (5, 0.10), "normal": (8, 0.14), "rapido": (22, 0.20)}
         self._test_done.connect(self._on_test_done)
         self._discovery_done.connect(self._on_discovery_done)
@@ -413,6 +416,17 @@ class ResidentialVisionOverlay(QWidget):
             if idx >= 0:
                 self._live_camera.setCurrentIndex(idx)
         self._live_camera.blockSignals(False)
+        valid_camera_ids = {
+            str(camera.get("id")) for camera in cameras if camera.get("id")
+        }
+        if (
+            self._ptz_target_camera_id
+            and self._ptz_target_camera_id not in valid_camera_ids
+        ):
+            # A câmera foi removida: não deixe o controle PTZ apontar para
+            # um identificador antigo nem mantenha os botões habilitados.
+            self._ptz_target_camera_id = None
+            self.stop_ptz()
         if hasattr(self, '_event_camera_filter'):
             sel = self._event_camera_filter.currentData()
             self._event_camera_filter.blockSignals(True)
@@ -551,6 +565,8 @@ class ResidentialVisionOverlay(QWidget):
         """Open one registered LAN camera stream without blocking the Qt UI."""
         from core import residential_vision as rv
         camera_id = camera_id or self._live_camera.currentData()
+        if camera_id:
+            self._ptz_target_camera_id = str(camera_id)
         # se gravador RTSP está ativo, usa preview por snapshot (fonte única, sem 2ª sessão RTSP)
         try:
             from core.residential_recorder import get_recorder_manager
@@ -734,7 +750,14 @@ class ResidentialVisionOverlay(QWidget):
 
     def _on_live_camera_changed(self, _index):
         camera_id = self._live_camera.currentData()
-        if camera_id and self._stream_camera_id and camera_id != self._stream_camera_id:
+        if not camera_id:
+            self._ptz_target_camera_id = None
+            self.stop_ptz()
+            self._update_ptz_buttons()
+            return
+        self._ptz_target_camera_id = str(camera_id)
+        self._update_ptz_buttons()
+        if self._stream_camera_id and camera_id != self._stream_camera_id:
             self.start_live(camera_id)
 
     def _on_stream_finished(self, camera_id: str):
@@ -781,7 +804,10 @@ class ResidentialVisionOverlay(QWidget):
         self._message.setText(labels.get(self._lens_mode, ""))
 
     def _update_ptz_buttons(self):
-        selected = bool(self._live_camera.currentData())
+        selected = bool(
+            self._ptz_target_camera_id
+            or self._live_camera.currentData()
+        )
         with self._ptz_lock:
             busy = bool(self._ptz_controller and self._ptz_controller.active)
         for button in self._ptz_buttons.values():
@@ -792,7 +818,11 @@ class ResidentialVisionOverlay(QWidget):
         from core import residential_vision as rv
         from core.residential_ptz import PTZController
 
-        camera_id = self._stream_camera_id or self._live_camera.currentData()
+        camera_id = (
+            self._ptz_target_camera_id
+            or self._stream_camera_id
+            or self._live_camera.currentData()
+        )
         if not camera_id:
             self._message.setText("Selecione uma câmera para usar o controle PTZ.")
             return None
@@ -1094,117 +1124,377 @@ class ResidentialVisionOverlay(QWidget):
         self.refresh_events()
 
     def open_grid_view(self):
-        """Grade 2x2 leve: reaproveita snapshots do gravador / hub (sem 4 decodificações RTSP)."""
+        """Central multi-câmeras com layouts 1/2/4/9 e uso preferencial de frames compartilhados."""
         import re
+        import weakref
         from core import residential_vision as rv
         from core.residential_live import LiveStream
-        cams = rv.load_cameras(include_secrets=True)[:4]
+
+        cams = rv.load_cameras(include_secrets=True)
         if not cams:
             self._message.setText("Cadastre ao menos uma câmera para usar a grade.")
             return
+
         dlg = QDialog(self)
-        dlg.setWindowTitle("Grade de câmeras (2x2)")
-        dlg.resize(1200, 800)
-        grid = QVBoxLayout(dlg)
-        row1 = QHBoxLayout(); row2 = QHBoxLayout()
-        grid.addLayout(row1, 1); grid.addLayout(row2, 1)
+        dlg.setWindowTitle("Central de vigilância — múltiplas câmeras")
+        dlg.resize(1360, 900)
+        root = QVBoxLayout(dlg)
+        toolbar = QHBoxLayout()
+        toolbar.addWidget(QLabel("LAYOUT"))
+        layout_choice = QComboBox()
+        for count, label in ((1, "1 câmera"), (2, "2 câmeras"), (4, "4 câmeras"), (9, "9 câmeras")):
+            layout_choice.addItem(label, count)
+        layout_choice.setCurrentIndex(2 if len(cams) >= 4 else (1 if len(cams) >= 2 else 0))
+        toolbar.addWidget(layout_choice)
+        info = QLabel("Frames compartilhados do monitor/gravador; conexões extras limitadas.")
+        info.setWordWrap(True)
+        info.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        toolbar.addWidget(info, 1)
+        root.addLayout(toolbar)
+
+        grid_host = QWidget()
+        grid = QGridLayout(grid_host)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(8)
+        root.addWidget(grid_host, 1)
         dlg._streams = []
         dlg._sigs = []
         dlg._tiles = []
         dlg._live_started = set()
+        dlg._fallback_by_camera = {}
+        dlg._fallback_count = 0
+        dlg._fallback_count_lock = threading.Lock()
+        # WeakSet evita reter objetos de streams encerrados durante sessões longas.
+        dlg._fallback_released_streams = weakref.WeakSet()
+
+        def release_fallback_slot(stream):
+            """Libera uma vaga uma única vez, mesmo com encerramento concorrente."""
+            with dlg._fallback_count_lock:
+                if stream in dlg._fallback_released_streams:
+                    return
+                dlg._fallback_released_streams.add(stream)
+                dlg._fallback_count = max(0, dlg._fallback_count - 1)
 
         class _Sig(QObject):
             frame = pyqtSignal(bytes)
 
-        def on_frame(lbl, data):
-            pix = QPixmap()
-            if not pix.loadFromData(bytes(data)):
+        def render_frame(lbl, data):
+            """Renderiza somente se o widget ainda existir durante um fechamento assíncrono."""
+            try:
+                pix = QPixmap()
+                if not pix.loadFromData(bytes(data)):
+                    return False
+                lbl.setPixmap(pix.scaled(lbl.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                                         Qt.TransformationMode.FastTransformation))
+                return True
+            except RuntimeError:
+                # Um worker pode emitir o último frame enquanto a grade é fechada.
+                return False
+
+        def stop_stream_async(stream):
+            """Stop RTSP off the UI thread and retain the slot until teardown ends."""
+            def _stop():
+                try:
+                    stream.stop()
+                except Exception:
+                    pass
+                finally:
+                    release_fallback_slot(stream)
+
+            try:
+                threading.Thread(
+                    target=_stop,
+                    name="JarvisCameraStreamStop",
+                    daemon=True,
+                ).start()
+            except Exception:
+                _stop()
+
+        def stop_fallbacks():
+            for st in list(dlg._streams):
+                stop_stream_async(st)
+            dlg._streams.clear()
+            dlg._sigs.clear()
+            dlg._live_started.clear()
+            dlg._fallback_by_camera.clear()
+
+        def select_ptz_camera(camera_id):
+            """Seleciona a câmera do painel para os controles PTZ do dashboard."""
+            if not camera_id:
                 return
-            lbl.setPixmap(pix.scaled(lbl.size(), Qt.AspectRatioMode.KeepAspectRatio,
-                                     Qt.TransformationMode.FastTransformation))
+            index = self._live_camera.findData(camera_id)
+            if index < 0:
+                self._message.setText("Câmera não encontrada na lista de controle.")
+                return
+            # Só troca o alvo depois de confirmar que a câmera está cadastrada
+            # no seletor do painel; evita manter um identificador inválido.
+            self.stop_ptz()
+            self._ptz_target_camera_id = str(camera_id)
+            self._update_ptz_buttons()
+            if self._live_camera.currentIndex() == index:
+                if self._stream_camera_id != camera_id:
+                    self.start_live(camera_id)
+            else:
+                self._live_camera.setCurrentIndex(index)
+            self._message.setText(
+                "PTZ direcionado para " + str(self._live_camera.currentText()) +
+                ". Use os controles de movimento no painel principal."
+            )
 
-        for i, cam in enumerate(cams):
-            box = QVBoxLayout()
-            name = QLabel(str(cam.get('name') or cam.get('host') or 'Câmera'))
-            name.setFont(hud_font(8, QFont.Weight.Bold))
-            name.setStyleSheet(f"color: {C.ACC}; background: transparent;")
-            lbl = QLabel("Conectando...")
-            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            lbl.setMinimumSize(320, 240)
-            lbl.setStyleSheet("background: #050f14; color: #7fb3c9; border: 1px solid #183845;")
-            box.addWidget(name)
-            box.addWidget(lbl, 1)
-            wrap = QWidget(); wrap.setLayout(box)
-            (row1 if i < 2 else row2).addWidget(wrap, 1)
-            dlg._tiles.append((cam, lbl))
+        def assign_camera(entry, camera_id):
+            """Reatribui uma câmera a um quadrante sem duplicar streams."""
+            camera_id = str(camera_id or "")
+            if camera_id and any(
+                other is not entry and other.get("id") == camera_id
+                for other in dlg._tiles
+            ):
+                selector = entry["selector"]
+                selector.blockSignals(True)
+                selector.setCurrentIndex(selector.findData(entry["id"]))
+                selector.blockSignals(False)
+                self._message.setText("Essa câmera já está em outro quadrante.")
+                return
 
-        def start_fallback(cam, lbl):
-            cid = str(cam.get('id') or '')
+            old_id = entry.get("id", "")
+            if old_id and old_id != camera_id:
+                old_stream = dlg._fallback_by_camera.pop(old_id, None)
+                if old_stream is not None:
+                    stop_stream_async(old_stream)
+                    try:
+                        dlg._streams.remove(old_stream)
+                    except ValueError:
+                        pass
+                dlg._live_started.discard(old_id)
+
+            camera = next(
+                (item for item in cams if str(item.get("id") or "") == camera_id),
+                None,
+            )
+            entry["camera"] = camera
+            entry["id"] = camera_id
+            entry["name"].setText(
+                str(camera.get("name") or camera.get("host") or "Câmera")
+                if camera else "Slot disponível — selecione uma câmera"
+            )
+            entry["status"].setText("AGUARDANDO SINAL" if camera else "SEM CÂMERA")
+            entry["view"].setPixmap(QPixmap())
+            entry["view"].setText(
+                "Conectando..." if camera else "Selecione uma câmera neste quadrante."
+            )
+            entry["retry_at"] = 0.0
+            entry["ptz_button"].setEnabled(bool(camera))
+
+        def rebuild_tiles():
+            while grid.count():
+                item = grid.takeAt(0)
+                widget = item.widget()
+                if widget is not None:
+                    widget.deleteLater()
+            dlg._tiles.clear()
+            count = int(layout_choice.currentData() or 4)
+            columns = 1 if count == 1 else (2 if count in (2, 4) else 3)
+            initial = cams[:count]
+            stop_fallbacks()
+            for index in range(count):
+                cam = initial[index] if index < len(initial) else None
+                cid = str(cam.get("id") or "") if cam else ""
+                title_text = (
+                    str(cam.get("name") or cam.get("host") or "Câmera")
+                    if cam else "Slot disponível — selecione uma câmera"
+                )
+                tile = QFrame()
+                tile.setStyleSheet("QFrame { background: #06131a; border: 1px solid #183845; }")
+                box = QVBoxLayout(tile)
+                box.setContentsMargins(6, 6, 6, 6)
+                name = QLabel(title_text)
+                name.setFont(hud_font(8, QFont.Weight.Bold))
+                name.setStyleSheet(f"color: {C.ACC}; background: transparent; border: none;")
+                selector = QComboBox()
+                selector.addItem("— Selecionar câmera —", "")
+                for available in cams:
+                    available_id = str(available.get("id") or "")
+                    if available_id:
+                        selector.addItem(
+                            str(available.get("name") or available.get("host") or "Câmera"),
+                            available_id,
+                        )
+                selector.setCurrentIndex(selector.findData(cid))
+                status = QLabel("AGUARDANDO SINAL" if cam else "SEM CÂMERA")
+                status.setStyleSheet("color: #7fb3c9; background: transparent; border: none;")
+                view = QLabel(
+                    "Conectando..." if cam else "Selecione uma câmera neste quadrante."
+                )
+                view.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                view.setMinimumSize(220, 150)
+                view.setStyleSheet(
+                    "background: #03090d; color: #7fb3c9; border: 1px solid #183845;"
+                )
+                box.addWidget(name)
+                box.addWidget(selector)
+                box.addWidget(status)
+                box.addWidget(view, 1)
+                entry = {
+                    "camera": cam, "id": cid, "name": name, "selector": selector,
+                    "view": view, "status": status, "retry_at": 0.0,
+                }
+                dlg._tiles.append(entry)
+                selector.currentIndexChanged.connect(
+                    lambda _index, target=entry: assign_camera(
+                        target, target["selector"].currentData()
+                    )
+                )
+                ptz_button = QPushButton("USAR PTZ DESTA CÂMERA")
+                ptz_button.setFixedHeight(26)
+                ptz_button.setEnabled(bool(cam))
+                ptz_button.setStyleSheet(
+                    f"QPushButton {{ color: {C.PRI}; background: #0a202a; "
+                    f"border: 1px solid {C.BORDER}; padding: 3px 8px; }}"
+                    f"QPushButton:hover {{ border-color: {C.PRI}; }}"
+                )
+                ptz_button.clicked.connect(
+                    lambda _checked=False, target=entry: select_ptz_camera(target["id"])
+                )
+                entry["ptz_button"] = ptz_button
+                box.addWidget(ptz_button)
+                grid.addWidget(tile, index // columns, index % columns)
+
+        def start_fallback(entry):
+            cam = entry["camera"]
+            cid = entry["id"]
             if cid in dlg._live_started:
                 return
+            if time.monotonic() < float(entry.get("retry_at") or 0.0):
+                return
+            # Reserva/libera vagas sob o mesmo lock usado pelas rotinas de teardown.
+            with dlg._fallback_count_lock:
+                slot_available = dlg._fallback_count < 2
+                if slot_available:
+                    dlg._fallback_count += 1
+            # Evita nove sessões RTSP simultâneas: fallback direto fica limitado a duas.
+            if not slot_available:
+                # Evita tentar iniciar o mesmo fallback a cada ciclo de 1,5 s.
+                # A tile volta a tentar quando o atraso expirar e uma vaga liberar.
+                entry["retry_at"] = time.monotonic() + 5.0
+                entry["status"].setText("AGUARDANDO VAGA RTSP")
+                entry["view"].setText(
+                    "Limite de duas conexões extras atingido. Nova tentativa em 5 segundos."
+                )
+                return
             dlg._live_started.add(cid)
+            stream = None
+            sig = None
             try:
-                url = rv.camera_url(cam)
                 sig = _Sig()
                 dlg._sigs.append(sig)
-                sig.frame.connect(lambda data, l=lbl: on_frame(l, data))
-                st = LiveStream(url, sig.frame.emit, open_timeout_ms=8000,
-                                read_timeout_ms=8000,
-                                allowed_subnets=cam.get('allowed_subnets'),
-                                camera_id=cid, audio=False, fps=3.0, max_width=480)
-                dlg._streams.append(st)
-                st.start()
-            except Exception as e:
-                lbl.setText(f"Erro: {e}")
+                sig.frame.connect(lambda data, l=entry["view"]: render_frame(l, data))
+                stream = LiveStream(
+                    rv.camera_url(cam), sig.frame.emit,
+                    open_timeout_ms=8000, read_timeout_ms=8000,
+                    allowed_subnets=cam.get("allowed_subnets"),
+                    camera_id=cid, audio=False, fps=2.0, max_width=480,
+                )
+                dlg._streams.append(stream)
+                dlg._fallback_by_camera[cid] = stream
+                stream.start()
+                entry["status"].setText("RTSP DIRETO — fallback")
+            except Exception as exc:
+                dlg._live_started.discard(cid)
+                if stream is not None:
+                    dlg._fallback_by_camera.pop(cid, None)
+                    try:
+                        dlg._streams.remove(stream)
+                    except ValueError:
+                        pass
+                    try:
+                        dlg._fallback_released_streams.add(stream)
+                    except TypeError:
+                        pass
+                if sig is not None:
+                    try:
+                        dlg._sigs.remove(sig)
+                    except ValueError:
+                        pass
+                with dlg._fallback_count_lock:
+                    dlg._fallback_count = max(0, dlg._fallback_count - 1)
+                entry["retry_at"] = time.monotonic() + 8.0
+                entry["status"].setText("FALHA DE CONEXÃO — nova tentativa em 8 s")
+                entry["view"].setText(rv.redact(str(exc)))
 
         def tick():
             try:
-                rec_st = {}
+                rec_status = {}
                 try:
                     from core.residential_recorder import get_recorder_manager
-                    rec_st = get_recorder_manager().status()
+                    rec_status = get_recorder_manager().status()
                 except Exception:
                     pass
-                for cam, lbl in dlg._tiles:
-                    cid = str(cam.get('id') or '')
-                    safe = re.sub(r'[^a-zA-Z0-9_-]', '_', cid)[:24]
+                for entry in dlg._tiles:
+                    cam, cid, lbl = entry["camera"], entry["id"], entry["view"]
+                    if cam is None or not cid:
+                        continue
+                    stream = dlg._fallback_by_camera.get(cid)
+                    if stream is not None and not stream.running:
+                        dlg._fallback_by_camera.pop(cid, None)
+                        dlg._live_started.discard(cid)
+                        release_fallback_slot(stream)
+                        try:
+                            dlg._streams.remove(stream)
+                        except ValueError:
+                            pass
+                        error = str(getattr(stream, "status", "") or "")
+                        entry["status"].setText(
+                            "SINAL PERDIDO — reconectando" if not error else rv.redact(error)
+                        )
+                        lbl.setText("Conexão encerrada. Nova tentativa em 5 segundos...")
+                        entry["retry_at"] = time.monotonic() + 5.0
+                    safe = re.sub(r"[^a-zA-Z0-9_-]", "_", cid)[:24]
                     jpeg = None
                     try:
                         latest = rv.RECORDINGS_DIR / f"{safe}_latest.jpg"
-                        if latest.exists() and (time.time() - latest.stat().st_mtime) < 15:
+                        if latest.exists() and time.time() - latest.stat().st_mtime < 6:
                             jpeg = latest.read_bytes()
                     except Exception:
                         pass
                     if not jpeg:
-                        item = rv.get_latest_frame(cid, max_age_s=6.0)
-                        if item and item.get('jpeg'):
-                            jpeg = bytes(item['jpeg'])
-                    if jpeg:
-                        on_frame(lbl, jpeg)
-                    elif not (rec_st.get(cid) or {}).get('running'):
-                        start_fallback(cam, lbl)
+                        frame = rv.get_latest_frame(cid, max_age_s=6.0)
+                        if frame and frame.get("jpeg"):
+                            jpeg = bytes(frame["jpeg"])
+                    if jpeg and render_frame(lbl, jpeg):
+                        # O monitor/gravador voltou a fornecer frames: encerra o
+                        # fallback RTSP desta câmera para não manter conexão duplicada.
+                        shared_stream = dlg._fallback_by_camera.pop(cid, None)
+                        if shared_stream is not None:
+                            stop_stream_async(shared_stream)
+                            dlg._live_started.discard(cid)
+                            try:
+                                dlg._streams.remove(shared_stream)
+                            except ValueError:
+                                pass
+                        entry["status"].setText("AO VIVO • FRAME COMPARTILHADO")
+                    elif not (rec_status.get(cid) or {}).get("running"):
+                        start_fallback(entry)
+                    else:
+                        entry["status"].setText("GRAVADOR ATIVO • AGUARDANDO FRAME")
             except Exception:
                 pass
 
+        layout_choice.currentIndexChanged.connect(lambda *_: (rebuild_tiles(), tick()))
+        rebuild_tiles()
         timer = QTimer(dlg)
-        timer.setInterval(2000)
+        timer.setInterval(1500)
         timer.timeout.connect(tick)
         dlg._grid_timer = timer
         timer.start()
         tick()
 
         def close_all(*_):
-            try:
-                timer.stop()
-            except Exception:
-                pass
-            for st in getattr(dlg, '_streams', []):
-                try:
-                    st.stop()
-                except Exception:
-                    pass
+            timer.stop()
+            stop_fallbacks()
         dlg.finished.connect(close_all)
-        dlg.exec()
+        dlg.setModal(False)
+        self._grid_dialog = dlg
+        dlg.finished.connect(lambda *_: setattr(self, "_grid_dialog", None))
+        dlg.show()
 
     def hideEvent(self, event):
         self.stop_ptz()

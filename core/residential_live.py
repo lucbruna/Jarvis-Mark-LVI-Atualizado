@@ -48,6 +48,11 @@ class LiveStream:
         self.status = ""
         """Human-readable status: 'AO VIVO', 'ERRO: ...' or ''."""
 
+    @property
+    def running(self) -> bool:
+        """True while the RTSP worker thread is actively running."""
+        return bool(self._thread and self._thread.is_alive() and not self._stop.is_set())
+
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
             return
