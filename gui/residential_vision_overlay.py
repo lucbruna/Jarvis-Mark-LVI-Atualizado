@@ -1381,6 +1381,8 @@ class ResidentialVisionOverlay(QWidget):
                 )
                 return
             dlg._live_started.add(cid)
+            stream = None
+            sig = None
             try:
                 sig = _Sig()
                 dlg._sigs.append(sig)
@@ -1397,9 +1399,23 @@ class ResidentialVisionOverlay(QWidget):
                 entry["status"].setText("RTSP DIRETO — fallback")
             except Exception as exc:
                 dlg._live_started.discard(cid)
+                if stream is not None:
+                    dlg._fallback_by_camera.pop(cid, None)
+                    try:
+                        dlg._streams.remove(stream)
+                    except ValueError:
+                        pass
+                    try:
+                        dlg._fallback_released_streams.add(stream)
+                    except TypeError:
+                        pass
+                if sig is not None:
+                    try:
+                        dlg._sigs.remove(sig)
+                    except ValueError:
+                        pass
                 with dlg._fallback_count_lock:
                     dlg._fallback_count = max(0, dlg._fallback_count - 1)
-                dlg._fallback_by_camera.pop(cid, None)
                 entry["retry_at"] = time.monotonic() + 8.0
                 entry["status"].setText("FALHA DE CONEXÃO — nova tentativa em 8 s")
                 entry["view"].setText(rv.redact(str(exc)))
