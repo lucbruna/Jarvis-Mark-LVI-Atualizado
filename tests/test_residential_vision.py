@@ -266,6 +266,9 @@ def test_ui_exposes_opt_in_panel():
     )[1].split("    def _on_stream_finished", 1)[0]
     assert "if not camera_id:" in camera_changed
     assert "self._update_ptz_buttons()" in camera_changed
+    assert "def release_fallback_slot(stream):" in overlay
+    assert "dlg._fallback_released_streams" in overlay
+    assert "release_fallback_slot(stream)" in overlay
     grid_ptz = overlay.split("def select_ptz_camera", 1)[1].split(
         "def assign_camera", 1
     )[0]
