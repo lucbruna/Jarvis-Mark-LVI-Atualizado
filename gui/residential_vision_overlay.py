@@ -416,6 +416,17 @@ class ResidentialVisionOverlay(QWidget):
             if idx >= 0:
                 self._live_camera.setCurrentIndex(idx)
         self._live_camera.blockSignals(False)
+        valid_camera_ids = {
+            str(camera.get("id")) for camera in cameras if camera.get("id")
+        }
+        if (
+            self._ptz_target_camera_id
+            and self._ptz_target_camera_id not in valid_camera_ids
+        ):
+            # A câmera foi removida: não deixe o controle PTZ apontar para
+            # um identificador antigo nem mantenha os botões habilitados.
+            self._ptz_target_camera_id = None
+            self.stop_ptz()
         if hasattr(self, '_event_camera_filter'):
             sel = self._event_camera_filter.currentData()
             self._event_camera_filter.blockSignals(True)
@@ -739,9 +750,14 @@ class ResidentialVisionOverlay(QWidget):
 
     def _on_live_camera_changed(self, _index):
         camera_id = self._live_camera.currentData()
-        if camera_id:
-            self._ptz_target_camera_id = str(camera_id)
-        if camera_id and self._stream_camera_id and camera_id != self._stream_camera_id:
+        if not camera_id:
+            self._ptz_target_camera_id = None
+            self.stop_ptz()
+            self._update_ptz_buttons()
+            return
+        self._ptz_target_camera_id = str(camera_id)
+        self._update_ptz_buttons()
+        if self._stream_camera_id and camera_id != self._stream_camera_id:
             self.start_live(camera_id)
 
     def _on_stream_finished(self, camera_id: str):
