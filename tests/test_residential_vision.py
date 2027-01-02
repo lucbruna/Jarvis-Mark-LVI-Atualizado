@@ -295,3 +295,67 @@ def test_camera_panel_keeps_network_work_off_the_ui_thread():
     assert 'threading.Thread(target=work' in overlay
     assert "_test_done = pyqtSignal(str, str)" in overlay
     assert "_discovery_done = pyqtSignal(str)" in overlay
+
+
+def test_list_recordings_recognizes_ffmpeg_segment_names_and_camera_filter(tmp_path, monkeypatch):
+    import os
+    from core import residential_vision as rv
+
+    root = tmp_path / "JarvisSecurity"
+    folder = root / "recordings"
+    folder.mkdir(parents=True)
+    ffmpeg_segment = folder / "gatecam_20261230_141500.mp4"
+    monitor_clip = root / "gatecam_1767104100_a1b2c3.mp4"
+    other_camera = folder / "driveway_20261230_141500.mp4"
+    for path in (ffmpeg_segment, monitor_clip, other_camera):
+        path.write_bytes(b"video")
+    os.utime(ffmpeg_segment, (300, 300))
+    os.utime(monitor_clip, (200, 200))
+    os.utime(other_camera, (100, 100))
+    monkeypatch.setattr(rv, "SNAPSHOT_DIR", root)
+
+    all_items = rv.list_recordings(limit=20)
+    assert {item["camera_id"] for item in all_items} == {"gatecam", "driveway"}
+    filtered = rv.list_recordings(camera_id="gatecam", limit=20)
+    assert {item["path"] for item in filtered} == {
+        str(ffmpeg_segment), str(monitor_clip)
+    }
+    assert rv.find_recording_for_event("gatecam", 300, window_s=5) == str(ffmpeg_segment)
+
+
+def test_list_recordings_does_not_assign_camera_from_unrecognized_filename(tmp_path, monkeypatch):
+    from core import residential_vision as rv
+
+    root = tmp_path / "JarvisSecurity"
+    root.mkdir()
+    unknown = root / "manual-export.mp4"
+    unknown.write_bytes(b"video")
+    monkeypatch.setattr(rv, "SNAPSHOT_DIR", root)
+
+    items = rv.list_recordings(limit=10)
+    assert len(items) == 1
+    assert items[0]["camera_id"] == ""
+    assert rv.list_recordings(camera_id="gatecam", limit=10) == []
+
+
+def test_cleanup_preserves_recent_ffmpeg_segment_even_when_over_disk_limit(tmp_path, monkeypatch):
+    import time
+    from core import residential_vision as rv
+
+    root = tmp_path / "JarvisSecurity"
+    recordings = root / "recordings"
+    recordings.mkdir(parents=True)
+    active = recordings / "gatecam_20261230_141500.mp4"
+    # Sparse file: exceeds the 1 GiB minimum cleanup cap without allocating
+    # the full amount of storage in the test environment.
+    with active.open("wb") as stream:
+        stream.truncate(1024 * 1024 * 1024 + 1)
+    monkeypatch.setattr(rv, "SNAPSHOT_DIR", root)
+    monkeypatch.setattr(rv, "_SEGMENT_SECONDS", 300.0)
+    now = time.time()
+    monkeypatch.setattr(rv.time, "time", lambda: now)
+    active.touch()
+
+    result = rv.cleanup_recordings(max_age_days=7, max_total_gb=1.0)
+    assert result["deleted"] == 0
+    assert active.exists()
