@@ -256,6 +256,16 @@ def test_ui_exposes_opt_in_panel():
         "def _get_ptz_controller", 1
     )[0]
     assert "self._ptz_target_camera_id" in ptz_buttons
+    refresh_target = overlay.split("    def refresh(", 1)[1].split(
+        "    def _start_preview_mode", 1
+    )[0]
+    assert "valid_camera_ids" in refresh_target
+    assert "self._ptz_target_camera_id = None" in refresh_target
+    camera_changed = overlay.split(
+        "    def _on_live_camera_changed", 1
+    )[1].split("    def _on_stream_finished", 1)[0]
+    assert "if not camera_id:" in camera_changed
+    assert "self._update_ptz_buttons()" in camera_changed
     grid_ptz = overlay.split("def select_ptz_camera", 1)[1].split(
         "def assign_camera", 1
     )[0]
