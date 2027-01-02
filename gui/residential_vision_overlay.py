@@ -788,7 +788,10 @@ class ResidentialVisionOverlay(QWidget):
         self._message.setText(labels.get(self._lens_mode, ""))
 
     def _update_ptz_buttons(self):
-        selected = bool(self._live_camera.currentData())
+        selected = bool(
+            self._ptz_target_camera_id
+            or self._live_camera.currentData()
+        )
         with self._ptz_lock:
             busy = bool(self._ptz_controller and self._ptz_controller.active)
         for button in self._ptz_buttons.values():
@@ -1186,13 +1189,15 @@ class ResidentialVisionOverlay(QWidget):
             """Seleciona a câmera do painel para os controles PTZ do dashboard."""
             if not camera_id:
                 return
-            # Interrompe qualquer movimento anterior antes de trocar o alvo PTZ.
-            self.stop_ptz()
-            self._ptz_target_camera_id = str(camera_id)
             index = self._live_camera.findData(camera_id)
             if index < 0:
                 self._message.setText("Câmera não encontrada na lista de controle.")
                 return
+            # Só troca o alvo depois de confirmar que a câmera está cadastrada
+            # no seletor do painel; evita manter um identificador inválido.
+            self.stop_ptz()
+            self._ptz_target_camera_id = str(camera_id)
+            self._update_ptz_buttons()
             if self._live_camera.currentIndex() == index:
                 if self._stream_camera_id != camera_id:
                     self.start_live(camera_id)
