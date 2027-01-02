@@ -270,6 +270,8 @@ def test_ui_exposes_opt_in_panel():
     assert "dlg._fallback_released_streams" in overlay
     assert "weakref.WeakSet()" in overlay
     assert "slot_available = dlg._fallback_count < 2" in overlay
+    assert "dlg._fallback_released_streams.add(stream)" in overlay
+    assert "dlg._streams.remove(stream)" in overlay
     assert "release_fallback_slot(stream)" in overlay
     grid_ptz = overlay.split("def select_ptz_camera", 1)[1].split(
         "def assign_camera", 1
