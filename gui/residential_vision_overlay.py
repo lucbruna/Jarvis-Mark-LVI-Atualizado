@@ -1167,11 +1167,10 @@ class ResidentialVisionOverlay(QWidget):
 
         def release_fallback_slot(stream):
             """Libera uma vaga uma única vez, mesmo com encerramento concorrente."""
-            stream_key = id(stream)
             with dlg._fallback_count_lock:
-                if stream_key in dlg._fallback_released_streams:
+                if stream in dlg._fallback_released_streams:
                     return
-                dlg._fallback_released_streams.add(stream_key)
+                dlg._fallback_released_streams.add(stream)
                 dlg._fallback_count = max(0, dlg._fallback_count - 1)
 
         class _Sig(QObject):
