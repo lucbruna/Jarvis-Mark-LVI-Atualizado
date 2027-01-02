@@ -1126,6 +1126,7 @@ class ResidentialVisionOverlay(QWidget):
     def open_grid_view(self):
         """Central multi-câmeras com layouts 1/2/4/9 e uso preferencial de frames compartilhados."""
         import re
+        import weakref
         from core import residential_vision as rv
         from core.residential_live import LiveStream
 
@@ -1163,7 +1164,8 @@ class ResidentialVisionOverlay(QWidget):
         dlg._fallback_by_camera = {}
         dlg._fallback_count = 0
         dlg._fallback_count_lock = threading.Lock()
-        dlg._fallback_released_streams = set()
+        # WeakSet evita reter objetos de streams encerrados durante sessões longas.
+        dlg._fallback_released_streams = weakref.WeakSet()
 
         def release_fallback_slot(stream):
             """Libera uma vaga uma única vez, mesmo com encerramento concorrente."""
@@ -1177,12 +1179,17 @@ class ResidentialVisionOverlay(QWidget):
             frame = pyqtSignal(bytes)
 
         def render_frame(lbl, data):
-            pix = QPixmap()
-            if not pix.loadFromData(bytes(data)):
+            """Renderiza somente se o widget ainda existir durante um fechamento assíncrono."""
+            try:
+                pix = QPixmap()
+                if not pix.loadFromData(bytes(data)):
+                    return False
+                lbl.setPixmap(pix.scaled(lbl.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                                         Qt.TransformationMode.FastTransformation))
+                return True
+            except RuntimeError:
+                # Um worker pode emitir o último frame enquanto a grade é fechada.
                 return False
-            lbl.setPixmap(pix.scaled(lbl.size(), Qt.AspectRatioMode.KeepAspectRatio,
-                                     Qt.TransformationMode.FastTransformation))
-            return True
 
         def stop_stream_async(stream):
             """Stop RTSP off the UI thread and retain the slot until teardown ends."""
@@ -1358,8 +1365,13 @@ class ResidentialVisionOverlay(QWidget):
                 return
             if time.monotonic() < float(entry.get("retry_at") or 0.0):
                 return
+            # Reserva/libera vagas sob o mesmo lock usado pelas rotinas de teardown.
+            with dlg._fallback_count_lock:
+                slot_available = dlg._fallback_count < 2
+                if slot_available:
+                    dlg._fallback_count += 1
             # Evita nove sessões RTSP simultâneas: fallback direto fica limitado a duas.
-            if dlg._fallback_count >= 2:
+            if not slot_available:
                 # Evita tentar iniciar o mesmo fallback a cada ciclo de 1,5 s.
                 # A tile volta a tentar quando o atraso expirar e uma vaga liberar.
                 entry["retry_at"] = time.monotonic() + 5.0
@@ -1369,7 +1381,6 @@ class ResidentialVisionOverlay(QWidget):
                 )
                 return
             dlg._live_started.add(cid)
-            dlg._fallback_count += 1
             try:
                 sig = _Sig()
                 dlg._sigs.append(sig)
@@ -1386,7 +1397,8 @@ class ResidentialVisionOverlay(QWidget):
                 entry["status"].setText("RTSP DIRETO — fallback")
             except Exception as exc:
                 dlg._live_started.discard(cid)
-                dlg._fallback_count = max(0, dlg._fallback_count - 1)
+                with dlg._fallback_count_lock:
+                    dlg._fallback_count = max(0, dlg._fallback_count - 1)
                 dlg._fallback_by_camera.pop(cid, None)
                 entry["retry_at"] = time.monotonic() + 8.0
                 entry["status"].setText("FALHA DE CONEXÃO — nova tentativa em 8 s")
