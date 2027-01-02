@@ -252,6 +252,16 @@ def test_ui_exposes_opt_in_panel():
     assert "self._ptz_target_camera_id" in overlay.split(
         "def _get_ptz_controller", 1
     )[1].split("def _ptz_press", 1)[0]
+    ptz_buttons = overlay.split("def _update_ptz_buttons", 1)[1].split(
+        "def _get_ptz_controller", 1
+    )[0]
+    assert "self._ptz_target_camera_id" in ptz_buttons
+    grid_ptz = overlay.split("def select_ptz_camera", 1)[1].split(
+        "def assign_camera", 1
+    )[0]
+    assert grid_ptz.index("findData(camera_id)") < grid_ptz.index(
+        "self._ptz_target_camera_id = str(camera_id)"
+    )
     assert "Deixe vazio para manter a senha atual" in overlay
     assert "QMessageBox.StandardButton.No" in overlay
     refresh_section = overlay.split("    def refresh(", 1)[1].split(
