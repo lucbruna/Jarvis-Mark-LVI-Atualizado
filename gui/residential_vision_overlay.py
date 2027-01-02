@@ -1162,6 +1162,17 @@ class ResidentialVisionOverlay(QWidget):
         dlg._live_started = set()
         dlg._fallback_by_camera = {}
         dlg._fallback_count = 0
+        dlg._fallback_count_lock = threading.Lock()
+        dlg._fallback_released_streams = set()
+
+        def release_fallback_slot(stream):
+            """Libera uma vaga uma única vez, mesmo com encerramento concorrente."""
+            stream_key = id(stream)
+            with dlg._fallback_count_lock:
+                if stream_key in dlg._fallback_released_streams:
+                    return
+                dlg._fallback_released_streams.add(stream_key)
+                dlg._fallback_count = max(0, dlg._fallback_count - 1)
 
         class _Sig(QObject):
             frame = pyqtSignal(bytes)
@@ -1182,7 +1193,7 @@ class ResidentialVisionOverlay(QWidget):
                 except Exception:
                     pass
                 finally:
-                    dlg._fallback_count = max(0, dlg._fallback_count - 1)
+                    release_fallback_slot(stream)
 
             try:
                 threading.Thread(
@@ -1398,7 +1409,7 @@ class ResidentialVisionOverlay(QWidget):
                     if stream is not None and not stream.running:
                         dlg._fallback_by_camera.pop(cid, None)
                         dlg._live_started.discard(cid)
-                        dlg._fallback_count = max(0, dlg._fallback_count - 1)
+                        release_fallback_slot(stream)
                         try:
                             dlg._streams.remove(stream)
                         except ValueError:
